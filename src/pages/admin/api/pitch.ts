@@ -48,9 +48,18 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const si = await siteInfo(sb, siteId); if (!si) return json({ ok: false, error: "Site not found." }, 404);
       const v: any = await valueIt(si.city, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
       const s = v.cma.subject;
-      return json({ ok: true, subject: { address: s.address, listPrice: s.status === "A" ? s.listPrice : null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, year: s.year },
-        comps: v.cma.comps.map((c: any) => ({ mls: c.mls, address: c.address, area: c.area, soldPrice: c.soldPrice, soldDate: c.soldDate, adjusted: c.adjusted, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm })),
+      return json({ ok: true, city: si.city, subject: { mls, image: s.image, address: s.address, status: s.status, listPrice: s.status === "A" ? s.listPrice : null, askPrice: s.listPrice || null, lastSold: s.lastSold || null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, baths: s.baths, year: s.year, lot: s.lot, lat: s.lat, lng: s.lng },
+        comps: v.cma.comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldPrice: c.soldPrice, soldDate: c.soldDate, adjusted: c.adjusted, weight: c.weight, sqft: c.sqft, beds: c.beds, baths: c.baths, year: c.year, lot: c.lot, distKm: c.distKm, lat: c.lat, lng: c.lng })),
+        core: v.cma.confidence?.core || [0.94, 1.07], confidence: v.cma.confidence ? { level: v.cma.confidence.level, reasons: v.cma.confidence.reasons || [] } : null,
         agent: { name: si.agent?.name || "", email: /@demo\.bc\.realestate$/i.test(si.agent?.email || "") ? "" : si.agent?.email || "" } });
+    }
+
+    // pitch-v2: preview the AI photo read in step 2 (the result is passed back to build, so it isn't paid for twice)
+    if (b.action === "read") {
+      if (!mls) return json({ ok: false, error: "No MLS® number." }, 400);
+      const rr: any = await readCondition(mls, access);
+      if (!rr || rr.error) return json({ ok: false, error: rr?.error || "Couldn't read the photos." }, 400);
+      return json({ ok: true, read: rr });
     }
 
     if (b.action === "build") {
@@ -70,7 +79,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
       // 1. AI photo read (saved into the report so the agent's click is instant)
       let read: any = null;
-      try { const rr: any = await readCondition(mls, access); if (rr && !rr.error) read = rr; } catch {}
+      if (b.read && typeof b.read === "object" && Number.isFinite(Number(b.read.suggested_pct))) read = { ...b.read, suggested_pct: Math.max(-20, Math.min(10, Math.round(Number(b.read.suggested_pct)))) };
+      else { try { const rr: any = await readCondition(mls, access); if (rr && !rr.error) read = rr; } catch {} }
       const pct = read ? Number(read.suggested_pct) || 0 : 0, withCond = r1k(base * (1 + pct / 100));
 
       // 2. shared CMA report (pitch mode)

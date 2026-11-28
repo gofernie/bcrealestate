@@ -67,6 +67,9 @@ function toRow(l: any) {
     year_built: num(safe(() => getYearBuilt(l))),
     lot_size_sqft: num(safe(() => (getNormalizedLotSize(l) as any)?.lotSizeSqft)),
     address: String(safe(() => getNormalizedAddress(l)) ?? "").trim() || null,
+    // sold-photos-v1: keep the photos (filenames like vreb/IMG-123_1.jpg) for CMA comps
+    image_url: Array.isArray(l?.images) && l.images[0] ? String(l.images[0]) : null,
+    images: Array.isArray(l?.images) && l.images.length ? l.images.slice(0, 60).map(String) : null,
     updated_at: new Date().toISOString(),
   };
 }

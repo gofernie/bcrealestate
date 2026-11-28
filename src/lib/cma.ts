@@ -19,6 +19,15 @@ const DAY = 864e5;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const num = (v: any) => { const n = Number(String(v ?? "").replace(/[^0-9.-]/g, "")); return Number.isFinite(n) && n > 0 ? n : null; };
 const str = (v: any) => String(v ?? "").trim();
+// cma-addr-clean-v1: some feed rows store the address as the raw feed object ({"streetNumber":…}); turn it into "Unit 2 484 First Ave"
+export function cleanAddr(v: any): string {
+  let o: any = v;
+  if (typeof v === "string") { const t = v.trim(); if (!t.startsWith("{")) return t; try { o = JSON.parse(t); } catch { return t; } }
+  if (!o || typeof o !== "object") return str(v);
+  const street = [o.streetNumber, o.streetName, o.streetSuffix, o.streetDirection].map((x: any) => str(x)).filter(Boolean).join(" ");
+  const unit = str(o.unitNumber);
+  return (unit ? unit + " " : "") + (street || str(o.addressKey) || str(o.city));
+}
 const lc = (v: any) => str(v).toLowerCase();
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const median = (a: number[]) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -93,7 +102,7 @@ export function projectTerms(desc: any) {
 function subjectFromRow(r: any): Subject {
   return {
     project: projectTerms(r.description),
-    mls: str(r.mls_number) || null, address: str(r.address) || null, type: r.normalized_type, family: familyOf(r.normalized_type),
+    mls: str(r.mls_number) || null, address: cleanAddr(r.address) || null, type: r.normalized_type, family: familyOf(r.normalized_type),
     area: str(r.normalized_area || r.area) || null, sqft: num(r.sqft), beds: num(r.beds), baths: num(r.baths), year: num(r.year_built),
     lot: lotOf(r), lat: num(r.lat) ? Number(r.lat) : null, lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null,
     waterfront: r.waterfront == null ? null : truthy(r.waterfront), listPrice: num(r.price), status: str(r.status) || null, image: imgUrl(r.image_url, "medium"), baths: num(r.baths),
@@ -149,13 +158,13 @@ async function findSubjectRaw(city: string, q: { mls?: string; address?: string 
   let rows = (data || []).sort((a: any, b: any) => Number(inCity(b)) - Number(inCity(a)))
     .filter((r: any) => { const k = lc(r.address); if (!k || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 12);
   if (rows.length === 1) return { subject: subjectFromRow(rows[0]), matches: [] };
-  if (rows.length > 1) return { subject: null, matches: rows.map((r: any) => ({ mls: r.mls_number, address: r.address, area: r.normalized_area || r.area, city: r.city || r.normalized_city, type: r.normalized_type, status: r.status })) };
+  if (rows.length > 1) return { subject: null, matches: rows.map((r: any) => ({ mls: r.mls_number, address: cleanAddr(r.address), area: r.normalized_area || r.area, city: r.city || r.normalized_city, type: r.normalized_type, status: r.status })) };
   // Sold before the active feed started? The sold cache keeps addresses now.
   const sold: any[] = await sb.from("sold_listings").select("mls_number, address, city, normalized_type, normalized_area, raw_area, sqft, beds, baths, year_built, lot_size_sqft, lat, lng, sold_price, sold_date")
     .ilike("address", pattern).order("sold_date", { ascending: false }).limit(5).then((r: any) => r.data || [], () => []);
   if (sold.length) {
     const x = sold[0];
-    return { subject: { mls: x.mls_number, address: x.address, type: x.normalized_type, family: familyOf(x.normalized_type), area: x.normalized_area || x.raw_area, sqft: num(x.sqft), beds: num(x.beds), baths: num(x.baths), year: num(x.year_built), lot: num(x.lot_size_sqft), lat: num(x.lat), lng: Number.isFinite(Number(x.lng)) && Number(x.lng) !== 0 ? Number(x.lng) : null, status: "sold" } as Subject, matches: [] };
+    return { subject: { mls: x.mls_number, address: cleanAddr(x.address), type: x.normalized_type, family: familyOf(x.normalized_type), area: x.normalized_area || x.raw_area, sqft: num(x.sqft), beds: num(x.beds), baths: num(x.baths), year: num(x.year_built), lot: num(x.lot_size_sqft), lat: num(x.lat), lng: Number.isFinite(Number(x.lng)) && Number(x.lng) !== 0 ? Number(x.lng) : null, status: "sold" } as Subject, matches: [] };
   }
   // Not in the cache, but its street may be: borrow a neighbour's position so comps can still be matched by distance.
   const streetWords = words.filter((w) => !/^\d+[a-z]?$/i.test(w));
@@ -243,7 +252,7 @@ async function buildContext(city: string, fam: Family, cutoff = "") {
   const soldQuery = (cols: string) => pageAll((a, b) => sb.from("sold_listings").select(cols)
     .or(cityOr).gte("sold_date", since).order("sold_date", { ascending: false }).range(a, b));
   // beds/year/lot columns arrive with the 20261125 migration; fall back if they aren't there yet
-  const raw = await soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft, address").catch(() => soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft")).catch(() => soldQuery(BASE));
+  const raw = await soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft, address, image_url").catch(() => soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft, address")).catch(() => soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft")).catch(() => soldQuery(BASE));
   const famMatch = (t: any) => { const f = familyOf(t); return f === fam || (fam === "condo" && f === "townhouse") || (fam === "townhouse" && f === "condo"); };
   let pool = raw.filter((r) => num(r.sold_price) && r.sold_date && famMatch(r.normalized_type) && !JUNK_TYPE.test(str(r.normalized_type)) && !JUNK_DESC.test(str(r.description).slice(0, 160)));
 
@@ -252,7 +261,17 @@ async function buildContext(city: string, fam: Family, cutoff = "") {
   const ids = [...new Set(pool.map((r) => str(r.mls_number)))];
   for (let i = 0; i < ids.length; i += 200) {
     const { data } = await sb.from("listing_rows").select("mls_number, address, beds, baths, year_built, lot_size_sqft, lot_size_acres, waterfront, ocean_view, normalized_area, image_url").in("mls_number", ids.slice(i, i + 200));
-    for (const r of data || []) { const k = str(r.mls_number), had = extra.get(k); if (!had || (!had.beds && r.beds)) extra.set(k, r); }
+    for (const r of data || []) { const k = str(r.mls_number), had = extra.get(k); if (!had || (!had.beds && r.beds)) extra.set(k, had && !r.image_url && had.image_url ? { ...r, image_url: had.image_url } : r); else if (had && !had.image_url && r.image_url) had.image_url = r.image_url; }
+  }
+  // cma-comp-photos-v1: no main photo on file? use the first photo from the listing's photo list
+  const noPic = ids.filter((k) => extra.has(k) && !extra.get(k).image_url);
+  for (let i = 0; i < noPic.length; i += 100) {
+    const { data } = await sb.from("listing_rows").select("mls_number, images").in("mls_number", noPic.slice(i, i + 100));
+    for (const r of data || []) {
+      const x = extra.get(str(r.mls_number)); if (!x || x.image_url) continue;
+      const first = (Array.isArray(r.images) ? r.images : []).map((im: any) => (typeof im === "string" ? im : im?.url || im?.src || im?.highRes || im?.mediumRes || "")).find(Boolean);
+      if (first) x.image_url = first;
+    }
   }
 
   // 3. Time adjustment from the sold index
@@ -263,11 +282,11 @@ async function buildContext(city: string, fam: Family, cutoff = "") {
     const x = extra.get(str(r.mls_number)) || {};
     const price = Number(r.sold_price), tf = timeFactor(String(r.sold_date));
     return {
-      mls: str(r.mls_number), address: str(x.address) || str(r.address) || null, type: r.normalized_type, family: familyOf(r.normalized_type),
+      mls: str(r.mls_number), address: cleanAddr(x.address) || cleanAddr(r.address) || null, type: r.normalized_type, family: familyOf(r.normalized_type),
       area: str(r.normalized_area || x.normalized_area || r.raw_area) || null,
       sqft: num(r.sqft), beds: num(r.beds) ?? num(x.beds), baths: num(r.baths) ?? num(x.baths), year: num(r.year_built) ?? num(x.year_built), lot: num(r.lot_size_sqft) ?? lotOf(x),
       lat: num(r.lat) ? Number(r.lat) : null, lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null,
-      waterfront: x.waterfront == null ? null : truthy(x.waterfront), image: imgUrl(x.image_url, "medium"),
+      waterfront: x.waterfront == null ? null : truthy(x.waterfront), image: imgUrl(x.image_url || r.image_url, "medium"),
       listPrice: num(r.list_price), soldPrice: price, soldDate: String(r.sold_date).slice(0, 10), dom: r.dom ?? null,
       days: Math.max(0, Math.round((today.getTime() - new Date(String(r.sold_date) + "T12:00:00Z").getTime()) / DAY)),
       timeFactor: tf, timePrice: price * tf, project: projectTerms(r.description),
@@ -366,7 +385,7 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
     if (fam !== "land" && s.sqft && (!num(r.sqft) || Math.abs(num(r.sqft)! / s.sqft - 1) > 0.25)) return false;
     if (s.lat && s.lng && num(r.lat) && Number(r.lng)) return km(s.lat, s.lng, Number(r.lat), Number(r.lng)) <= 3 || (!!s.area && areaKey(r.normalized_area || r.area) === areaKey(s.area));
     return !s.area || areaKey(r.normalized_area || r.area) === areaKey(s.area);
-  }).map((r: any) => ({ mls: r.mls_number, address: r.address, area: r.normalized_area || r.area, price: num(r.price), sqft: num(r.sqft), beds: num(r.beds), year: num(r.year_built), listedAt: r.listed_at, image: imgUrl(r.image_url, "small"), lat: num(r.lat), lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null }))
+  }).map((r: any) => ({ mls: r.mls_number, address: cleanAddr(r.address), area: r.normalized_area || r.area, price: num(r.price), sqft: num(r.sqft), beds: num(r.beds), year: num(r.year_built), listedAt: r.listed_at, image: imgUrl(r.image_url, "small"), lat: num(r.lat), lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null }))
     .sort((a: any, b: any) => (a.price || 0) - (b.price || 0))
     // cma-active-band-v1: competition = similar homes at a similar price (60%-150% of the comps' middle), so a $610K home on its own land doesn't sit next to a $300K park mobile
     .filter((a: any) => {
@@ -512,7 +531,7 @@ export async function suggestAddresses(city: string, q: string) {
   };
   const inGroup = (c: any) => group.includes(areaKey(c));
   for (const r of (lr || []).sort((a: any, b: any) => Number(inGroup(b.normalized_city) || inGroup(b.city)) - Number(inGroup(a.normalized_city) || inGroup(a.city))))
-    add({ address: r.address, mls: r.mls_number, area: r.normalized_area || r.area, city: r.city, status: r.status === "A" ? "active" : "listed before" });
-  for (const r of sold as any[]) add({ address: r.address, mls: r.mls_number, area: r.normalized_area || r.raw_area, city: r.city, status: `sold ${String(r.sold_date || "").slice(0, 7)}` });
+    add({ address: cleanAddr(r.address), mls: r.mls_number, area: r.normalized_area || r.area, city: r.city, status: r.status === "A" ? "active" : "listed before" });
+  for (const r of sold as any[]) add({ address: cleanAddr(r.address), mls: r.mls_number, area: r.normalized_area || r.raw_area, city: r.city, status: `sold ${String(r.sold_date || "").slice(0, 7)}` });
   return out.slice(0, 8);
 }

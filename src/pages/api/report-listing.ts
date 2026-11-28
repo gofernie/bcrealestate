@@ -25,7 +25,13 @@ export const GET: APIRoute = async ({ url }) => {
       sb.from("listing_rooms").select("room_label, level, length, width").eq("listing_id", mls).limit(80),
     ]);
     const r: any = (data || []).sort((a: any, b: any) => (Array.isArray(b.images) ? b.images.length : 0) - (Array.isArray(a.images) ? a.images.length : 0))[0];
-    if (!r) return json({ error: "No listing details on file for this home." }, 404);
+    if (!r) { /* sold-photos-v1: sale that never passed through the active feed */
+      const { data: sl } = await sb.from("sold_listings").select("mls_number, address, images, image_url, description, beds, baths, sqft, year_built, lot_size_sqft, list_price, normalized_area, raw_area, lat, lng, list_date").eq("mls_number", mls).limit(1);
+      const x: any = sl?.[0];
+      if (!x) return json({ error: "No listing details on file for this home." }, 404);
+      const ims = (Array.isArray(x.images) ? x.images : x.image_url ? [x.image_url] : []).map((u: any) => imgUrl(u, "large")).filter(Boolean);
+      return json({ mls: x.mls_number, address: x.address, images: ims, description: x.description, beds: x.beds, baths: x.baths, sqft: x.sqft, year: x.year_built, lot: x.lot_size_sqft, listPrice: x.list_price, area: x.normalized_area || x.raw_area, lat: Number(x.lat) || null, lng: Number(x.lng) || null, listedAt: x.list_date || null, rooms: [] });
+    }
     const imgs = (Array.isArray(r.images) ? r.images : []).map((x: any) => imgUrl(typeof x === "string" ? x : x?.url || x?.src || "", "large")).filter(Boolean);
     if (!imgs.length && r.image_url) imgs.push(imgUrl(r.image_url, "large"));
     const b0: any = bl?.[0] || {};
