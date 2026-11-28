@@ -104,7 +104,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const list = (xs: string[]) => xs.length <= 1 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
       const saw = up.length || dated.length ? `picks up ${up.length ? "the updated " + list(up) : "the condition"}${dated.length ? ` (and the dated ${list(dated)})` : ""}, ` : "";
       let gap = "";
-      if (listPrice) { const g = listPrice / withCond - 1; gap = Math.abs(g) < 0.02 ? `That's right in line with your ${money(listPrice)}.` : g < 0 ? `Your ${money(listPrice)} sits just under that.` : `Your ${money(listPrice)} sits about ${Math.round(g * 100)}% above that, which a buyer's agent would see too.`; }
+      if (listPrice) { const g = listPrice / withCond - 1; gap = Math.abs(g) < 0.02 ? `That's right in line with your ${money(listPrice)}.` : g < 0 ? `Your ${money(listPrice)} sits just under that.` : `That puts your ${money(listPrice)} about ${Math.round(g * 100)}% above where the comps land.`; }
       const valueLine = read
         ? `Comps alone put it around ${k(base)}. Then click "Read the photos & description" at the top. The AI reviews your listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${gap} Curious whether that matches your read.`
         : `Comps alone put it around ${k(base)}. Click "Read the photos & description" at the top and the AI reviews your listing photos and write-up to adjust for condition. ${gap} Curious whether that matches your read.`;
