@@ -89,6 +89,9 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
     .subj-t { font-size: 22px; font-weight: 800; margin: 2px 0 4px; }
     .subj-cta { font-size: 13px; font-weight: 700; color: #2f6f73; white-space: nowrap; }
     @media (max-width: 560px) { .subjcard { flex-direction: column; align-items: flex-start; } .subjcard img { width: 100%; height: 180px; } }
+    .cslide { margin: 14px 0 0; padding: 12px 14px; background: #f7f4ec; border-radius: 8px; }
+    .cslide .ch { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 4px; } .cslide .ch b { color: #2f6f73; }
+    .cslide input[type=range] { width: 100%; accent-color: #2f6f73; } .cslide .ct { display: flex; justify-content: space-between; font-size: 11.5px; color: #5d6868; }
     .pitch { border: 2px solid #2f6f73; background: #f3f8f7; }
     .pitch p { margin: 8px 0; line-height: 1.55; }
     .pitch-k { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #2f6f73; }
@@ -143,6 +146,13 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
             <div class="likely"><span>Likely value</span><strong id="v-likely">{money(d.likely)}</strong>{pitch && <em id="v-likely-note">comps alone, before condition</em>}</div>
             <div><span>High</span><strong id="v-hi">{short(d.hi)}</strong></div>
           </div>
+          {pitch && (
+            <div class="cslide">
+              <div class="ch"><span>Condition</span><b id="cond-v">Average (0%)</b></div>
+              <input type="range" id="cond" min="-20" max="10" step="1" value="0" aria-label="Condition adjustment" />
+              <div class="ct"><span>Fixer / project −20%</span><span>Average</span><span>Updated +10%</span></div>
+            </div>
+          )}
           <p class="note">
             {d.listPrice ? <>Current asking price: <strong>{money(d.listPrice)}</strong><span id="v-gap">{gap != null && (gap === 0 ? ", in line with the likely value." : `, about ${Math.abs(gap)}% ${gap > 0 ? "above" : "below"} the likely value.`)}</span> </> : ""}
             Based on {(d.comps || []).length} comparable sales{d.criteria ? ` (${d.criteria})` : ""}. Most similar homes sold between <span id="v-range">{short(d.lo)} and {short(d.hi)}</span>.
@@ -217,6 +227,19 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
       var short = function (v) { return v >= 1e6 ? "$" + (v / 1e6).toFixed(2) + "M" : "$" + Math.round(v / 1000) + "K"; };
       var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
       var r1k = function (v) { return Math.round(v / 1000) * 1000; };
+      var slider = document.getElementById("cond"), condV = document.getElementById("cond-v");
+      var condLabel = function (p) { return (p <= -11 ? "Fixer / project" : p < 0 ? "Dated" : p > 0 ? "Updated" : "Average") + " (" + (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%)"; };
+      // cma-slider-v1: one place that moves every number for a condition %
+      function apply(pct, note) {
+        var likely = r1k(base.likely * (1 + pct / 100));
+        set("v-likely", money(likely)); set("v-lo", short(likely * base.core[0])); set("v-hi", short(likely * base.core[1]));
+        set("v-range", short(likely * base.core[0]) + " and " + short(likely * base.core[1]));
+        var n = document.getElementById("v-likely-note"); if (n) n.textContent = note || (pct === 0 ? "comps alone, before condition" : "with your condition setting");
+        var g = document.getElementById("v-gap");
+        if (g && base.listPrice) { var gp = Math.round((base.listPrice / likely - 1) * 100); g.textContent = gp === 0 ? ", in line with the likely value." : ", about " + Math.abs(gp) + "% " + (gp > 0 ? "above" : "below") + " the likely value."; }
+        if (condV) condV.textContent = condLabel(pct);
+      }
+      if (slider) slider.oninput = function () { apply(Number(slider.value)); };
       function set(id, txt) { var el = document.getElementById(id); if (!el) return; el.textContent = txt; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
       btn.onclick = function () {
         btn.disabled = true; btn.textContent = "Reading the photos and description…";
@@ -231,11 +254,8 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
             (j.summary ? "<p>" + esc(j.summary) + "</p>" : "") +
             "<ul>" + (j.areas || []).map(function (a) { return '<li><span class="r-' + esc(a.rating) + '">' + esc(a.area) + " · " + esc(a.rating) + "</span> " + esc(a.note) + "</li>"; }).join("") + "</ul>" +
             '<p class="pr-sm">Based on ' + (j.photos || "the") + " photos and the description · " + esc(j.confidence || "medium") + " confidence. An agent who has been inside would fine-tune this.</p>";
-          set("v-likely", money(likely)); set("v-lo", short(likely * base.core[0])); set("v-hi", short(likely * base.core[1]));
-          set("v-range", short(likely * base.core[0]) + " and " + short(likely * base.core[1]));
-          var n = document.getElementById("v-likely-note"); if (n) n.textContent = "with condition from the photos";
-          var g = document.getElementById("v-gap");
-          if (g && base.listPrice) { var gp = Math.round((base.listPrice / likely - 1) * 100); g.textContent = gp === 0 ? ", in line with the likely value." : ", about " + Math.abs(gp) + "% " + (gp > 0 ? "above" : "below") + " the likely value."; }
+          if (slider) slider.value = String(pct);
+          apply(pct, "with condition from the photos");
         }).catch(function (e) { btn.disabled = false; btn.textContent = "Try again"; out.innerHTML = '<p class="pr-sm">' + esc(e.message) + "</p>"; });
       };
     })();

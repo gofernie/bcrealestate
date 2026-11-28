@@ -81,7 +81,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
       let read: any = null;
       if (b.read && typeof b.read === "object" && Number.isFinite(Number(b.read.suggested_pct))) read = { ...b.read, suggested_pct: Math.max(-20, Math.min(10, Math.round(Number(b.read.suggested_pct)))) };
       else { try { const rr: any = await readCondition(mls, access); if (rr && !rr.error) read = rr; } catch {} }
-      const pct = read ? Number(read.suggested_pct) || 0 : 0, withCond = r1k(base * (1 + pct / 100));
+      // cma-slider-v1: the condition slider in the pitch builder wins; the report's photo read then shows the same %
+      let pct = read ? Number(read.suggested_pct) || 0 : 0;
+      if (b.cond != null && Number.isFinite(Number(b.cond))) { pct = Math.max(-20, Math.min(10, Math.round(Number(b.cond)))); if (read) read = { ...read, suggested_pct: pct }; }
+      const withCond = r1k(base * (1 + pct / 100));
 
       // 2. shared CMA report (pitch mode)
       const agentName = name;

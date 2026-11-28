@@ -29,6 +29,9 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
   .vbox div { background: #f7f4ec; border-radius: 8px; padding: 10px; } .vbox .lk { background: #e6efee; }
   .vbox span { display: block; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: #5d6868; } .vbox b { display: block; font-size: 22px; margin-top: 2px; } .vbox .lk b { color: #2f6f73; font-size: 26px; } .vbox em { display: block; font-style: normal; font-size: 12px; color: #5d6868; }
   .vbox.flash div { animation: vflash 1.4s ease; } @keyframes vflash { 0% { background: #fff3c4; } 100% { } }
+  .cslide { margin: 14px 0 0; padding: 12px 14px; background: #f7f4ec; border-radius: 8px; }
+  .cslide .ch { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 4px; } .cslide .ch b { color: #2f6f73; }
+  .cslide input[type=range] { width: 100%; accent-color: #2f6f73; } .cslide .ct { display: flex; justify-content: space-between; font-size: 11.5px; color: #5d6868; }
   .vnote { font-size: 14px; margin: 6px 0 4px; } .readbox { background: #f3f8f7; border: 1px solid #c9d9d7; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin: 8px 0 0; } .readbox ul { margin: 6px 0 0; padding-left: 18px; }
   .r-updated, .r-renovated { color: #1f6b3f; font-weight: 700; } .r-dated { color: #a12f2f; font-weight: 700; } .r-average { color: #5d6868; font-weight: 700; }
   .vt { display: flex; gap: 4px; margin: 14px 0 10px; } .vt button { border: 1px solid #d6d1c4; background: #fff; border-radius: 6px; padding: 5px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; } .vt button.on { background: #1f2a2a; color: #fff; border-color: #1f2a2a; }
@@ -68,6 +71,11 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       <h2>2 · Check the comps and who it's going to</h2>
       <div id="subjcard"></div>
       <div class="vbox"><div><span>Low</span><b id="v-lo">—</b></div><div class="lk"><span>Likely</span><b id="v-lk">—</b><em id="v-lk-n">comps alone</em></div><div><span>High</span><b id="v-hi">—</b></div></div>
+      <div class="cslide">
+        <div class="ch"><span>Condition</span><b id="cond-v">Average (0%)</b></div>
+        <input type="range" id="cond" min="-20" max="10" step="1" value="0" aria-label="Condition adjustment" />
+        <div class="ct"><span>Fixer / project −20%</span><span>Average</span><span>Updated +10%</span></div>
+      </div>
       <p class="vnote" id="v-note"></p>
       <div class="row" style="align-items:center"><button class="btn ghost" id="read" type="button">Read the photos &amp; description</button><span class="msg" id="m-read" style="margin:0"></span></div>
       <div id="readbox"></div>
@@ -107,7 +115,9 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       var k = function (v) { return v ? "$" + Math.round(v / 1000) + "K" : "—"; };
       var r1k = function (v) { return Math.round(v / 1000) * 1000; };
       var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
-      var skip = {}, P = null, read = null, view = "tiles";
+      var skip = {}, P = null, read = null, view = "tiles", cond = 0;
+      var condLabel = function (p) { return (p <= -11 ? "Fixer / project" : p < 0 ? "Dated" : p > 0 ? "Updated" : "Average") + " (" + (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%)"; };
+      function setCond(p) { cond = p; $("cond").value = String(p); $("cond-v").textContent = condLabel(p); showValue(); }
       try { view = localStorage.getItem("pitch-view") || "tiles"; } catch (e) {}
       function api(body) { return fetch("/admin/api/pitch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); }
       function busy(btn, on, txt) { btn.disabled = on; if (txt) btn.textContent = txt; }
@@ -119,14 +129,14 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
         if (!s.length) return null;
         var tot = s.reduce(function (t, x) { return t + x.w; }, 0), acc = 0, mid = s[s.length - 1].v;
         for (var i = 0; i < s.length; i++) { acc += s[i].w; if (acc / tot >= 0.5) { mid = s[i].v; break; } }
-        var base = r1k(mid), pct = read ? Number(read.suggested_pct) || 0 : 0, lk = r1k(base * (1 + pct / 100)), core = P.core || [0.94, 1.07];
+        var base = r1k(mid), pct = cond, lk = r1k(base * (1 + pct / 100)), core = P.core || [0.94, 1.07];
         return { base: base, lk: lk, lo: r1k(lk * core[0]), hi: r1k(lk * core[1]), n: s.length, pct: pct };
       }
       function showValue() {
         var v = value();
         var prev = $("v-lk").textContent;
         $("v-lo").textContent = v ? k(v.lo) : "—"; $("v-hi").textContent = v ? k(v.hi) : "—"; $("v-lk").textContent = v ? money(v.lk) : "—";
-        $("v-lk-n").textContent = !v ? "tick at least one comp" : read ? "comps " + money(v.base) + " " + (v.pct >= 0 ? "+" : "−") + Math.abs(v.pct) + "% condition" : "comps alone · " + v.n + " comps";
+        $("v-lk-n").textContent = !v ? "tick at least one comp" : v.pct ? "comps " + money(v.base) + " " + (v.pct >= 0 ? "+" : "−") + Math.abs(v.pct) + "% condition" : "comps alone · " + v.n + " comps";
         var lp = P && P.subject.listPrice, note = "";
         if (v && lp) { var g = lp / v.lk - 1, pc = Math.round(Math.abs(g) * 100); note = "Listed at <b>" + money(lp) + "</b> · " + (pc < 2 ? "in line with the value" : pc + "% " + (g > 0 ? "above" : "below") + " the value"); }
         if (P && P.confidence && P.confidence.level === "low") note += (note ? " · " : "") + '<span class="err">Rough guide: ' + esc((P.confidence.reasons || []).join(" · ") || "few close comps") + "</span>";
@@ -166,12 +176,13 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
         $("cwrap").querySelectorAll(".tk").forEach(function (l) { l.onclick = function (e) { e.stopPropagation(); }; });
         $("cwrap").querySelectorAll("[data-open]").forEach(function (el) { el.onclick = function () { openComp(el.getAttribute("data-open")); }; });
       }
+      $("cond").oninput = function () { setCond(Number($("cond").value)); };
       document.querySelectorAll(".vt button").forEach(function (b) { b.onclick = function () { view = b.getAttribute("data-v"); try { localStorage.setItem("pitch-view", view); } catch (e) {} if (P) renderComps(); }; });
 
       $("load").onclick = function () {
         var mls = $("mls").value.trim(); if (!mls) { $("mls").focus(); return; }
         var same = P && P.subject && String(P.subject.mls) === mls && $("name").dataset.site === $("site").value;
-        busy($("load"), true, "Valuing…"); $("m1").textContent = ""; $("s2").hidden = true; $("s3").hidden = true; if (!same) { skip = {}; read = null; } if (!same) { $("readbox").innerHTML = ""; $("m-read").textContent = ""; busy($("read"), false, "Read the photos & description"); }
+        busy($("load"), true, "Valuing…"); $("m1").textContent = ""; $("s2").hidden = true; $("s3").hidden = true; if (!same) { skip = {}; read = null; cond = 0; $("cond").value = "0"; $("cond-v").textContent = condLabel(0); } if (!same) { $("readbox").innerHTML = ""; $("m-read").textContent = ""; busy($("read"), false, "Read the photos & description"); }
         api({ action: "prepare", site_id: $("site").value, mls: mls }).then(function (j) {
           busy($("load"), false, "Value it");
           if (!j.ok) { $("m1").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
@@ -185,7 +196,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
         busy($("read"), true, "Reading… (about 30 seconds)"); $("m-read").textContent = "";
         api({ action: "read", mls: $("mls").value.trim() }).then(function (j) {
           if (!j.ok) { busy($("read"), false, "Try again"); $("m-read").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
-          read = j.read; busy($("read"), true, "Photos read ✓");
+          read = j.read; busy($("read"), true, "Photos read ✓"); setCond(Number(read.suggested_pct) || 0);
           var lbl = { dated: "Dated", average: "Average", updated: "Updated", renovated: "Renovated" }[read.overall] || "Assessed";
           $("readbox").innerHTML = '<div class="readbox"><b>From the photos: ' + esc(lbl) + " (" + (read.suggested_pct >= 0 ? "+" : "−") + Math.abs(read.suggested_pct) + "%)</b>" + (read.summary ? "<div>" + esc(read.summary) + "</div>" : "") +
             "<ul>" + (read.areas || []).map(function (a) { return '<li><span class="r-' + esc(a.rating) + '">' + esc(a.area) + " · " + esc(a.rating) + "</span> " + esc(a.note) + "</li>"; }).join("") + "</ul></div>";
@@ -195,7 +206,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       $("build").onclick = function () {
         if (!$("name").value.trim() || !$("email").value.trim()) { $("m2").innerHTML = '<span class="err">Add the agent\'s name and real email.</span>'; return; }
         busy($("build"), true, read ? "Making it…" : "Making it… (the photo read takes about 30 seconds)"); $("m2").textContent = ""; $("s3").hidden = true;
-        api({ action: "build", site_id: $("site").value, mls: $("mls").value.trim(), skip: Object.keys(skip).filter(function (k) { return skip[k]; }), name: $("name").value, email: $("email").value, read: read }).then(function (j) {
+        api({ action: "build", site_id: $("site").value, mls: $("mls").value.trim(), skip: Object.keys(skip).filter(function (k) { return skip[k]; }), name: $("name").value, email: $("email").value, read: read, cond: cond }).then(function (j) {
           busy($("build"), false, "Make the pitch");
           if (!j.ok) { $("m2").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
           var n = j.numbers;
