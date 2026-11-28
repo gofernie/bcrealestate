@@ -1,0 +1,123 @@
+---
+// pitch-v1: pick an agent + their listing → CMA report, photo read, CRM demo link and a drafted email, then send it.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { sbAdmin } from "../../lib/crm";
+export const prerender = false;
+const access: any = (Astro.locals as any).adminAccess || null;
+if (!access?.isPlatformAdmin) return Astro.redirect("/admin");
+const { data: sites } = await sbAdmin().from("sites").select("id, site_name, domain").ilike("domain", "%.bc.realestate").order("site_name");
+const want = String(Astro.url.searchParams.get("site_id") || "");
+---
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex, nofollow" /><title>Agent pitch · Locus Admin</title>
+<style is:inline>
+  .pw { max-width: 900px; margin: 0 auto; padding: 28px 20px 70px; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a2a; }
+  .pw h1 { margin: 0 0 4px; } .pw .sub { color: #5d6868; margin: 0 0 20px; }
+  .pc { background: #fff; border: 1px solid #e4e0d6; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .pc h2 { font-size: 15px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .05em; color: #5d6868; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .pw label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: #5d6868; }
+  .pw input, .pw select, .pw textarea { font: inherit; font-size: 15px; padding: 9px 11px; border: 1px solid #d6d1c4; border-radius: 8px; box-sizing: border-box; color: #1f2a2a; }
+  .pw textarea { width: 100%; min-height: 520px; line-height: 1.5; }
+  .btn { background: #2f6f73; color: #fff; border: 0; border-radius: 8px; padding: 11px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+  .btn.ghost { background: #eef3f2; color: #1f2a2a; } .btn[disabled] { opacity: .6; cursor: wait; }
+  .comps { width: 100%; border-collapse: collapse; font-size: 14px; } .comps td, .comps th { padding: 7px 6px; border-bottom: 1px solid #efebe2; text-align: left; } .comps th { font-size: 11px; text-transform: uppercase; color: #5d6868; }
+  .comps tr.off td { opacity: .45; text-decoration: line-through; } .r { text-align: right; }
+  .msg { font-size: 14px; color: #5d6868; margin: 10px 0 0; } .err { color: #a12f2f; } .ok { color: #1f6b3f; font-weight: 700; }
+  .links a { color: #1f6b60; word-break: break-all; } .nums { display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; margin: 0 0 12px; } .nums b { font-size: 18px; display: block; }
+</style></head>
+<body>
+  <AdminTopNav />
+  <main class="pw">
+    <h1>Agent pitch</h1>
+    <p class="sub">Pick the agent and their listing. This makes the CMA report (with the AI photo read done), sets them up in their own CRM as the seller, drafts the email, and sends it.</p>
+
+    <section class="pc">
+      <h2>1 · Agent and listing</h2>
+      <div class="row">
+        <label style="flex:1 1 320px">Agent's demo site<select id="site">{(sites || []).map((s: any) => <option value={s.id} selected={s.id === want}>{s.site_name || s.domain} ({s.domain})</option>)}</select></label>
+        <label>Their listing, MLS®<input id="mls" inputmode="numeric" style="width:160px" /></label>
+        <button class="btn" id="load" type="button">Value it</button>
+      </div>
+      <p class="msg" id="m1"></p>
+    </section>
+
+    <section class="pc" id="s2" hidden>
+      <h2>2 · Check the comps and who it's going to</h2>
+      <p id="subj" style="margin:0 0 10px;font-weight:700"></p>
+      <table class="comps"><thead><tr><th></th><th>Sold comp</th><th>Area</th><th>Built</th><th class="r">Sq ft</th><th class="r">Sold</th><th class="r">Adjusted</th></tr></thead><tbody id="ctable"></tbody></table>
+      <p class="msg">Untick anything that isn't a fair comparison (different kind of home, other side of town).</p>
+      <div class="row" style="margin-top:14px">
+        <label style="flex:1 1 220px">Agent's name<input id="name" /></label>
+        <label style="flex:1 1 280px">Agent's real email<input id="email" type="email" /></label>
+        <button class="btn" id="build" type="button">Make the pitch</button>
+      </div>
+      <p class="msg" id="m2"></p>
+    </section>
+
+    <section class="pc" id="s3" hidden>
+      <h2>3 · Review and send</h2>
+      <div class="nums" id="nums"></div>
+      <p class="links" id="links" style="font-size:14px;margin:0 0 14px"></p>
+      <div style="display:grid;gap:10px">
+        <label>To<input id="to" type="email" /></label>
+        <label>Subject<input id="subject" /></label>
+        <label>Message<textarea id="body"></textarea></label>
+      </div>
+      <div class="row" style="margin-top:12px;align-items:center">
+        <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="bcc" checked /> Send me a copy</label>
+        <button class="btn" id="send" type="button">Send email</button>
+        <button class="btn ghost" id="copy" type="button">Copy text instead</button>
+      </div>
+      <p class="msg" id="m3"></p>
+    </section>
+  </main>
+  <script is:inline>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      var money = function (v) { return v ? "$" + Math.round(v).toLocaleString("en-CA") : "—"; };
+      var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+      var skip = {};
+      function api(body) { return fetch("/admin/api/pitch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); }
+      function busy(btn, on, txt) { btn.disabled = on; if (txt) btn.textContent = txt; }
+      $("load").onclick = function () {
+        var mls = $("mls").value.trim(); if (!mls) { $("mls").focus(); return; }
+        busy($("load"), true, "Valuing…"); $("m1").textContent = ""; $("s2").hidden = true; $("s3").hidden = true; skip = {};
+        api({ action: "prepare", site_id: $("site").value, mls: mls }).then(function (j) {
+          busy($("load"), false, "Value it");
+          if (!j.ok) { $("m1").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
+          var s = j.subject;
+          $("subj").textContent = (s.address || "MLS® " + mls) + (s.listPrice ? " · listed at " + money(s.listPrice) : "") + " · " + [s.type, s.area, s.sqft ? Math.round(s.sqft) + " sq ft" : "", s.year ? "built " + s.year : ""].filter(Boolean).join(" · ");
+          $("ctable").innerHTML = j.comps.map(function (c) {
+            return '<tr data-m="' + esc(c.mls) + '"><td><input type="checkbox" checked data-c="' + esc(c.mls) + '" /></td><td>' + esc(c.address) + "</td><td>" + esc(c.area || "") + "</td><td>" + esc(c.year || "") + '</td><td class="r">' + (c.sqft ? Math.round(c.sqft).toLocaleString("en-CA") : "") + '</td><td class="r">' + money(c.soldPrice) + '</td><td class="r"><b>' + money(c.adjusted) + "</b></td></tr>";
+          }).join("");
+          $("ctable").querySelectorAll("[data-c]").forEach(function (cb) { cb.onchange = function () { skip[cb.getAttribute("data-c")] = !cb.checked; cb.closest("tr").classList.toggle("off", !cb.checked); }; });
+          if (!$("name").value || $("name").dataset.site !== $("site").value) { $("name").value = j.agent.name || ""; $("email").value = j.agent.email || ""; $("name").dataset.site = $("site").value; }
+          $("s2").hidden = false;
+        }).catch(function (e) { busy($("load"), false, "Value it"); $("m1").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
+      $("build").onclick = function () {
+        if (!$("name").value.trim() || !$("email").value.trim()) { $("m2").innerHTML = '<span class="err">Add the agent\'s name and real email.</span>'; return; }
+        busy($("build"), true, "Making it… (the photo read takes about 30 seconds)"); $("m2").textContent = ""; $("s3").hidden = true;
+        api({ action: "build", site_id: $("site").value, mls: $("mls").value.trim(), skip: Object.keys(skip).filter(function (k) { return skip[k]; }), name: $("name").value, email: $("email").value }).then(function (j) {
+          busy($("build"), false, "Make the pitch");
+          if (!j.ok) { $("m2").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
+          var n = j.numbers;
+          $("nums").innerHTML = "<div>Comps alone<b>" + money(n.compsAlone) + "</b></div><div>With condition (" + (n.pct >= 0 ? "+" : "") + n.pct + "%)<b>" + money(n.withCondition) + "</b></div>" + (n.listPrice ? "<div>Listed at<b>" + money(n.listPrice) + "</b></div>" : "") + "<div>Comps used<b>" + n.comps + "</b></div>" + (j.photoRead ? "" : '<div class="err">Photo read failed, so the email skips the condition numbers.</div>');
+          $("links").innerHTML = 'CMA report: <a href="' + esc(j.reportUrl) + '" target="_blank">' + esc(j.reportUrl) + '</a><br>CRM demo (open in incognito only): <a href="' + esc(j.crmUrl) + '" target="_blank">' + esc(j.crmUrl.slice(0, 80)) + '…</a><br>Site: <a href="' + esc(j.siteUrl) + '" target="_blank">' + esc(j.siteUrl) + "</a>";
+          $("to").value = j.to; $("subject").value = j.subject; $("body").value = j.body;
+          $("s3").hidden = false; $("s3").scrollIntoView({ behavior: "smooth" });
+        }).catch(function (e) { busy($("build"), false, "Make the pitch"); $("m2").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
+      $("send").onclick = function () {
+        busy($("send"), true, "Sending…"); $("m3").textContent = "";
+        api({ action: "send", to: $("to").value, subject: $("subject").value, body: $("body").value, bcc_me: $("bcc").checked }).then(function (j) {
+          if (!j.ok) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
+          $("send").textContent = "Sent ✓"; $("m3").innerHTML = '<span class="ok">Sent to ' + esc($("to").value) + " from " + esc(j.from) + ".</span>";
+        }).catch(function (e) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
+      $("copy").onclick = function () { try { navigator.clipboard.writeText($("body").value); $("m3").textContent = "Message copied. Paste it into Gmail."; } catch (e) {} };
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+// pitch-v1: one-stop agent pitch. prepare = value the listing and list comps; build = report + photo read + CRM demo link + drafted email; send = email it.
+// Platform admin only (/admin/api/* also needs a login via middleware).
+import type { APIRoute } from "astro";
+import { findSubject, runCma, summarize } from "../../../lib/cma";
+import { readCondition } from "../../../lib/cmaVision";
+import { sbAdmin, keysFor, normEmailX } from "../../../lib/crm";
+import { signCrmDemo } from "../../../lib/crmDemo";
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as any).process?.env?.[k] || "").trim();
+const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+const money = (v: number) => "$" + Math.round(v).toLocaleString("en-CA");
+const k = (v: number) => "$" + Math.round(v / 1000) + "K";
+const r1k = (v: number) => Math.round(v / 1000) * 1000;
+const short = (a: string) => String(a || "").split(",")[0].trim();
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function siteInfo(sb: any, siteId: string) {
+  const { data: site } = await sb.from("sites").select("id, site_name, domain, city, primary_city, agent_id").eq("id", siteId).maybeSingle();
+  if (!site) return null;
+  let agent: any = null;
+  if (site.agent_id) { const { data } = await sb.from("agents").select("name, email, brokerage").eq("id", site.agent_id).maybeSingle(); agent = data; }
+  const city = String(site.primary_city || site.city || "nanaimo").toLowerCase().trim().replace(/\s+/g, "-");
+  return { site, agent, city, domain: String(site.domain || "").replace(/^www\./, "") };
+}
+
+async function valueIt(city: string, mls: string) {
+  const found: any = await findSubject(city, { mls });
+  if (!found?.subject) return { error: found?.error || "Couldn't find that MLS® number in the listings cache." };
+  if (!found.subject.sqft) return { error: "That listing has no square footage on file, so it can't be valued here. Use the CMA page and enter it by hand." };
+  const cma: any = await runCma(city, found.subject);
+  if (!cma?.comps?.length) return { error: "No comparable sales found for this home." };
+  return { cma };
+}
+
+export const POST: APIRoute = async ({ request, locals }) => {
+  const access: any = (locals as any).adminAccess;
+  if (!access?.isPlatformAdmin) return json({ ok: false, error: "Platform admin only." }, 403);
+  const b: any = await request.json().catch(() => ({}));
+  const sb = sbAdmin();
+  const siteId = String(b.site_id || "");
+  const mls = String(b.mls || "").replace(/[^A-Za-z0-9]/g, "");
+
+  try {
+    if (b.action === "prepare") {
+      if (!UUID.test(siteId) || !mls) return json({ ok: false, error: "Pick an agent and enter an MLS® number." }, 400);
+      const si = await siteInfo(sb, siteId); if (!si) return json({ ok: false, error: "Site not found." }, 404);
+      const v: any = await valueIt(si.city, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
+      const s = v.cma.subject;
+      return json({ ok: true, subject: { address: s.address, listPrice: s.status === "A" ? s.listPrice : null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, year: s.year },
+        comps: v.cma.comps.map((c: any) => ({ mls: c.mls, address: c.address, area: c.area, soldPrice: c.soldPrice, soldDate: c.soldDate, adjusted: c.adjusted, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm })),
+        agent: { name: si.agent?.name || "", email: /@demo\.bc\.realestate$/i.test(si.agent?.email || "") ? "" : si.agent?.email || "" } });
+    }
+
+    if (b.action === "build") {
+      if (!UUID.test(siteId) || !mls) return json({ ok: false, error: "Pick an agent and enter an MLS® number." }, 400);
+      const name = String(b.name || "").trim().slice(0, 120), email = normEmailX(b.email);
+      if (!name || !email) return json({ ok: false, error: "Agent name and real email are needed." }, 400);
+      const si = await siteInfo(sb, siteId); if (!si) return json({ ok: false, error: "Site not found." }, 404);
+      if (!/\.bc\.realestate$/.test(si.domain)) return json({ ok: false, error: "Pitches are for demo sites (name.bc.realestate) only." }, 400);
+      if (!si.site.agent_id) return json({ ok: false, error: "That demo site has no login account." }, 400);
+      const v: any = await valueIt(si.city, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
+      const cma = v.cma, s = cma.subject;
+      const skip = new Set((Array.isArray(b.skip) ? b.skip : []).map(String));
+      const comps = cma.comps.filter((c: any) => !skip.has(String(c.mls)));
+      const sm = summarize(comps); if (!sm) return json({ ok: false, error: "Tick at least one comp." }, 400);
+      const core: number[] = cma.confidence?.core || [0.94, 1.07];
+      const base = r1k(sm.likely), listPrice = s.status === "A" ? Number(s.listPrice) || null : null;
+
+      // 1. AI photo read (saved into the report so the agent's click is instant)
+      let read: any = null;
+      try { const rr: any = await readCondition(mls, access); if (rr && !rr.error) read = rr; } catch {}
+      const pct = read ? Number(read.suggested_pct) || 0 : 0, withCond = r1k(base * (1 + pct / 100));
+
+      // 2. shared CMA report (pitch mode)
+      const agentName = name;
+      const data: any = {
+        v: 4, pitch: true, city: si.city, mls, address: s.address, listPrice, listedAt: s.listedAt || null,
+        likely: base, lo: r1k(base * core[0]), hi: r1k(base * core[1]), core, criteria: cma.criteria || "", activeCount: cma.activeCount || (cma.actives || []).length,
+        confidence: cma.confidence ? { level: cma.confidence.level, reasons: cma.confidence.reasons || [] } : null,
+        subject: { beds: s.beds, baths: s.baths, sqft: s.sqft, year: s.year, lot: s.lot, type: s.type || s.family, area: s.area },
+        comps: comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldDate: c.soldDate, soldPrice: c.soldPrice, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm, adjusted: c.adjusted })),
+        actives: (cma.actives || []).filter((a: any) => String(a.mls) !== mls).map((a: any) => ({ mls: a.mls, image: a.image, address: a.address, area: a.area, price: a.price, sqft: a.sqft, beds: a.beds, year: a.year, listedAt: a.listedAt })),
+        agent: { agentName, agentEmail: si.agent?.email && !/@demo\./.test(si.agent.email) ? si.agent.email : email, siteName: si.site.site_name || "", brokerage: si.agent?.brokerage || "" },
+        generatedAt: new Date().toISOString(), ...(read ? { photoRead: read } : {}),
+      };
+      const { data: rep, error: rErr } = await sb.from("cma_reports").insert({ site_id: siteId, mls, person_key: null, data }).select("id").single();
+      if (rErr || !rep) return json({ ok: false, error: "Couldn't save the report: " + (rErr?.message || "") }, 500);
+      const reportUrl = `https://${si.domain}/report/${rep.id}`;
+
+      // 3. CRM demo: the agent as their own contact and seller
+      const key = keysFor(email, null)[0];
+      await sb.from("crm_people").upsert({ site_id: siteId, person_key: key, display_name: name, email, manual: true, consent_express_on: new Date().toISOString().slice(0, 10), listing_mls: mls, is_seller: true, updated_at: new Date().toISOString() }, { onConflict: "site_id,person_key" });
+      const crmUrl = `https://${si.domain}/crm-demo?t=${encodeURIComponent(signCrmDemo({ s: siteId, k: key, e: email, u: si.site.agent_id, x: Date.now() + 30 * 864e5 }))}`;
+
+      // 4. the email
+      const first = name.split(/\s+/)[0];
+      const addr = short(s.address);
+      const areas: any[] = Array.isArray(read?.areas) ? read.areas : [];
+      const nice = (a: string) => a.toLowerCase().replace("windows/exterior", "windows and exterior").replace("overall finish", "finishes");
+      const up = areas.filter((a) => /updated|renovated/.test(a.rating)).map((a) => nice(a.area));
+      const dated = areas.filter((a) => a.rating === "dated").map((a) => nice(a.area));
+      const list = (xs: string[]) => xs.length <= 1 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
+      const saw = up.length || dated.length ? `picks up ${up.length ? "the updated " + list(up) : "the condition"}${dated.length ? ` (and the dated ${list(dated)})` : ""}, ` : "";
+      let gap = "";
+      if (listPrice) { const g = listPrice / withCond - 1; gap = Math.abs(g) < 0.02 ? `That's right in line with your ${money(listPrice)}.` : g < 0 ? `Your ${money(listPrice)} sits just under that.` : `Your ${money(listPrice)} sits about ${Math.round(g * 100)}% above that, which a buyer's agent would see too.`; }
+      const valueLine = read
+        ? `Comps alone put it around ${k(base)}. Then click "Read the photos & description" at the top. The AI reviews your listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${gap} Curious whether that matches your read.`
+        : `Comps alone put it around ${k(base)}. Click "Read the photos & description" at the top and the AI reviews your listing photos and write-up to adjust for condition. ${gap} Curious whether that matches your read.`;
+      const pw = env("DEMO_ACCESS_CODE");
+      const subject = `Ran your ${addr.replace(/^\d+\s+/, "")} listing through something I'm building`;
+      const body = `Hi ${first},
+
+I ran your listing at ${addr} through a valuation tool I've been building:
+
+${reportUrl}
+
+${valueLine.replace(/\s+/g, " ").trim()}
+
+It works both sides of a deal. If I had a buyer for this listing, I'd run it to see whether the price is accurate or out of line before we write an offer. On the listing side, if a home sits at 100 days with no deal, running it for your seller shows where the market actually is, from real sales, not just your opinion. And it's one click to send them a link like this one.
+
+So hey, here's your site:
+
+https://${si.domain}${pw ? `\nPassword: ${pw}` : ""}
+
+Have a look around. If you like it, I'd be happy to walk you through the stuff behind the scenes. The article generator makes local guide pages that are worth their weight in SEO gold. The CRM has some nice features to help you stay on top of your buyers and past clients, including an email builder that suggests relevant topics for each person and lets you drop in rich market details and graphs with a click.
+
+You can try the CRM right now. This link signs you in with yourself set up as a contact, and as the seller of your own listing, so send yourself an email and see what your clients would get:
+
+${crmUrl}
+
+Just so you know, it's all still in beta. I'm waiting on VIREB approval and finishing the company setup, so it's private for now (hence the password) and not something you could put on your own domain just yet. That's also why your feedback now is so valuable.
+
+I'd really value your honest take, especially on the numbers.
+
+Chris`;
+      return json({ ok: true, to: email, subject, body, reportUrl, crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, listPrice, comps: comps.length }, photoRead: !!read });
+    }
+
+    if (b.action === "send") {
+      const to = normEmailX(b.to), subject = String(b.subject || "").trim().slice(0, 200), text = String(b.body || "").trim();
+      if (!to || !subject || !text) return json({ ok: false, error: "Needs a To address, subject and message." }, 400);
+      const rkey = env("RESEND_API_KEY"); if (!rkey) return json({ ok: false, error: "RESEND_API_KEY is not set." }, 500);
+      const myName = env("DEFAULT_AGENT_NAME") || "Chris Crump", myEmail = env("DEFAULT_AGENT_EMAIL") || "chris@crump.ca";
+      const senderDomain = (env("SENDER_ADDRESS") || "notify@bc.realestate").split("@")[1] || "bc.realestate";
+      const from = `${myName} <${myName.toLowerCase().split(/\s+/)[0].replace(/[^a-z0-9]/g, "") || "chris"}@${senderDomain}>`;
+      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${esc(text).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60">${u.length > 70 ? u.slice(0, 60) + "…" : u}</a>`).replace(/\n/g, "<br>")}</div>`;
+      const r = await fetch("https://api.resend.com/emails", {
+        method: "POST", headers: { Authorization: `Bearer ${rkey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: [to], ...(b.bcc_me ? { bcc: [myEmail] } : {}), reply_to: myEmail, subject, text, html }),
+      });
+      const j: any = await r.json().catch(() => ({}));
+      if (!r.ok) return json({ ok: false, error: j?.message || "Resend error " + r.status }, 502);
+      return json({ ok: true, id: j.id, from });
+    }
+    return json({ ok: false, error: "Unknown action" }, 400);
+  } catch (e: any) {
+    return json({ ok: false, error: e?.message || "Something went wrong." }, 500);
+  }
+};

@@ -9,6 +9,12 @@ export const prerender = false;
 const page = (msg: string, status = 400) => new Response(`<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>CRM demo</title><body style="font-family:system-ui;max-width:520px;margin:15vh auto;padding:0 20px;color:#2b2b2b"><h1 style="font-size:20px">CRM demo</h1><p>${msg}</p></body>`, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 
 export const GET: APIRoute = async ({ url, cookies, redirect }) => {
+  // crm-demo-v1: /crm-demo?end=1 signs out of the demo and clears the lock
+  if (url.searchParams.get("end")) {
+    try { await createSupabaseServerClient(cookies).auth.signOut(); } catch {}
+    cookies.delete(CRM_DEMO_COOKIE, { path: "/" });
+    return redirect("/login", 303);
+  }
   const raw = url.searchParams.get("t") || "";
   const demo = readCrmDemo(raw);
   if (!demo) return page("This demo link has expired or isn't valid. Ask Chris for a new one.");

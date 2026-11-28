@@ -29,6 +29,7 @@ export function readCrmDemo(token: string | null | undefined): CrmDemo | null {
 export async function crmDemoBlock(demo: CrmDemo, pathname: string, url: URL, request: Request): Promise<{ redirect?: string; deny?: string } | null> {
   const home = `/admin/person?site_id=${encodeURIComponent(demo.s)}&key=${encodeURIComponent(demo.k)}`;
   const p = pathname.replace(/\/+$/, "");
+  if (p === "/crm-demo") return null;
   if (!p.startsWith("/admin/api/")) {
     if (p === "/admin/person" && url.searchParams.get("site_id") === demo.s && url.searchParams.get("key") === demo.k) return null;
     if (p === "/admin/plans" && url.searchParams.get("site_id") === demo.s) return null; // email plans are part of the CRM
