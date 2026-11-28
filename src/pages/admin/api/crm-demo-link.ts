@@ -15,6 +15,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const siteId = String(b.site_id || "");
   const name = String(b.name || "").trim().slice(0, 120);
   const email = normEmailX(b.email);
+  const listingMls = String(b.listing_mls || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || null;
   if (!UUID.test(siteId)) return json({ ok: false, error: "Pick a site." }, 400);
   if (!name || !email) return json({ ok: false, error: "Name and the agent's real email are needed." }, 400);
   const sb = sbAdmin();
@@ -27,7 +28,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
   const key = keysFor(email, null)[0];
   if (!key) return json({ ok: false, error: "That email doesn't look right." }, 400);
-  const { error } = await sb.from("crm_people").upsert({ site_id: siteId, person_key: key, display_name: name, email, manual: true, updated_at: new Date().toISOString() }, { onConflict: "site_id,person_key" });
+  const { error } = await sb.from("crm_people").upsert({ site_id: siteId, person_key: key, display_name: name, email, manual: true, consent_express_on: new Date().toISOString().slice(0, 10), ...(listingMls ? { listing_mls: listingMls, is_seller: true } : {}), updated_at: new Date().toISOString() }, { onConflict: "site_id,person_key" });
   if (error) return json({ ok: false, error: "Couldn't add the contact: " + error.message }, 500);
 
   const days = Math.min(60, Math.max(1, Number(b.days) || 30));

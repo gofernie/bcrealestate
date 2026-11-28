@@ -31,9 +31,12 @@ export async function crmDemoBlock(demo: CrmDemo, pathname: string, url: URL, re
   const p = pathname.replace(/\/+$/, "");
   if (!p.startsWith("/admin/api/")) {
     if (p === "/admin/person" && url.searchParams.get("site_id") === demo.s && url.searchParams.get("key") === demo.k) return null;
+    if (p === "/admin/plans" && url.searchParams.get("site_id") === demo.s) return null; // email plans are part of the CRM
     return { redirect: home };
   }
   const api = p.slice("/admin/api/".length);
+  // the seller email values the listing in the background: allow plain read-only CMA lookups, not the AI photo read or back-testing
+  if (api === "cma") return request.method === "GET" && !["photoread", "backtest", "blind1", "fresh"].some((k) => url.searchParams.has(k)) ? null : { deny: "Not part of the CRM demo." };
   if (!["people", "person-email", "plans", "checklist", "listing-search"].includes(api)) return { deny: "Not part of the CRM demo." };
   if (url.searchParams.get("site_id") && url.searchParams.get("site_id") !== demo.s) return { deny: "Not part of the CRM demo." };
   if (url.searchParams.get("key") && url.searchParams.get("key") !== demo.k) return { deny: "Not part of the CRM demo." };
