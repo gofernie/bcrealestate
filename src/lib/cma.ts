@@ -367,7 +367,14 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
     if (s.lat && s.lng && num(r.lat) && Number(r.lng)) return km(s.lat, s.lng, Number(r.lat), Number(r.lng)) <= 3 || (!!s.area && areaKey(r.normalized_area || r.area) === areaKey(s.area));
     return !s.area || areaKey(r.normalized_area || r.area) === areaKey(s.area);
   }).map((r: any) => ({ mls: r.mls_number, address: r.address, area: r.normalized_area || r.area, price: num(r.price), sqft: num(r.sqft), beds: num(r.beds), year: num(r.year_built), listedAt: r.listed_at, image: imgUrl(r.image_url, "small"), lat: num(r.lat), lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null }))
-    .sort((a: any, b: any) => (a.price || 0) - (b.price || 0));
+    .sort((a: any, b: any) => (a.price || 0) - (b.price || 0))
+    // cma-active-band-v1: competition = similar homes at a similar price (60%-150% of the comps' middle), so a $610K home on its own land doesn't sit next to a $300K park mobile
+    .filter((a: any) => {
+      const adj = (comps || []).map((c: any) => Number(c.adjusted) || 0).filter((v: number) => v > 0).sort((x: number, y: number) => x - y);
+      if (!adj.length || !a.price) return true;
+      const mid = adj[Math.floor(adj.length / 2)];
+      return a.price >= mid * 0.6 && a.price <= mid * 1.5;
+    });
 
   const areas = [...new Set(comps0.map((c) => areaKey(c.area)).filter(Boolean))].sort();
   return {
