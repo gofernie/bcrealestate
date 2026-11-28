@@ -31,7 +31,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const mls = String(s.mls || "").replace(/[^A-Za-z0-9]/g, "");
   const comps = Array.isArray(s.comps) ? s.comps.slice(0, 30) : [];
   if (!mls || !comps.length || !(Number(s.likely) > 0)) return json({ error: "Value a listed home first (needs an MLS® number and comps)." }, 400);
-  const siteId = access.currentSiteId || null;
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  // cma-share-v2: platform admin can prepare it for any agent's site; agents always share as themselves
+  const siteId = (access.isPlatformAdmin && UUID.test(String(b.site_id || "")) ? String(b.site_id) : access.currentSiteId) || null;
   const sb = createClient(env("PUBLIC_SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
   const agent = await agentFor(sb, siteId);
   const data = {

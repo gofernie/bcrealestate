@@ -6,6 +6,16 @@ const city = (Astro.url.searchParams.get("city") || "nanaimo").toLowerCase();
 const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 // cma-map-v1: same light basemap as the site's listing modal
 const jawgToken = import.meta.env.PUBLIC_JAWG_ACCESS_TOKEN || "";
+// cma-share-v2: platform admin picks which agent a shared report is prepared for
+const __acc: any = (Astro.locals as any).adminAccess || null;
+let shareSites: any[] = [];
+if (__acc?.isPlatformAdmin) {
+  const { createClient } = await import("@supabase/supabase-js");
+  const __sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+  const { data } = await __sb.from("sites").select("id, site_name, domain").order("site_name");
+  shareSites = data || [];
+}
+const shareDefault = String(__acc?.currentSiteId || "");
 const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d0562bb6d/{z}/{x}/{y}.png?access-token=${encodeURIComponent(jawgToken)}` : "";
 ---
 <html lang="en">
@@ -232,6 +242,15 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
     <p class="sub no-print" style="margin:0">Agent tool · not shown on any public page</p>
     <h1>Market valuation · {cityLabel}</h1>
     <p class="sub">Comparable sales from the cached sold data, time-adjusted with the {cityLabel} index.</p>
+    {shareSites.length > 0 && (
+      <p class="no-print" style="margin:-8px 0 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px;color:#5d6868">
+        <strong style="color:#1f2a2a">Share link is prepared for</strong>
+        <select id="share-site" style="font-size:14px;padding:6px 8px">
+          {shareSites.map((s: any) => <option value={s.id} selected={s.id === shareDefault}>{s.site_name || s.domain} ({s.domain})</option>)}
+        </select>
+        <span>· their name and web address go on the report</span>
+      </p>
+    )}
     <p class="tip no-print"><strong>Working with a buyer?</strong> Run any active listing through this too. It gives you an independent read on the home from the sales around it, so you can see whether the list price is right before you write an offer.</p>
 
     <form class="card no-print" id="cma-form">
@@ -607,7 +626,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
           comps: data.comps.filter(function (c) { return !off[c.mls]; }),
           actives: (data.actives || []).filter(function (a) { return String(a.mls) !== String(s.mls); }) };
         sh.disabled = true; sh.textContent = "Saving…";
-        fetch("/admin/api/cma-share", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ snapshot: snap }) }).then(function (r) { return r.json(); }).then(function (j) {
+        fetch("/admin/api/cma-share", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ snapshot: snap, site_id: (document.getElementById("share-site") || {}).value || "" }) }).then(function (r) { return r.json(); }).then(function (j) {
           sh.disabled = false;
           var box = document.getElementById("share-out");
           if (!box) { box = document.createElement("div"); box.id = "share-out"; box.className = "card no-print"; sh.closest("section").insertAdjacentElement("afterend", box); }
