@@ -1,6 +1,5 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
-import { demoGuide } from "../../../lib/demoGuide.mjs";
 
 export const prerender = false;
 
@@ -69,8 +68,15 @@ export const POST: APIRoute = async ({ request, url }) => {
       await sb.from("agents").delete().eq("id", agent.id); await sb.auth.admin.deleteUser(authId);
       return json({ error: "Site insert failed: " + (sErr?.message || "") }, 500);
     }
-    // demo-guide-v1: every new demo starts with the sample personal guide
-    try { const g = demoGuide(city); await sb.from("guide_pages").insert({ site_id: site.id, city, slug: g.slug, title: g.title, eyebrow: g.eyebrow, meta_description: g.meta_description, neighbourhood_copy: g.neighbourhood_copy, status: "live", template: "custom" }); } catch (e) { console.error("demo guide insert failed", e); }
+    // demo-guide-v2: copy the template site's demo guide(s) for this city (e.g. "How much are houses in Nanaimo BC?")
+    try {
+      const { data: dg } = await sb.from("guide_pages").select("*").eq("site_id", TEMPLATE_SITE_ID).eq("city", city).in("slug", ["how-much-are-houses-in-nanaimo-bc"]);
+      for (const g of dg || []) {
+        const row: any = { ...g };
+        for (const k of ["id", "created_at", "updated_at", "site_id", "ai_status", "ai_draft", "ai_error", "ai_started_at", "ai_notes"]) delete row[k];
+        await sb.from("guide_pages").insert({ ...row, site_id: site.id, status: "live" });
+      }
+    } catch (e) { console.error("demo guide copy failed", e); }
     return json({ ok: true, id: site.id, url: `https://${domain}/${city}/` });
   } catch (e: any) {
     return json({ error: e?.message || "Create failed" }, 500);
