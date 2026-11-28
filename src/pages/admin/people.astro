@@ -2,7 +2,7 @@
 // crm-v1: People — one record per buyer, with a Today list
 import AdminTopNav from "../../components/AdminTopNav.astro";
 import CrmStyles from "../../components/crm/CrmStyles.astro";
-import { loadPeople, STAGES, stageLabel, fmtPhone, sbAdmin, todayStr, ago, fuText } from "../../lib/crm";
+import { loadPeople, STAGES, stageLabel, fmtPhone, sbAdmin, todayStr, ago, fuText, plusDays } from "../../lib/crm";
 export const prerender = false;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,11 +28,11 @@ const openT = UUID.test(siteId) ? ((await sbAdmin().from("crm_tasks").select("pe
 const tmap = new Map();
 for (const x of openT) { if (!tmap.has(x.person_key)) tmap.set(x.person_key, []); tmap.get(x.person_key).push(x); }
 const tasksOf = (p: any) => p.keys.flatMap((k: string) => tmap.get(k) || []).sort((a: any, b: any) => String(a.due_on || "9999").localeCompare(String(b.due_on || "9999")));
-const dueOf = (p: any) => tasksOf(p).filter((x: any) => x.due_on && x.due_on <= today);
-const due = people.filter((p) => dueOf(p).length).sort((a, b) => String(dueOf(a)[0].due_on).localeCompare(String(dueOf(b)[0].due_on)));
-const hot = people.filter((p) => !["closed", "past", "notnow"].includes(p.stage) && p.lastActivity > day3 && p.lastActivity > p.lastAgentTouch && (p.counts.loves + p.counts.likes + p.counts.enquiries) > 0 && !due.includes(p))
+const week = plusDays(7); const dueOf = (p: any) => tasksOf(p).filter((x: any) => x.due_on && x.due_on <= week);
+const due = people.filter((p) => dueOf(p).length).sort((a, b) => String(dueOf(a)[0].due_on).localeCompare(String(dueOf(b)[0].due_on))); const dueNow = due.filter((p) => dueOf(p)[0].due_on <= today);
+const hot = people.filter((p) => !["closed", "past", "notnow"].includes(p.stage) && p.lastActivity > day3 && p.lastActivity > p.lastAgentTouch && (p.counts.loves + p.counts.likes + p.counts.enquiries) > 0 && !dueNow.includes(p))
   .sort((a, b) => b.recentLoves - a.recentLoves || b.lastActivity - a.lastActivity);
-const fresh = people.filter((p) => !p.manual && p.stage === "new" && !p.lastAgentTouch && p.firstSeen > day14 && !due.includes(p) && !hot.includes(p));
+const fresh = people.filter((p) => !p.manual && p.stage === "new" && !p.lastAgentTouch && p.firstSeen > day14 && !dueNow.includes(p) && !hot.includes(p));
 const sellers = people.filter((p) => p.listingMls && Date.now() - (p.lastAgentTouch || 0) > 7 * 864e5).sort((a, b) => (a.lastAgentTouch || 0) - (b.lastAgentTouch || 0));
 const stageCount = (s: string) => people.filter((p) => p.stage === s).length;
 const fc: any = {
@@ -64,11 +64,11 @@ const FILTERS = [["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has ta
         <h2>Today</h2>
         <section class="today">
           <div class="crm-card">
-            <h3>Tasks due {!!(due.length) && <span class="n">{due.length}</span>}</h3>
-            <p class="hint">Due today or overdue.</p>
+            <h3>Tasks {!!(due.length) && <span class="n">{due.length}</span>}</h3>
+            <p class="hint">Overdue, today and the next 7 days.</p>
             {due.slice(0, 8).map((p) => { const t0 = dueOf(p)[0]; const more = tasksOf(p).length - 1; return <a class="t" href={href(p)}><strong>{p.name}</strong><span class={today > t0.due_on ? "overdue" : ""}>{fuText(t0.due_on)} · {t0.title}{more > 0 ? ` · +${more} more` : ""}</span></a>; })}
             {due.length > 8 && <div class="empty">+{due.length - 8} more people with tasks due</div>}
-            {!due.length && <div class="empty">Nothing due.</div>}
+            {!due.length && <div class="empty">Nothing in the next 7 days.</div>}
           </div>
           <div class="crm-card">
             <h3>Active since you last reached out {!!(hot.length) && <span class="n">{hot.length}</span>}</h3>
@@ -90,7 +90,7 @@ const FILTERS = [["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has ta
           </div>
         </section>
 
-        <h2 style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span>Everyone <span style="font-weight:600;color:#a8a196;">· {people.length}</span></span><button class="btn dark" id="add-person" type="button" style="text-transform:none;letter-spacing:0;">+ Add person</button></h2>
+        <h2 style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span>Everyone <span style="font-weight:600;color:#a8a196;">· {people.length}</span></span><span style="display:flex;gap:8px;"><a class="btn" href={`/admin/import?site_id=${encodeURIComponent(siteId)}`} style="text-transform:none;letter-spacing:0;">Import CSV</a><button class="btn dark" id="add-person" type="button" style="text-transform:none;letter-spacing:0;">+ Add person</button></span></h2>
         <div class="crm-card" id="add-form" data-site={siteId} style="display:none;padding:16px;margin:0 0 14px;">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
             <input id="ap-name" placeholder="Name" autocomplete="off" style="border:1px solid #d9d2c6;border-radius:6px;padding:9px 10px;font:inherit;font-size:.9rem;" />

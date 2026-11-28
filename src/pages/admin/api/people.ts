@@ -1,6 +1,6 @@
 // crm-v1: save stage / follow-up / name, add notes, mark followed up
 import type { APIRoute } from "astro";
-import { sbAdmin, STAGES, stageLabel, keysFor, normEmailX, normPhoneX } from "../../../lib/crm";
+import { sbAdmin, STAGES, stageLabel, keysFor, normEmailX, normPhoneX, todayStr } from "../../../lib/crm";
 import { stopClosedPlans } from "../../../lib/drips";
 export const prerender = false;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,7 +40,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (!title) return json({ ok: false, error: "Empty task" }, 400);
       const due = b.due ? String(b.due).slice(0, 10) : null;
       if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return json({ ok: false, error: "Bad date" }, 400);
-      const { error } = await sb.from("crm_tasks").insert({ site_id: siteId, person_key: key, title, due_on: due, created_by: by });
+      const { error } = await sb.from("crm_tasks").insert({ site_id: siteId, person_key: key, title, due_on: due, created_by: by, repeat: ["weekly", "monthly", "quarterly", "yearly"].includes(String(b.repeat)) || /^every:([1-9]\d{0,2}):(days|weeks|months)$/.test(String(b.repeat)) ? String(b.repeat) : null });
       if (error) throw error;
       await syncNext();
     } else if (["task_done", "task_undo", "task_delete"].includes(b.action)) {
@@ -50,9 +50,17 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (!tk) return json({ ok: false, error: "Task not found" }, 404);
       if (b.action === "task_done") {
         await sb.from("crm_tasks").update({ done_at: new Date().toISOString() }).eq("id", id);
+        if (tk.repeat) {
+          const step = (d: Date) => { const cm = String(tk.repeat).match(/^every:(\d+):(days|weeks|months)$/); if (cm) { const n = Number(cm[1]); if (cm[2] === "days") d.setUTCDate(d.getUTCDate() + n); else if (cm[2] === "weeks") d.setUTCDate(d.getUTCDate() + 7 * n); else d.setUTCMonth(d.getUTCMonth() + n); return d; } if (tk.repeat === "weekly") d.setUTCDate(d.getUTCDate() + 7); else if (tk.repeat === "monthly") d.setUTCMonth(d.getUTCMonth() + 1); else if (tk.repeat === "quarterly") d.setUTCMonth(d.getUTCMonth() + 3); else d.setUTCFullYear(d.getUTCFullYear() + 1); return d; };
+          const today = todayStr();
+          let nd = step(new Date((tk.due_on || today) + "T12:00:00Z")).toISOString().slice(0, 10);
+          if (nd <= today) nd = step(new Date(today + "T12:00:00Z")).toISOString().slice(0, 10);
+          const { data: nx } = await sb.from("crm_tasks").insert({ site_id: siteId, person_key: tk.person_key, title: tk.title, due_on: nd, repeat: tk.repeat, created_by: by }).select("id").single();
+          if (nx?.id) await sb.from("crm_tasks").update({ next_id: nx.id }).eq("id", id);
+        }
         await note(`Done: ${tk.title}`, "system");
       } else if (b.action === "task_undo") {
-        await sb.from("crm_tasks").update({ done_at: null }).eq("id", id);
+        await sb.from("crm_tasks").update({ done_at: null }).eq("id", id); if (tk.next_id) { await sb.from("crm_tasks").delete().eq("id", tk.next_id).is("done_at", null); await sb.from("crm_tasks").update({ next_id: null }).eq("id", id); }
         const { data: dn } = await sb.from("crm_notes").select("id").eq("site_id", siteId).eq("person_key", key).eq("kind", "system").eq("body", `Done: ${tk.title}`).order("created_at", { ascending: false }).limit(1).maybeSingle();
         if (dn) await sb.from("crm_notes").delete().eq("id", dn.id);
       } else {

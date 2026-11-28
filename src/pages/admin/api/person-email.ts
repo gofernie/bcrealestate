@@ -349,7 +349,7 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
           subject: `${short}: how our price compares`,
           body: `${hi}\n\nI ran a fresh check on ${short} against today's market, and our price is in a good spot.\n\nWhere we are:\n\u2022 Listed at ${money(S.listPrice)}${dd ? `, ${dd}` : ""}${sinceLine}\n\u2022 ${S.activeCount} similar homes are for sale right now${S.cheaper ? `, and ${S.cheaper} of the closest matches are priced below ours` : ""}\n\nWhat recent sales tell us:\n\u2022 ${S.compsN} comparable sales nearby, adjusted for size, lot, age and today's market, point to a likely value around ${money(S.likely)}.\n\u2022 Similar homes have mostly sold between ${kk(S.lo)} and ${kk(S.hi)}.\n\u2022 ${pctGap <= -2 ? `Our asking price is about ${Math.abs(pctGap)}% below that, so we're priced to attract buyers.` : "Our asking price sits right in line with that."}${sread ? `\n\u2022 Across ${area}: ${sread.headline} ${sread.detail}` : ""}\n\nWhat that means:\nPrice isn't what's holding us back. ${S.dom != null && S.dom > 21 ? `After ${S.dom} days, the focus is on getting more of the right buyers through the door:` : "The focus now is on getting the right buyers through the door:"} fresh photos or a new lead photo, re-sharing it with buyers searching in this range, and an open house.${reportLink ? `\n\nHere are the comparable sales I used: ${reportLink}` : ""}\n\nDo you have time this week to talk through next steps?` });
       }
-      ideas.push({ id: "sellerupdate", icon: "🏷", label: "Seller check-in", why: dd ? `Listed ${dd}` : "Keep them in the loop", subject: `Update on ${short}`,
+      ideas.push({ id: "sellerupdate", icon: "🏡", label: "Seller check-in", why: dd ? `Listed ${dd}` : "Keep them in the loop", subject: `Update on ${short}`,
         body: `${hi}\n\nA quick update on ${short}${dd ? `, now ${dd}` : ""}.\n\n\u2022 There are ${S.activeCount} similar homes for sale right now.${S.likely ? `\n\u2022 Recent comparable sales point to a likely value around ${money(S.likely)}.` : ""}${sread ? `\n\u2022 Across ${area}: ${sread.headline}` : ""}\n\nI'll keep you posted on showings and feedback. Is there anything you'd like me to change or try?` });
     }
     if (since) {
@@ -393,7 +393,7 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
     let context = "";
     if (seller) {
       const S = seller, last = p.lastAgentTouch ? Math.round((Date.now() - p.lastAgentTouch) / 864e5) : null;
-      context = `🏷 Selling ${String(S.address).split(",")[0]} · asking ${money(S.listPrice)}${S.dom != null ? ` · ${S.dom} days on market` : ""}` +
+      context = `🏡 Selling ${String(S.address).split(",")[0]} · asking ${money(S.listPrice)}${S.dom != null ? ` · ${S.dom} days on market` : ""}` +
         (S.likely ? `\nCMA likely ${money(S.likely)} · asking is ${Math.abs(Math.round(S.gap * 100))}% ${S.gap >= 0 ? "above" : "below"} it` : "") +
         `\nLast contact: ${last == null ? "none logged" : last === 0 ? "today" : last + " day" + (last === 1 ? "" : "s") + " ago"}` +
         (S.gap != null && S.gap >= 0.02 ? "\nA pricing conversation is due." : "\nKeep them posted on the market.");
