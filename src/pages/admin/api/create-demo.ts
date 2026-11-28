@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
+import { demoGuide } from "../../../lib/demoGuide.mjs";
 
 export const prerender = false;
 
@@ -68,6 +69,8 @@ export const POST: APIRoute = async ({ request, url }) => {
       await sb.from("agents").delete().eq("id", agent.id); await sb.auth.admin.deleteUser(authId);
       return json({ error: "Site insert failed: " + (sErr?.message || "") }, 500);
     }
+    // demo-guide-v1: every new demo starts with the sample personal guide
+    try { const g = demoGuide(city); await sb.from("guide_pages").insert({ site_id: site.id, city, slug: g.slug, title: g.title, eyebrow: g.eyebrow, meta_description: g.meta_description, neighbourhood_copy: g.neighbourhood_copy, status: "live", template: "custom" }); } catch (e) { console.error("demo guide insert failed", e); }
     return json({ ok: true, id: site.id, url: `https://${domain}/${city}/` });
   } catch (e: any) {
     return json({ error: e?.message || "Create failed" }, 500);
