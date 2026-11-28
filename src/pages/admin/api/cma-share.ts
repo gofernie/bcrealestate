@@ -46,5 +46,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
   };
   const { data: ins, error } = await sb.from("cma_reports").insert({ site_id: siteId, mls, person_key: null, data }).select("id").single();
   if (error || !ins) return json({ error: "Couldn't save the report: " + (error?.message || "") }, 500);
-  return json({ id: ins.id });
+  // cma-share-v1: link on the agent's own domain, wherever the agent clicked Share
+  let url = "";
+  if (siteId && !/^(localhost|127\.0\.0\.1)$/.test(new URL(request.url).hostname)) {
+    const { data: st } = await sb.from("sites").select("domain").eq("id", siteId).maybeSingle();
+    const dom = String(st?.domain || "").replace(/^www\./, "");
+    if (dom) url = `https://${dom}/report/${ins.id}`;
+  }
+  return json({ id: ins.id, url });
 };

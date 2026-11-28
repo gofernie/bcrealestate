@@ -318,6 +318,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return demoGatePage(safeBack, true);
   }
   if (pathname === "/crm-demo" || pathname === "/crm-demo/") return mainHandler(context, next); // crm-demo-v1: the signed link stands in for the site password
+  if (/^\/report\/[0-9a-f-]{36}\/?$/i.test(pathname) || /^\/api\/report-(listing|photoread)\/?$/.test(pathname)) { const r = await mainHandler(context, next); try { r.headers.set("X-Robots-Tag", "noindex, nofollow"); } catch {} return r; } // cma-share-v1: shared CMA reports open without the demo password (unguessable link, noindex)
   const isAsset = /^\/(_astro|_image|fonts|images|img|js|css)(\/|$)/.test(pathname) || /\.(css|js|mjs|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf|map)$/i.test(pathname);
   const hasAccess = context.cookies.get(DEMO_COOKIE)?.value === code;
   if (!hasAccess && !isAsset) return demoGatePage(pathname + search, false);
