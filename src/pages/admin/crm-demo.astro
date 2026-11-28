@@ -1,0 +1,50 @@
+---
+// crm-demo-v1: platform admin page to make a one-click CRM demo link for an agent (adds them as their own contact).
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { sbAdmin } from "../../lib/crm";
+export const prerender = false;
+const access: any = (Astro.locals as any).adminAccess || null;
+if (!access?.isPlatformAdmin) return Astro.redirect("/admin");
+const sb = sbAdmin();
+const { data: sites } = await sb.from("sites").select("id, site_name, domain, agent_id").ilike("domain", "%.bc.realestate").order("site_name");
+const want = String(Astro.url.searchParams.get("site_id") || access.currentSiteId || "");
+const agentIds = (sites || []).map((s: any) => s.agent_id).filter(Boolean);
+const { data: agents } = agentIds.length ? await sb.from("agents").select("id, name, email").in("id", agentIds) : { data: [] as any[] };
+const byId = Object.fromEntries((agents || []).map((a: any) => [a.id, a]));
+const rows = (sites || []).map((s: any) => ({ id: s.id, label: `${s.site_name || s.domain} (${s.domain})`, name: byId[s.agent_id]?.name || "", email: /@demo\.bc\.realestate$/i.test(byId[s.agent_id]?.email || "") ? "" : byId[s.agent_id]?.email || "" }));
+---
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex, nofollow" /><title>CRM demo link · Locus Admin</title></head>
+<body>
+  <AdminTopNav />
+  <main style="max-width:720px;margin:0 auto;padding:28px 20px 60px;font-family:'DM Sans',system-ui,sans-serif">
+    <h1 style="margin:0 0 6px">CRM demo link</h1>
+    <p style="color:#5d6868;margin:0 0 20px">One link that signs the agent into their demo site's CRM and opens <strong>themselves</strong> as a contact. No nav, nothing else in the admin reachable, and emails only go to their own address. It also skips the site password.</p>
+    <form id="f" style="display:grid;gap:12px;background:#fff;border:1px solid #e4e0d6;border-radius:12px;padding:18px">
+      <label>Demo site<br /><select name="site_id" style="width:100%;padding:9px">{rows.map((r: any) => <option value={r.id} selected={r.id === want} data-name={r.name} data-email={r.email}>{r.label}</option>)}</select></label>
+      <label>Agent's name<br /><input name="name" style="width:100%;padding:9px;box-sizing:border-box" /></label>
+      <label>Agent's real email (where their test emails go)<br /><input name="email" type="email" style="width:100%;padding:9px;box-sizing:border-box" /></label>
+      <label>Link works for (days)<br /><input name="days" type="number" value="30" min="1" max="60" style="width:120px;padding:9px" /></label>
+      <button style="justify-self:start;background:#2f6f73;color:#fff;border:0;border-radius:8px;padding:11px 18px;font-weight:700;cursor:pointer">Make link</button>
+      <div id="out"></div>
+    </form>
+  </main>
+  <script is:inline>
+    (function () {
+      var f = document.getElementById("f"), out = document.getElementById("out");
+      function fill() { var o = f.site_id.selectedOptions[0]; if (!o) return; f.name.value = o.getAttribute("data-name") || ""; f.email.value = o.getAttribute("data-email") || ""; }
+      f.site_id.onchange = fill; fill();
+      f.onsubmit = function (e) {
+        e.preventDefault(); out.textContent = "Making…";
+        fetch("/admin/api/crm-demo-link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site_id: f.site_id.value, name: f.name.value, email: f.email.value, days: f.days.value }) })
+          .then(function (r) { return r.json(); }).then(function (j) {
+            if (!j.ok) { out.textContent = j.error || "Couldn't make the link."; return; }
+            try { navigator.clipboard.writeText(j.url); } catch (e) {}
+            out.innerHTML = "<p><strong>Copied.</strong> Works for " + j.expiresDays + " days. Opening it signs you out of your own admin on that site, so test it in an incognito window.</p>";
+            var i = document.createElement("input"); i.readOnly = true; i.value = j.url; i.style.cssText = "width:100%;padding:9px;box-sizing:border-box"; i.onclick = function () { i.select(); }; out.appendChild(i);
+          }).catch(function (e) { out.textContent = e.message; });
+      };
+    })();
+  </script>
+</body>
+</html>

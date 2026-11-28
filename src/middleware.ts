@@ -4,6 +4,7 @@ import { purgeCache } from "@netlify/functions";
 import { createSupabaseServerClient } from "./lib/supabaseServer";
 import { resolveAdminAccess, checkApiAccess, forbiddenPage, isUuid, VIEW_AS_COOKIE, LAST_SITE_COOKIE } from "./lib/adminAccess";
 import { PLATFORM_ADMIN_IDS } from "./lib/guideAccess";
+import { readCrmDemo, crmDemoBlock, CRM_DEMO_COOKIE } from "./lib/crmDemo";
 
 const tagSafe = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const SHARED_HOSTS = new Set(["bc.realestate"]);
@@ -261,6 +262,16 @@ const mainHandler = defineMiddleware(async (context, next) => {
   if (gate.forbidden) return forbiddenPage(gate.forbidden);
   if (gate.redirect && gate.redirect !== `${pathname}${search}`) return context.redirect(gate.redirect);
   (context.locals as any).adminAccess = gate.access;
+  // crm-demo-v1: a CRM demo session (signed in through /crm-demo) only reaches its own contact
+  {
+    const demo = readCrmDemo(context.cookies.get(CRM_DEMO_COOKIE)?.value);
+    if (demo && demo.u === user.id) {
+      (context.locals as any).crmDemo = demo;
+      const blk = await crmDemoBlock(demo, pathname, context.url, context.request);
+      if (blk?.redirect) return context.redirect(blk.redirect);
+      if (blk?.deny) return new Response(JSON.stringify({ ok: false, error: blk.deny }), { status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
+  }
   // admin-api-guard-v1
   if (pathname.startsWith("/api/") || pathname.startsWith("/admin/api/")) {
     const check = await checkApiAccess(context.request.clone(), context.url, gate.access);
@@ -306,6 +317,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
     return demoGatePage(safeBack, true);
   }
+  if (pathname === "/crm-demo" || pathname === "/crm-demo/") return mainHandler(context, next); // crm-demo-v1: the signed link stands in for the site password
   const isAsset = /^\/(_astro|_image|fonts|images|img|js|css)(\/|$)/.test(pathname) || /\.(css|js|mjs|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf|map)$/i.test(pathname);
   const hasAccess = context.cookies.get(DEMO_COOKIE)?.value === code;
   if (!hasAccess && !isAsset) return demoGatePage(pathname + search, false);
