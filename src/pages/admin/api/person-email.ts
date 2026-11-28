@@ -78,7 +78,7 @@ const daysUntil = (b: string | null) => {
   return diff <= 14 ? diff : null;
 };
 
-async function sellerCtx(request: Request, sb: any, mls: string) {
+async function sellerCtx(request: Request, sb: any, mls: string, siteId = "") {
   const { data: lr } = await sb.from("listing_rows").select("*").eq("mls_number", mls).limit(1);
   const L: any = lr?.[0]; if (!L) return null;
   const city = String(L.normalized_city || L.city || "").toLowerCase().trim().replace(/\s+/g, "-");
@@ -98,13 +98,27 @@ async function sellerCtx(request: Request, sb: any, mls: string) {
     const r = (v: number) => Math.round(v / 1000) * 1000;
     likely = r(med * f); lo = r(likely * core[0]); hi = r(likely * core[1]); compsN = comps.length;
   }
+  // pitch-sync-v1: if this listing was pitched with a CMA report (chosen comps + AI photo read), use those numbers so the email matches the report
+  let pitchRep: any = null;
+  if (siteId) {
+    try {
+      const { data: pr } = await sb.from("cma_reports").select("data").eq("site_id", siteId).eq("mls", mls).eq("data->>pitch", "true").gte("created_at", new Date(Date.now() - 60 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(1);
+      pitchRep = pr?.[0]?.data || null;
+    } catch {}
+  }
+  if (pitchRep?.likely && Array.isArray(pitchRep.comps) && pitchRep.comps.length) {
+    const pct = pitchRep.photoRead && !pitchRep.photoRead.error ? Number(pitchRep.photoRead.suggested_pct) || 0 : 0;
+    const core = Array.isArray(pitchRep.core) && pitchRep.core.length === 2 ? pitchRep.core.map(Number) : [0.94, 1.07];
+    const r = (v: number) => Math.round(v / 1000) * 1000;
+    likely = r(Number(pitchRep.likely) * (1 + pct / 100)); lo = r(likely * core[0]); hi = r(likely * core[1]); compsN = pitchRep.comps.length;
+  }
   const actives = Array.isArray(cma?.actives) ? cma.actives : [];
   const cheaper = actives.filter((a: any) => String(a.mls) !== String(mls) && a.price && listPrice && a.price < listPrice).length;
   const gap = likely && listPrice ? listPrice / likely - 1 : null;
   const suggested = likely ? Math.floor(likely / 10000) * 10000 - 1000 : 0;
   const snapshot = { v: 4, city, mls, address: String(L.address || ph?.address || "MLS® " + mls), listPrice, listedAt, likely, lo, hi, criteria: cma?.criteria || "", activeCount: Number(cma?.activeCount || actives.length || 0),
     subject: { beds: cma?.subject?.beds, baths: cma?.subject?.baths, sqft: cma?.subject?.sqft, year: cma?.subject?.year, lot: cma?.subject?.lot, type: cma?.subject?.type, area: cma?.subject?.area },
-    comps: comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldDate: c.soldDate, soldPrice: c.soldPrice, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm, adjusted: c.adjusted })),
+    comps: pitchRep?.likely && Array.isArray(pitchRep.comps) && pitchRep.comps.length ? pitchRep.comps : comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldDate: c.soldDate, soldPrice: c.soldPrice, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm, adjusted: c.adjusted })),
     actives: actives.filter((a: any) => String(a.mls) !== String(mls)).map((a: any) => ({ mls: a.mls, image: a.image, address: a.address, area: a.area, price: a.price, sqft: a.sqft, beds: a.beds, year: a.year, listedAt: a.listedAt })) };
   return { snapshot, mls, city, address: String(L.address || ph?.address || "MLS® " + mls), listPrice, listedAt, dom, orig: Number(ph?.originalPrice || 0), likely, lo, hi, compsN, activeCount: Number(cma?.activeCount || actives.length || 0), cheaper, gap, suggested };
 }
@@ -267,7 +281,7 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
     const { site, people, p, d } = c;
     const sb = sbAdmin();
     let seller: any = null;
-    if (p.listingMls) { try { seller = await sellerCtx(request, sb, String(p.listingMls)); } catch (e) { console.error("seller ctx failed", e); } }
+    if (p.listingMls) { try { seller = await sellerCtx(request, sb, String(p.listingMls), siteId); } catch (e) { console.error("seller ctx failed", e); } }
     const first = /@/.test(p.name) ? "there" : String(p.name).trim().split(/\s+/)[0];
     const rawCity = String(seller?.city || p.mainCity || d.leads?.[0]?.city || d.sessions?.[0]?.city || (site as any)?.city || "nanaimo");
     const city = rawCity.toLowerCase().trim().replace(/\s+/g, "-");
