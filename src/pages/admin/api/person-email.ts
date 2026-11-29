@@ -117,7 +117,7 @@ async function sellerCtx(request: Request, sb: any, mls: string, siteId = "") {
   const actives = Array.isArray(cma?.actives) ? cma.actives : [];
   const cheaper = actives.filter((a: any) => String(a.mls) !== String(mls) && a.price && listPrice && a.price < listPrice).length;
   const gap = likely && listPrice ? listPrice / likely - 1 : null;
-  const suggested = likely ? Math.floor(likely / 10000) * 10000 - 1000 : 0;
+  const suggested = likely ? Math.ceil((likely + 100) / 10000) * 10000 - 100 : 0; // suggested-at-value-v1: first price ending in 9,900 at or above likely value ($518K -> $519,900)
   const snapshot = { v: 4, city, mls, address: String(L.address || ph?.address || "MLS® " + mls), listPrice, listedAt, likely, lo, hi, criteria: cma?.criteria || "", activeCount: Number(cma?.activeCount || actives.length || 0),
     subject: { beds: cma?.subject?.beds, baths: cma?.subject?.baths, sqft: cma?.subject?.sqft, year: cma?.subject?.year, lot: cma?.subject?.lot, type: cma?.subject?.type, area: cma?.subject?.area },
     comps: pitchRep?.likely && Array.isArray(pitchRep.comps) && pitchRep.comps.length ? pitchRep.comps : comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldDate: c.soldDate, soldPrice: c.soldPrice, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm, adjusted: c.adjusted })),
