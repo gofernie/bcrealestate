@@ -54,6 +54,23 @@
   .pv-price .pv-blind.ok { background: #fdf3dc; border-color: #ecd9a8; } .pv-price .pv-blind.ok b { color: #7a5a0c; }
   .pv-price .pv-blind.miss { background: #fbefef; border-color: #efcaca; } .pv-price .pv-blind.miss b { color: #a12f2f; }
   .pv-price .pv-cut { background: #fbefef; border-color: #efcaca; } .pv-price .pv-cut strong { color: #a12f2f; }
+  /* lv-mobile-v1: full screen on phones, photos first, swipe between them, prices in one row */
+  @media (max-width: 640px) {
+    .pv { padding: 0; align-items: stretch; }
+    .pv-box { width: 100%; max-height: none; height: 100%; border-radius: 0; }
+    .pv-scroll { max-height: none; height: 100%; margin: 0; padding: 10px 12px 24px; display: flex; flex-direction: column; }
+    .pv-scroll > * { flex-shrink: 0; }
+    .pv-head { order: 0; margin-bottom: 8px; } .pv-title { font-size: 17px; }
+    .pv-stage { order: 1; height: auto; min-height: 220px; aspect-ratio: 4 / 3; width: 100%; border-radius: 6px; touch-action: pan-y; overflow: hidden; }
+    .pv-main { width: 100%; height: 100%; object-fit: contain; }
+    .pv-prev, .pv-next { font-size: 22px; padding: 2px 10px; background: rgba(255,255,255,.7); }
+    .pv-thumbs { order: 2; } .pv-thumbs img { height: 48px; }
+    .pv-details { order: 3; margin-top: 4px; } .pv-rooms { order: 4; } .pv-desc { order: 5; } .pv-warn { order: 6; }
+    .pv-price { flex-wrap: nowrap; gap: 6px; } .pv-price > div { flex: 1 1 0; min-width: 0; padding: 6px 8px; }
+    .pv-price strong { font-size: 18px; } .pv-price span { font-size: 10px; letter-spacing: .03em; } .pv-price em { font-size: 11px; }
+    .pv-price .qm { display: none !important; }
+    .pv-tiles { gap: 4px 16px; } .pv-tile, .pv-tile strong { font-size: 14px; }
+  }
   .pv-tiles { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 4px 2px 10px; }
   .pv-tile { display: inline-flex; align-items: baseline; gap: 6px; font-size: 15px; }
   .pv-tile strong { font-size: 15px; font-weight: 700; color: #1f2a2a; }
@@ -169,6 +186,8 @@
     if (!document.getElementById("lv-leaflet-css")) { var c = document.createElement("link"); c.id = "lv-leaflet-css"; c.rel = "stylesheet"; c.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(c); }
     var s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; s.onload = cb; document.head.appendChild(s);
   }
+  // lv-pin-v2: a plain map pin for the home itself (price is already on screen)
+  function dropPin(color) { return L.divIcon({ className: "", iconSize: [30, 42], iconAnchor: [15, 41], html: '<svg width="30" height="42" viewBox="0 0 30 42" style="filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))"><path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.4 15 41 15 41s14-15.6 14-26.1C29 7.2 22.7 1 15 1z" fill="' + color + '" stroke="#fff" stroke-width="2"/><circle cx="15" cy="15" r="5.2" fill="#fff"/></svg>' }); }
   function pin(cls, text) { return L.divIcon({ className: "", iconSize: null, html: '<div class="lv-pin ' + cls + '">' + text + "</div>" }); }
   function mode(m) {
     var isMap = m === "map", st = $q(".pv-stage");
@@ -187,7 +206,7 @@
       var tiles = cur.opts.tiles;
       L.tileLayer((tiles || window.__LV_JAWG__) || "https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: (tiles || window.__LV_JAWG__) ? 22 : 19, attribution: (tiles || window.__LV_JAWG__) ? "&copy; Jawg Maps &copy; OpenStreetMap" : "&copy; OpenStreetMap" }).addTo(mapObj);
       var price = cur.kind === "sold" ? money(o.soldPrice) + " sold" : (o.price || j.listPrice ? money(o.price || j.listPrice) + " asking" : esc(o.address || "MLS® " + o.mls));
-      L.marker([lat, lng], { icon: pin(cur.kind === "sold" ? "sold" : "", esc(price)), zIndexOffset: 500 }).addTo(mapObj);
+      L.marker([lat, lng], { icon: dropPin(cur.kind === "sold" ? "#a12f2f" : "#2f6f73"), zIndexOffset: 500, title: String(o.address || "") }).addTo(mapObj);
       var pts = [[lat, lng]];
       if (s && s.lat && s.lng && !(Math.abs(s.lat - lat) < 1e-6 && Math.abs(s.lng - lng) < 1e-6)) {
         L.marker([s.lat, s.lng], { icon: pin("subj", "★ " + esc((s.address || "Subject").split(" ").slice(0, 3).join(" "))), zIndexOffset: 1000 }).addTo(mapObj);
@@ -246,6 +265,17 @@
   $q(".pv-close").onclick = close;
   $q(".pv-prev").onclick = function () { show(idx - 1); };
   $q(".pv-next").onclick = function () { show(idx + 1); };
+  // lv-swipe-v1: swipe left/right on the photo to change pictures
+  (function () {
+    var st = $q(".pv-stage"), x0 = 0, y0 = 0, on = false;
+    st.addEventListener("touchstart", function (e) { if (e.touches.length !== 1) return; on = true; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    st.addEventListener("touchend", function (e) {
+      if (!on) return; on = false;
+      if (!$q(".pv-map").hidden) return; // the map gets its own drag
+      var t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) show(idx + (dx < 0 ? 1 : -1));
+    }, { passive: true });
+  })();
   pv.onclick = function (e) { if (e.target === pv) close(); };
   document.addEventListener("keydown", function (e) { if (pv.hidden) return; if (e.key === "Escape") close(); if (!$q(".pv-map").hidden) return; if (e.key === "ArrowLeft") show(idx - 1); if (e.key === "ArrowRight") show(idx + 1); });
   pv.addEventListener("mouseover", function (e) {
