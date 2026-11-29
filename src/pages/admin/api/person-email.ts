@@ -102,8 +102,10 @@ async function sellerCtx(request: Request, sb: any, mls: string, siteId = "") {
   let pitchRep: any = null;
   if (siteId) {
     try {
-      const { data: pr } = await sb.from("cma_reports").select("data").eq("site_id", siteId).eq("mls", mls).eq("data->>pitch", "true").gte("created_at", new Date(Date.now() - 60 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(1);
-      pitchRep = pr?.[0]?.data || null;
+      const { data: pr } = await sb.from("cma_reports").select("data").eq("site_id", siteId).eq("mls", mls).eq("data->>pitch", "true").gte("created_at", new Date(Date.now() - 60 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(20);
+      // pitch-sync-v2: prefer the newest pitch report whose AI condition read was run (that's the value the agent stood behind)
+      const rows = (pr || []).map((r: any) => r.data).filter(Boolean);
+      pitchRep = rows.find((d: any) => d.photoRead && !d.photoRead.error) || rows[0] || null;
     } catch {}
   }
   if (pitchRep?.likely && Array.isArray(pitchRep.comps) && pitchRep.comps.length) {
@@ -307,7 +309,7 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
     if (seller && seller.likely) {
       try {
         const since24 = new Date(Date.now() - 864e5).toISOString();
-        const { data: ex } = await sb.from("cma_reports").select("id").eq("site_id", siteId).eq("mls", seller.mls).eq("data->>v", "4").or("data->>pitch.is.null,data->>pitch.eq.false").gte("created_at", since24) /* client-report-v1: never hand a client the agent pitch report (AI button, slider) */.order("created_at", { ascending: false }).limit(1);
+        const { data: ex } = await sb.from("cma_reports").select("id").eq("site_id", siteId).eq("mls", seller.mls).eq("data->>v", "4").or("data->>pitch.is.null,data->>pitch.eq.false").eq("data->>likely", String(seller.likely)).gte("created_at", since24) /* client-report-v1: never hand a client the agent pitch report (AI button, slider) */.order("created_at", { ascending: false }).limit(1);
         let rid = ex?.[0]?.id;
         if (!rid) {
           const agent = await agentFor(sb, siteId);

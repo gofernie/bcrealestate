@@ -3,6 +3,7 @@
 import { createClient } from "@supabase/supabase-js";
 import ListingViewer from "../../components/ListingViewer.astro";
 import { imgUrl } from "../../lib/cma";
+import { getMarketPulse } from "../../lib/marketPulse";
 export const prerender = false;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const id = String(Astro.params.id || "");
@@ -36,6 +37,24 @@ const core: number[] = Array.isArray(d.core) && d.core.length === 2 ? d.core.map
 const tc = (v: any) => String(v || "").replace(/\b\w/g, (c) => c.toUpperCase());
 const sc: any = d.soldCheck && d.soldCheck.price ? d.soldCheck : null; // sold-pitch-v1: blind valuation of a home that sold
 const scWhen = sc?.date ? date(sc.date) : "";
+// market-read-v1: the same "market read" card the CRM emails use, worked out live for the report's city
+let mr: any = null;
+if (row && d.city) {
+  try {
+    const sbm = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+    const P: any = await getMarketPulse(sbm, String(d.city));
+    if (P) {
+      const mh: any[] = P.monthlyHistory || [];
+      const avg = (a: any[]) => { const v = a.map(Number).filter((x) => x > 0); return v.length ? v.reduce((t, x) => t + x, 0) / v.length : 0; };
+      const pct = (a: number, b: number) => (a > 0 && b > 0 ? Math.round((a / b - 1) * 1000) / 10 : null);
+      const r3 = mh.slice(-3), p3 = mh.slice(-15, -12);
+      const nl = avg(r3.map((m) => m.newListings)), sl = avg(r3.map((m) => m.sales));
+      const s2a = Number(P.salesToActive) || 0;
+      mr = { city: P.cityLabel || d.areaLabel || "", read: P.marketPulseRead || d.read || null, nl, sl, nlPct: pct(nl, avg(p3.map((m) => m.newListings))), slPct: pct(sl, avg(p3.map((m) => m.sales))), s2a, mos: P.monthsOfSupply != null ? Number(P.monthsOfSupply) : null, pos: s2a > 0 ? Math.max(1, Math.min(97, Math.round((s2a / 32) * 100))) : null };
+      if (!mr.read && !mr.nl && !mr.sl && !mr.s2a) mr = null;
+    }
+  } catch (e) { console.error("report market read failed", e); }
+}
 const conf: any = pitch && d.confidence?.level === "low" ? d.confidence : null;
 const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` : "Market report";
 ---
@@ -91,6 +110,19 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
     .subj-t { font-size: 22px; font-weight: 800; margin: 2px 0 4px; }
     .subj-cta { font-size: 13px; font-weight: 700; color: #2f6f73; white-space: nowrap; }
     @media (max-width: 560px) { .subjcard { flex-direction: column; align-items: flex-start; } .subjcard img { width: 100%; height: 180px; } }
+    .mread .mr-h { font-family: Georgia, "Times New Roman", serif; font-size: 24px; line-height: 1.2; margin: 2px 0 6px; }
+    .mread .mr-d { font-size: 14px; color: #4a5555; line-height: 1.55; margin: 0 0 14px; }
+    .mr-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 0 0 14px; }
+    .mr-stats span { display: block; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: #5d6868; }
+    .mr-stats b { font-family: Georgia, "Times New Roman", serif; font-size: 28px; font-weight: 400; margin-right: 8px; }
+    .mr-stats i { font-style: normal; font-size: 14px; } .mr-stats i.up { color: #2f4a68; } .mr-stats i.down { color: #b03a2e; }
+    .mr-stats em { display: block; font-style: normal; font-size: 12px; color: #5d6868; margin-top: 2px; }
+    .mr-gl { font-size: 13px; margin-bottom: 4px; }
+    .mr-bar { position: relative; display: flex; height: 8px; margin-top: 16px; border-radius: 2px; overflow: visible; }
+    .mr-bar i { display: block; height: 8px; } .mr-bar .b { width: 37%; background: #cfdcea; } .mr-bar .m { width: 26%; background: #e2ded4; } .mr-bar .s { width: 37%; background: #f3dccd; }
+    .mr-bar .mk { position: absolute; top: -16px; transform: translateX(-50%); font-size: 12px; color: #2f4a68; line-height: 1; }
+    .mr-bl { display: flex; justify-content: space-between; font-size: 11.5px; color: #5d6868; margin-top: 4px; }
+    @media (max-width: 560px) { .mr-stats b { font-size: 24px; } }
     .cslide { margin: 14px 0 0; padding: 12px 14px; background: #f7f4ec; border-radius: 8px; }
     .cslide .ch { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 4px; } .cslide .ch b { color: #2f6f73; }
     .cslide .trk { position: relative; padding: 6px 0; } .cslide .mid { position: absolute; left: 66.667%; top: 0; width: 2px; height: 20px; background: #1f2a2a; transform: translateX(-1px); pointer-events: none; border-radius: 1px; } .cslide input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border-radius: 4px; background: #ddd8cc; outline: none; margin: 0; display: block; } .cslide input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 2px solid #1f2a2a; cursor: pointer; position: relative; z-index: 2; } .cslide input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid #1f2a2a; cursor: pointer; } .cslide .ct { position: relative; height: 16px; font-size: 11.5px; color: #5d6868; margin-top: 4px; } .cslide .ct span { position: absolute; white-space: nowrap; } .cslide .ct .a { left: 0; } .cslide .ct .m { left: 66.667%; transform: translateX(-50%); font-weight: 700; color: #1f2a2a; } .cslide .ct .z { right: 0; } .cslide .ch b.down { color: #b03a2e; } .cslide .ch b.up { color: #1f7a45; }
@@ -184,7 +216,25 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
           </section>
         )}
 
-        {d.read && (
+        {mr ? (
+          <section class="card mread">
+            <h2>The {mr.city || d.areaLabel || "local"} market right now</h2>
+            {mr.read && <><div class="mr-h">{mr.read.headline}</div><p class="mr-d">{mr.read.detail}</p></>}
+            {(mr.nl > 0 || mr.sl > 0) && (
+              <div class="mr-stats">
+                <div><span>New listings</span><b>{Math.round(mr.nl)}</b>{mr.nlPct != null && <i class={mr.nlPct >= 0 ? "up" : "down"}>{mr.nlPct >= 0 ? "▲" : "▼"} {Math.abs(mr.nlPct)}%</i>}<em>a month, vs. the same 3 months last year</em></div>
+                <div><span>Sales</span><b>{Math.round(mr.sl)}</b>{mr.slPct != null && <i class={mr.slPct >= 0 ? "up" : "down"}>{mr.slPct >= 0 ? "▲" : "▼"} {Math.abs(mr.slPct)}%</i>}<em>a month, vs. the same 3 months last year</em></div>
+              </div>
+            )}
+            {mr.pos != null && (
+              <div class="mr-g">
+                <div class="mr-gl"><b>Sales are {mr.s2a.toFixed(0)}% of active listings</b>{mr.mos != null ? ` · ${mr.mos.toFixed(1)} months of supply` : ""}</div>
+                <div class="mr-bar"><span class="mk" style={`left:${mr.pos}%`}>▼</span><i class="b"></i><i class="m"></i><i class="s"></i></div>
+                <div class="mr-bl"><span>Buyer's market</span><span>Balanced</span><span>Seller's market</span></div>
+              </div>
+            )}
+          </section>
+        ) : d.read && (
           <section class="card">
             <h2>The {d.areaLabel || "local"} market right now</h2>
             <div class="read"><strong>{d.read.headline}</strong> {d.read.detail}</div>
