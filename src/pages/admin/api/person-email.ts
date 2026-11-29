@@ -307,7 +307,7 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
     if (seller && seller.likely) {
       try {
         const since24 = new Date(Date.now() - 864e5).toISOString();
-        const { data: ex } = await sb.from("cma_reports").select("id").eq("site_id", siteId).eq("mls", seller.mls).eq("data->>v", "4").gte("created_at", since24).order("created_at", { ascending: false }).limit(1);
+        const { data: ex } = await sb.from("cma_reports").select("id").eq("site_id", siteId).eq("mls", seller.mls).eq("data->>v", "4").or("data->>pitch.is.null,data->>pitch.eq.false").gte("created_at", since24) /* client-report-v1: never hand a client the agent pitch report (AI button, slider) */.order("created_at", { ascending: false }).limit(1);
         let rid = ex?.[0]?.id;
         if (!rid) {
           const agent = await agentFor(sb, siteId);
