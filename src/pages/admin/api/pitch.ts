@@ -1,7 +1,7 @@
 // pitch-v1: one-stop agent pitch. prepare = value the listing and list comps; build = report + photo read + CRM demo link + drafted email; send = email it.
 // Platform admin only (/admin/api/* also needs a login via middleware).
 import type { APIRoute } from "astro";
-import { findSubject, runCma, summarize } from "../../../lib/cma";
+import { findSubject, runCma, summarize, blindCma } from "../../../lib/cma";
 import { readCondition } from "../../../lib/cmaVision";
 import { sbAdmin, keysFor, normEmailX } from "../../../lib/crm";
 import { signCrmDemo } from "../../../lib/crmDemo";
@@ -25,13 +25,19 @@ async function siteInfo(sb: any, siteId: string) {
   return { site, agent, city, domain: String(site.domain || "").replace(/^www\./, "") };
 }
 
-async function valueIt(city: string, mls: string) {
+async function valueIt(city: string, mls: string): Promise<any> {
   const found: any = await findSubject(city, { mls });
+  // sold-pitch-v1: a home that isn't for sale any more is valued blind (only sales before it sold, in sale-date dollars)
+  if (!found?.subject || found.subject.status !== "A") {
+    const bc: any = await blindCma(city, mls);
+    if (!bc.error) return { cma: bc.cma, mode: "sold", sold: bc.sold };
+    if (!found?.subject) return { error: bc.error || found?.error || "Couldn't find that MLS® number." };
+  }
   if (!found?.subject) return { error: found?.error || "Couldn't find that MLS® number in the listings cache." };
   if (!found.subject.sqft) return { error: "That listing has no square footage on file, so it can't be valued here. Use the CMA page and enter it by hand." };
   const cma: any = await runCma(city, found.subject);
   if (!cma?.comps?.length) return { error: "No comparable sales found for this home." };
-  return { cma };
+  return { cma, mode: "active" };
 }
 
 export const POST: APIRoute = async ({ request, locals }) => {
@@ -48,7 +54,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const si = await siteInfo(sb, siteId); if (!si) return json({ ok: false, error: "Site not found." }, 404);
       const v: any = await valueIt(si.city, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
       const s = v.cma.subject;
-      return json({ ok: true, city: si.city, subject: { mls, image: s.image, address: s.address, status: s.status, listPrice: s.status === "A" ? s.listPrice : null, askPrice: s.listPrice || null, lastSold: s.lastSold || null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, baths: s.baths, year: s.year, lot: s.lot, lat: s.lat, lng: s.lng },
+      return json({ ok: true, mode: v.mode, sold: v.sold || null, city: si.city, subject: { mls, image: s.image, address: s.address, status: s.status, listPrice: s.status === "A" ? s.listPrice : null, askPrice: s.listPrice || null, lastSold: s.lastSold || null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, baths: s.baths, year: s.year, lot: s.lot, lat: s.lat, lng: s.lng },
         comps: v.cma.comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldPrice: c.soldPrice, soldDate: c.soldDate, adjusted: c.adjusted, weight: c.weight, sqft: c.sqft, beds: c.beds, baths: c.baths, year: c.year, lot: c.lot, distKm: c.distKm, lat: c.lat, lng: c.lng })),
         core: v.cma.confidence?.core || [0.94, 1.07], confidence: v.cma.confidence ? { level: v.cma.confidence.level, reasons: v.cma.confidence.reasons || [] } : null,
         agent: { name: si.agent?.name || "", email: /@demo\.bc\.realestate$/i.test(si.agent?.email || "") ? "" : si.agent?.email || "" } });
@@ -70,7 +76,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (!/\.bc\.realestate$/.test(si.domain)) return json({ ok: false, error: "Pitches are for demo sites (name.bc.realestate) only." }, 400);
       if (!si.site.agent_id) return json({ ok: false, error: "That demo site has no login account." }, 400);
       const v: any = await valueIt(si.city, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
-      const cma = v.cma, s = cma.subject;
+      const cma = v.cma, s = cma.subject, soldMode = v.mode === "sold", sold = v.sold || null;
       const skip = new Set((Array.isArray(b.skip) ? b.skip : []).map(String));
       const comps = cma.comps.filter((c: any) => !skip.has(String(c.mls)));
       const sm = summarize(comps); if (!sm) return json({ ok: false, error: "Tick at least one comp." }, 400);
@@ -96,7 +102,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         comps: comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldDate: c.soldDate, soldPrice: c.soldPrice, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm, adjusted: c.adjusted })),
         actives: (cma.actives || []).filter((a: any) => String(a.mls) !== mls).map((a: any) => ({ mls: a.mls, image: a.image, address: a.address, area: a.area, price: a.price, sqft: a.sqft, beds: a.beds, year: a.year, listedAt: a.listedAt })),
         agent: { agentName, agentEmail: si.agent?.email && !/@demo\./.test(si.agent.email) ? si.agent.email : email, siteName: si.site.site_name || "", brokerage: si.agent?.brokerage || "" },
-        generatedAt: new Date().toISOString(), ...(read ? { photoRead: read } : {}),
+        generatedAt: new Date().toISOString(), ...(read ? { photoRead: read } : {}), ...(soldMode && sold ? { soldCheck: sold } : {}),
       };
       const { data: rep, error: rErr } = await sb.from("cma_reports").insert({ site_id: siteId, mls, person_key: null, data }).select("id").single();
       if (rErr || !rep) return json({ ok: false, error: "Couldn't save the report: " + (rErr?.message || "") }, 500);
@@ -104,7 +110,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
       // 3. CRM demo: the agent as their own contact and seller
       const key = keysFor(email, null)[0];
-      await sb.from("crm_people").upsert({ site_id: siteId, person_key: key, display_name: name, email, manual: true, consent_express_on: new Date().toISOString().slice(0, 10), listing_mls: mls, is_seller: true, updated_at: new Date().toISOString() }, { onConflict: "site_id,person_key" });
+      await sb.from("crm_people").upsert({ site_id: siteId, person_key: key, display_name: name, email, manual: true, consent_express_on: new Date().toISOString().slice(0, 10), ...(soldMode ? {} : { listing_mls: mls, is_seller: true }), updated_at: new Date().toISOString() }, { onConflict: "site_id,person_key" });
       const crmUrl = `https://${si.domain}/crm-demo?t=${encodeURIComponent(signCrmDemo({ s: siteId, k: key, e: email, u: si.site.agent_id, x: Date.now() + 30 * 864e5 }))}`;
 
       // 4. the email
@@ -119,27 +125,36 @@ export const POST: APIRoute = async ({ request, locals }) => {
       let gap = "";
       if (listPrice) { const g = listPrice / withCond - 1; gap = Math.abs(g) < 0.02 ? `That's right in line with your ${money(listPrice)}.` : g < 0 ? `Your ${money(listPrice)} sits just under that.` : `That puts your ${money(listPrice)} about ${Math.round(g * 100)}% above where the comps land.`; }
       const valueLine = read
-        ? `Comps alone put it around ${k(base)}. Then click "Read the photos & description" at the top. The AI reviews your listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${gap} Curious whether that matches your read.`
-        : `Comps alone put it around ${k(base)}. Click "Read the photos & description" at the top and the AI reviews your listing photos and write-up to adjust for condition. ${gap} Curious whether that matches your read.`;
+        ? `Comps alone put it around ${k(base)}. Then click "Let AI check the condition" at the top. The AI reviews your listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${gap} Curious whether that matches your read.`
+        : `Comps alone put it around ${k(base)}. Click "Let AI check the condition" at the top and the AI reviews your listing photos and write-up to adjust for condition. ${gap} Curious whether that matches your read.`;
       const pw = env("DEMO_ACCESS_CODE");
-      const subject = `Ran your ${addr.replace(/^\d+\s+/, "")} listing through something I'm building`;
+      const soldWhen = sold?.date ? new Date(sold.date + "T12:00:00").toLocaleDateString("en-CA", { month: "long", year: "numeric" }) : "";
+      let soldLine = "";
+      if (soldMode && sold?.price) { const e = withCond / sold.price - 1, pc = Math.round(Math.abs(e) * 100); soldLine = pc <= 2 ? `It actually sold for ${money(sold.price)}, so the tool was within ${Math.max(1, pc)}%.` : `It actually sold for ${money(sold.price)}, so the tool came in about ${pc}% ${e < 0 ? "under" : "over"}.`; }
+      const soldValue = read
+        ? `To keep it honest, it only used sales from before yours. Comps alone put it around ${k(base)}. Then click "Let AI check the condition" at the top. The AI reviews the listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${soldLine} Curious whether that matches what you remember about the house.`
+        : `To keep it honest, it only used sales from before yours. Comps alone put it around ${k(base)}. ${soldLine} Click "Let AI check the condition" at the top and the AI adjusts for condition from the listing photos. Curious whether that matches what you remember about the house.`;
+      const subject = soldMode ? `How my valuation tool did on ${addr}` : `Ran your ${addr.replace(/^\d+\s+/, "")} listing through something I'm building`;
+      const intro = soldMode
+        ? `I've been building a valuation tool and wanted to see how it does on a real sale, so I ran ${addr}, which you sold${soldWhen ? ` in ${soldWhen}` : ""}:`
+        : `I ran your listing at ${addr} through a valuation tool I've been building:`;
       const body = `Hi ${first},
 
-I ran your listing at ${addr} through a valuation tool I've been building:
+${intro}
 
 ${reportUrl}
 
-${valueLine.replace(/\s+/g, " ").trim()}
+${(soldMode ? soldValue : valueLine).replace(/\s+/g, " ").trim()}
 
-It works both sides of a deal. If I had a buyer for this listing, I'd run it to see whether the price is accurate or out of line before we write an offer. On the listing side, if a home sits at 100 days with no deal, running it for your seller shows where the market actually is, from real sales, not just your opinion. And it's one click to send them a link like this one.
+It works both sides of a deal. ${soldMode ? "With a buyer, I'd run any listing they like" : "If I had a buyer for this listing, I'd run it"} to see whether the price is accurate or out of line before we write an offer. On the listing side, if a home sits at 100 days with no deal, running it for your seller shows where the market actually is, from real sales, not just your opinion. And it's one click to send them a link like this one.
 
 So hey, here's your site:
 
 https://${si.domain}${pw ? `\nPassword: ${pw}` : ""}
 
-Have a look around. If you like it, I'd be happy to walk you through the stuff behind the scenes. The article generator makes local guide pages that are worth their weight in SEO gold. The CRM has some nice features to help you stay on top of your buyers and past clients, including an email builder that suggests relevant topics for each person and lets you drop in rich market details and graphs with a click.
+Have a look around. If you like it, I'd be happy to walk you through what's behind the scenes. The guide builder asks you a few questions about your area, and the AI turns your answers into a polished local article. That's what Google rewards: unique, useful content from someone who actually knows the place, which the big portals can't copy. The CRM has some nice features to help you stay on top of your buyers and past clients, including an email builder that suggests relevant topics for each person and lets you drop in rich market details and graphs with a click.
 
-You can try the CRM right now. This link signs you in with yourself set up as a contact, and as the seller of your own listing, so send yourself an email and see what your clients would get:
+You can try the CRM right now. This link signs you in with yourself set up as a contact${soldMode ? "" : ", and as the seller of your own listing"}, so send yourself an email and see what your clients would get:
 
 ${crmUrl}
 
@@ -148,7 +163,7 @@ Just so you know, it's all still in beta. I'm waiting on VIREB approval and fini
 I'd really value your honest take, especially on the numbers.
 
 Chris`;
-      return json({ ok: true, to: email, subject, body, reportUrl, crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, listPrice, comps: comps.length }, photoRead: !!read });
+      return json({ ok: true, to: email, subject, body, reportUrl, crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
     if (b.action === "send") {

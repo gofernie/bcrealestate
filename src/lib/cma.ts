@@ -510,6 +510,24 @@ export async function blindValue(city: string, mls: string) {
   return { error: "This sale isn't in the cached sold data." };
 }
 
+/** sold-pitch-v1: value a home that has sold, using only sales from before it, in sale-date dollars (for "how did the tool do?" pitches). */
+export async function blindCma(city: string, mls: string) {
+  for (const fam of ["house", "condo", "townhouse", "mobile"] as Family[]) {
+    const ctx = await getContext(city, fam);
+    const c = (ctx.comps0 as any[]).find((x) => x.mls === mls && x.family === fam);
+    if (!c) continue;
+    let project = c.project || [];
+    if (!project.length) { const { data: lr } = await db().from("listing_rows").select("description").eq("mls_number", mls).limit(1); project = projectTerms(lr?.[0]?.description); }
+    const s: any = { mls: c.mls, address: c.address, type: c.type, family: fam, area: c.area, sqft: c.sqft, beds: c.beds, baths: c.baths, year: c.year, lot: c.lot, lat: c.lat, lng: c.lng, waterfront: c.waterfront, project, image: c.image, status: "S", listPrice: c.listPrice, lastSold: { price: c.soldPrice, date: c.soldDate } };
+    const r: any = await runCma(city, s, { asOf: c.soldDate, skipActives: true });
+    if (!r?.comps?.length) return { error: "Not enough earlier sales to value this one blind." };
+    const tf = Number(c.timeFactor) || 1;
+    r.comps = r.comps.map((x: any) => ({ ...x, adjusted: Math.round(x.adjusted / tf) }));
+    return { cma: r, subject: s, sold: { price: c.soldPrice, date: c.soldDate } };
+  }
+  return { error: "This sale isn't in the cached sold data (last two years)." };
+}
+
 /** cma-suggest-v1: address type-ahead from the cache (listings + sales), this city's group first. */
 export async function suggestAddresses(city: string, q: string) {
   const sb = db();

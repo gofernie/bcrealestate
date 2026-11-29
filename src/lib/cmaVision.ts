@@ -10,7 +10,11 @@ export async function readCondition(mls: string, user: any, fresh = false) {
   const { createClient } = await import("@supabase/supabase-js");
   const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
   const { data } = await sb.from("listing_rows").select("images, image_url, description, year_built, normalized_type").eq("mls_number", mls).limit(5);
-  const r: any = (data || []).sort((a: any, b: any) => (Array.isArray(b.images) ? b.images.length : 0) - (Array.isArray(a.images) ? a.images.length : 0))[0];
+  let r: any = (data || []).sort((a: any, b: any) => (Array.isArray(b.images) ? b.images.length : 0) - (Array.isArray(a.images) ? a.images.length : 0))[0];
+  if (!r || !(Array.isArray(r.images) && r.images.length >= 3)) { // sold-pitch-v1: fall back to the cached sale's photos
+    const { data: sl } = await sb.from("sold_listings").select("images, description, year_built, normalized_type").eq("mls_number", mls).limit(1);
+    if (sl?.[0] && Array.isArray(sl[0].images) && sl[0].images.length >= 3) r = { ...sl[0], description: r?.description || sl[0].description, year_built: r?.year_built || sl[0].year_built, normalized_type: r?.normalized_type || sl[0].normalized_type };
+  }
   if (!r) return { error: "No listing record with photos for this home." };
   const all = (Array.isArray(r.images) ? r.images : []).map((x: any) => imgUrl(typeof x === "string" ? x : x?.url || x?.src || "", "medium")).filter(Boolean) as string[];
   if (all.length < 3) return { error: "Not enough photos to judge condition." };

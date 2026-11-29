@@ -34,6 +34,8 @@ const monL = (m: any) => (m ? new Date(String(m).slice(0, 7) + "-15T12:00:00").t
 const pitch = !!d.pitch;
 const core: number[] = Array.isArray(d.core) && d.core.length === 2 ? d.core.map(Number) : [0.94, 1.07];
 const tc = (v: any) => String(v || "").replace(/\b\w/g, (c) => c.toUpperCase());
+const sc: any = d.soldCheck && d.soldCheck.price ? d.soldCheck : null; // sold-pitch-v1: blind valuation of a home that sold
+const scWhen = sc?.date ? date(sc.date) : "";
 const conf: any = pitch && d.confidence?.level === "low" ? d.confidence : null;
 const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` : "Market report";
 ---
@@ -91,11 +93,18 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
     @media (max-width: 560px) { .subjcard { flex-direction: column; align-items: flex-start; } .subjcard img { width: 100%; height: 180px; } }
     .cslide { margin: 14px 0 0; padding: 12px 14px; background: #f7f4ec; border-radius: 8px; }
     .cslide .ch { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 4px; } .cslide .ch b { color: #2f6f73; }
-    .cslide input[type=range] { width: 100%; accent-color: #2f6f73; } .cslide .ct { display: flex; justify-content: space-between; font-size: 11.5px; color: #5d6868; }
+    .cslide .trk { position: relative; padding: 6px 0; } .cslide .mid { position: absolute; left: 66.667%; top: 0; width: 2px; height: 20px; background: #1f2a2a; transform: translateX(-1px); pointer-events: none; border-radius: 1px; } .cslide input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border-radius: 4px; background: #ddd8cc; outline: none; margin: 0; display: block; } .cslide input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 2px solid #1f2a2a; cursor: pointer; position: relative; z-index: 2; } .cslide input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid #1f2a2a; cursor: pointer; } .cslide .ct { position: relative; height: 16px; font-size: 11.5px; color: #5d6868; margin-top: 4px; } .cslide .ct span { position: absolute; white-space: nowrap; } .cslide .ct .a { left: 0; } .cslide .ct .m { left: 66.667%; transform: translateX(-50%); font-weight: 700; color: #1f2a2a; } .cslide .ct .z { right: 0; } .cslide .ch b.down { color: #b03a2e; } .cslide .ch b.up { color: #1f7a45; }
     .pitch { border: 2px solid #2f6f73; background: #f3f8f7; }
     .pitch p { margin: 8px 0; line-height: 1.55; }
     .pitch-k { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #2f6f73; }
     .pr-btn { margin-top: 8px; background: #2f6f73; color: #fff; border: 0; border-radius: 8px; padding: 13px 20px; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+    /* pitch-pulse-v1: draw the eye to the photo read until it's clicked */
+    .pitch.live .pr-btn { animation: ppulse 1.8s ease-out infinite; }
+    @keyframes ppulse { 0% { box-shadow: 0 0 0 0 rgba(47,111,115,.55); } 70% { box-shadow: 0 0 0 16px rgba(47,111,115,0); } 100% { box-shadow: 0 0 0 0 rgba(47,111,115,0); } }
+    .try { display: inline-block; margin-left: 8px; background: #2f6f73; color: #fff; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; padding: 3px 8px; border-radius: 999px; vertical-align: 1px; }
+    .pitch:not(.live) .try { display: none; }
+    @media (prefers-reduced-motion: reduce) { .pitch.live .pr-btn { animation: none; box-shadow: 0 0 0 4px rgba(47,111,115,.25); } }
+    @media print { .try { display: none; } }
     .pr-btn[disabled] { opacity: .7; cursor: wait; }
     #pr-out:empty { display: none; } #pr-out { margin-top: 14px; padding-top: 14px; border-top: 1px dashed #c9d9d7; }
     .pr-h { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-weight: 700; }
@@ -115,7 +124,7 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
     {row && (
       <>
         <button class="print" type="button" onclick="window.print()">Print / Save as PDF</button>
-        <div class="kick">{pitch ? "Market valuation" : "Comparable sales report"}</div>
+        <div class="kick">{sc ? "How close does it get?" : pitch ? "Market valuation" : "Comparable sales report"}</div>
         <h1>{d.address}</h1>
         <div class="by">Prepared by {agent.agentName}{agent.brokerage ? `, ${agent.brokerage}` : ""} · {date(d.generatedAt || row.created_at)}</div>
 
@@ -126,16 +135,18 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
               <div class="kick">Valuing</div>
               <div class="subj-t">{String(d.address || "").split(",")[0]} <span class="subj-cta">📷 Photos &amp; details →</span></div>
               <div class="lc-m">{[tc(d.subject?.type), tc(d.subject?.area), "MLS® " + d.mls].filter(Boolean).join(" · ")}</div>
-              <div class="lc-m">{[d.subject?.beds ? `${d.subject.beds} bd` : "", d.subject?.baths ? `${d.subject.baths} ba` : "", d.subject?.sqft ? `${num(d.subject.sqft)} sq ft` : "", d.subject?.year ? `built ${d.subject.year}` : "", d.listPrice ? `listed at ${money(d.listPrice)}` : ""].filter(Boolean).join(" · ")}</div>
+              <div class="lc-m">{[d.subject?.beds ? `${d.subject.beds} bd` : "", d.subject?.baths ? `${d.subject.baths} ba` : "", d.subject?.sqft ? `${num(d.subject.sqft)} sq ft` : "", d.subject?.year ? `built ${d.subject.year}` : "", d.listPrice ? `listed at ${money(d.listPrice)}` : sc ? `sold for ${money(sc.price)}${scWhen ? ` (${scWhen})` : ""}` : ""].filter(Boolean).join(" · ")}</div>
             </div>
           </section>
         )}
         {pitch && (
-          <section class="card pitch" id="pitch">
-            <div class="pitch-k">A quick CMA</div>
-            <p>A market valuation for <strong>{String(d.address || "").split(",")[0]}</strong>, built from {(d.comps || []).length} recent comparable sales and brought to today's market with the local sold-price index.</p>
+          <section class="card pitch live" id="pitch">
+            <div class="pitch-k">{sc ? "A blind CMA" : "A quick CMA"}<span class="try">TRY THIS FIRST</span></div>
+            {sc
+              ? <p>A blind valuation of <strong>{String(d.address || "").split(",")[0]}</strong>: built only from the {(d.comps || []).length} comparable sales from before it sold{scWhen ? ` on ${scWhen}` : ""}, in that day's market, so you can see how close the tool gets to what it actually sold for.</p>
+              : <p>A market valuation for <strong>{String(d.address || "").split(",")[0]}</strong>, built from {(d.comps || []).length} recent comparable sales and brought to today's market with the local sold-price index.</p>}
             <p><strong>The comps can't see condition.</strong> Sales data doesn't know about a new kitchen, a heat pump or original bathrooms. Click below and AI will look through the listing photos, read the description and adjust the value.</p>
-            <button type="button" class="pr-btn" id="pr-go">Read the photos &amp; description →</button>
+            <button type="button" class="pr-btn" id="pr-go">Let AI check the condition →</button>
             <div id="pr-out"></div>
           </section>
         )}
@@ -149,11 +160,12 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
           {pitch && (
             <div class="cslide">
               <div class="ch"><span>Condition</span><b id="cond-v">Average (0%)</b></div>
-              <input type="range" id="cond" min="-20" max="10" step="1" value="0" aria-label="Condition adjustment" />
-              <div class="ct"><span>Fixer / project −20%</span><span>Average</span><span>Updated +10%</span></div>
+              <div class="trk"><span class="mid" aria-hidden="true"></span><input type="range" id="cond" min="-20" max="10" step="1" value="0" aria-label="Condition adjustment" /></div>
+              <div class="ct"><span class="a">Fixer −20%</span><span class="m">Average</span><span class="z">Updated +10%</span></div>
             </div>
           )}
           <p class="note">
+            {sc && <>It actually sold for <strong>{money(sc.price)}</strong>{scWhen ? ` on ${scWhen}` : ""}<span id="v-sold">{(() => { const e = d.likely / sc.price - 1, pc = Math.round(Math.abs(e) * 100); return pc <= 2 ? `, within ${Math.max(1, pc)}% of the estimate.` : `, so the estimate is about ${pc}% ${e < 0 ? "under" : "over"}.`; })()}</span> </>}
             {d.listPrice ? <>Current asking price: <strong>{money(d.listPrice)}</strong><span id="v-gap">{gap != null && (gap === 0 ? ", in line with the likely value." : `, about ${Math.abs(gap)}% ${gap > 0 ? "above" : "below"} the likely value.`)}</span> </> : ""}
             Based on {(d.comps || []).length} comparable sales{d.criteria ? ` (${d.criteria})` : ""}. Most similar homes sold between <span id="v-range">{short(d.lo)} and {short(d.hi)}</span>.
           </p>
@@ -220,7 +232,7 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
     )}
   </main>
   <ListingViewer />
-  <script is:inline define:vars={{ reportId: id, base: { likely: d.likely, listPrice: d.listPrice, core } }}>
+  <script is:inline define:vars={{ reportId: id, base: { likely: d.likely, listPrice: d.listPrice, core, sold: sc ? sc.price : null } }}>
     (function () {
       var btn = document.getElementById("pr-go"), out = document.getElementById("pr-out"); if (!btn) return;
       var money = function (v) { return "$" + Math.round(v).toLocaleString("en-CA"); };
@@ -228,6 +240,7 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
       var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
       var r1k = function (v) { return Math.round(v / 1000) * 1000; };
       var slider = document.getElementById("cond"), condV = document.getElementById("cond-v");
+      function paintCond(el, lab) { if (!el) return; var v = Number(el.value), mn = Number(el.min), mx = Number(el.max), p0 = (0 - mn) / (mx - mn) * 100, pv = (v - mn) / (mx - mn) * 100, c = v < 0 ? "#c0392b" : "#2e8b57", a = Math.min(p0, pv), b = Math.max(p0, pv); el.style.background = v === 0 ? "#ddd8cc" : "linear-gradient(to right, #ddd8cc " + a + "%, " + c + " " + a + "%, " + c + " " + b + "%, #ddd8cc " + b + "%)"; if (lab) lab.className = v < 0 ? "down" : v > 0 ? "up" : ""; }
       var condLabel = function (p) { return (p <= -11 ? "Fixer / project" : p < 0 ? "Dated" : p > 0 ? "Updated" : "Average") + " (" + (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%)"; };
       // cma-slider-v1: one place that moves every number for a condition %
       function apply(pct, note) {
@@ -238,10 +251,15 @@ const title = d.address ? `Market report · ${String(d.address).split(",")[0]}` 
         var g = document.getElementById("v-gap");
         if (g && base.listPrice) { var gp = Math.round((base.listPrice / likely - 1) * 100); g.textContent = gp === 0 ? ", in line with the likely value." : ", about " + Math.abs(gp) + "% " + (gp > 0 ? "above" : "below") + " the likely value."; }
         if (condV) condV.textContent = condLabel(pct);
+        if (slider && Number(slider.value) !== pct) slider.value = String(pct);
+        paintCond(slider, condV);
+        var sv = document.getElementById("v-sold");
+        if (sv && base.sold) { var e2 = likely / base.sold - 1, p2 = Math.round(Math.abs(e2) * 100); sv.textContent = p2 <= 2 ? ", within " + Math.max(1, p2) + "% of the estimate." : ", so the estimate is about " + p2 + "% " + (e2 < 0 ? "under" : "over") + "."; }
       }
       if (slider) slider.oninput = function () { apply(Number(slider.value)); };
       function set(id, txt) { var el = document.getElementById(id); if (!el) return; el.textContent = txt; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
       btn.onclick = function () {
+        var pb = document.getElementById("pitch"); if (pb) pb.classList.remove("live");
         btn.disabled = true; btn.textContent = "Reading the photos and description…";
         out.innerHTML = '<p class="pr-sm">Looking through up to 15 photos and the listing write-up. This takes about 15–30 seconds.</p>';
         fetch("/api/report-photoread?report=" + encodeURIComponent(reportId)).then(function (r) { return r.json(); }).then(function (j) {
