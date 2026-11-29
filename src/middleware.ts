@@ -300,7 +300,20 @@ function demoGatePage(back: string, bad: boolean) {
   return new Response(html, { status: 401, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Netlify-CDN-Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" } });
 }
 
-export const onRequest = defineMiddleware(async (context, next) => {
+// resilience-v1: if a public page can't be built (database unreachable, crash), show a calm retry page instead of an error.
+// Never cached; admin pages and APIs are left alone so real errors stay visible there.
+function busyPage() {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="20"><title>Back in a moment</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;background:#f5f1e8;color:#2b2b2b;text-align:center;padding:20px}div{max-width:420px}h1{font-size:22px;margin:0 0 8px}p{color:#5d6868;line-height:1.5;margin:0 0 16px}a{display:inline-block;background:#2f6f73;color:#fff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:8px}</style></head>
+<body><div><h1>Back in a moment</h1><p>We're having trouble loading listings right now. This page will try again on its own in a few seconds.</p><a href="">Try again</a></div></body></html>`;
+  return new Response(html, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Retry-After": "20", "Cache-Control": "no-store", "Netlify-CDN-Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
+}
+const isPublicPage = (ctx: any) => {
+  const p = ctx.url.pathname;
+  return ctx.request.method === "GET" && !/^\/(admin|api|login|logout|_astro|_image|crm-demo)(\/|$)/.test(p) && !/\.[a-z0-9]{2,5}$/i.test(p);
+};
+
+const handleRequest = defineMiddleware(async (context, next) => {
   const demoHost = demoHostOf(context.url.hostname);
   const code = String(import.meta.env.DEMO_ACCESS_CODE || "");
   if (!demoHost || !code) return mainHandler(context, next);
@@ -323,10 +336,23 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const hasAccess = context.cookies.get(DEMO_COOKIE)?.value === code;
   if (!hasAccess && !isAsset) return demoGatePage(pathname + search, false);
   const res = await mainHandler(context, next);
+  if (res.status >= 500 && isPublicPage(context) && (res.headers.get("content-type") || "").includes("text/html")) return busyPage();
   try {
     res.headers.set("X-Robots-Tag", "noindex, nofollow");
     const v = res.headers.get("netlify-vary");
     res.headers.set("Netlify-Vary", v ? `${v},cookie=${DEMO_COOKIE}` : `cookie=${DEMO_COOKIE}`);
   } catch {}
   return res;
+});
+
+export const onRequest = defineMiddleware(async (context, next) => {
+  try {
+    const res: any = await handleRequest(context, next);
+    if (res && res.status >= 500 && isPublicPage(context) && (res.headers?.get("content-type") || "").includes("text/html")) return busyPage();
+    return res;
+  } catch (e) {
+    console.error("page failed", context.url.pathname, e);
+    if (isPublicPage(context)) return busyPage();
+    throw e;
+  }
 });
