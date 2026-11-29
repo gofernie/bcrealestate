@@ -24,6 +24,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
   .btn.ghost { background: #eef3f2; color: #1f2a2a; } .btn[disabled] { opacity: .6; cursor: wait; }
   .comps { width: 100%; border-collapse: collapse; font-size: 14px; } .comps td, .comps th { padding: 7px 6px; border-bottom: 1px solid #efebe2; text-align: left; } .comps th { font-size: 11px; text-transform: uppercase; color: #5d6868; }
   .comps th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; } .comps th[data-sort]:hover { color: #1f2a2a; } .comps th .ar { font-size: 10px; margin-left: 3px; }
+  .setv { font-size: 11px; font-weight: 800; color: #b5651d; white-space: nowrap; } .wt { font-size: 12px; color: #5d6868; } td.wt { font-weight: 700; }
   .comps tr.off td { opacity: .45; text-decoration: line-through; } .r { text-align: right; }
   .msg { font-size: 14px; color: #5d6868; margin: 10px 0 0; } .err { color: #a12f2f; } .ok { color: #1f6b3f; font-weight: 700; }
   .vbox { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: center; margin: 0 0 8px; }
@@ -119,7 +120,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       var k = function (v) { return v ? "$" + Math.round(v / 1000) + "K" : "—"; };
       var r1k = function (v) { return Math.round(v / 1000) * 1000; };
       var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
-      var skip = {}, P = null, read = null, view = "tiles", cond = 0;
+      var skip = {}, P = null, read = null, view = "tiles", cond = 0, share = {}, setter = "";
       var condLabel = function (p) { return (p <= -11 ? "Fixer / project" : p < 0 ? "Dated" : p > 0 ? "Updated" : "Average") + " (" + (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%)"; };
       function paintCond(el, lab) { if (!el) return; var v = Number(el.value), mn = Number(el.min), mx = Number(el.max), p0 = (0 - mn) / (mx - mn) * 100, pv = (v - mn) / (mx - mn) * 100, c = v < 0 ? "#c0392b" : "#2e8b57", a = Math.min(p0, pv), b = Math.max(p0, pv); el.style.background = v === 0 ? "#ddd8cc" : "linear-gradient(to right, #ddd8cc " + a + "%, " + c + " " + a + "%, " + c + " " + b + "%, #ddd8cc " + b + "%)"; if (lab) lab.className = v < 0 ? "down" : v > 0 ? "up" : ""; }
       function setCond(p) { cond = p; $("cond").value = String(p); $("cond-v").textContent = condLabel(p); paintCond($("cond"), $("cond-v")); showValue(); }
@@ -130,10 +131,13 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       // same maths as the CMA page: weighted middle of the kept comps, range from the confidence band
       function value() {
         if (!P) return null;
-        var s = P.comps.filter(function (c) { return !skip[c.mls] && c.adjusted > 0; }).map(function (c) { return { v: c.adjusted, w: Math.max(Number(c.weight) || 0, 0.1) }; }).sort(function (a, b) { return a.v - b.v; });
+        var s = P.comps.filter(function (c) { return !skip[c.mls] && c.adjusted > 0; }).map(function (c) { return { v: c.adjusted, w: Math.max(Number(c.weight) || 0, 0.1), m: c.mls }; }).sort(function (a, b) { return a.v - b.v; });
         if (!s.length) return null;
         var tot = s.reduce(function (t, x) { return t + x.w; }, 0), acc = 0, mid = s[s.length - 1].v;
-        for (var i = 0; i < s.length; i++) { acc += s[i].w; if (acc / tot >= 0.5) { mid = s[i].v; break; } }
+        var midM = s[s.length - 1].m; share = {};
+        s.forEach(function (x) { share[x.m] = Math.round(x.w / tot * 100); });
+        for (var i = 0; i < s.length; i++) { acc += s[i].w; if (acc / tot >= 0.5) { mid = s[i].v; midM = s[i].m; break; } }
+        setter = midM;
         var base = r1k(mid), pct = cond, lk = r1k(base * (1 + pct / 100)), core = P.core || [0.94, 1.07];
         return { base: base, lk: lk, lo: r1k(lk * core[0]), hi: r1k(lk * core[1]), n: s.length, pct: pct };
       }
@@ -147,6 +151,8 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
         if (v && lp) { var g = lp / v.lk - 1, pc = Math.round(Math.abs(g) * 100); note = "Listed at <b>" + money(lp) + "</b> · " + (pc < 2 ? "in line with the value" : pc + "% " + (g > 0 ? "above" : "below") + " the value"); }
         if (P && P.confidence && P.confidence.level === "low") note += (note ? " · " : "") + '<span class="err">Rough guide: ' + esc((P.confidence.reasons || []).join(" · ") || "few close comps") + "</span>";
         $("v-note").innerHTML = note;
+        document.querySelectorAll("[data-w]").forEach(function (el) { var m = el.getAttribute("data-w"); el.textContent = skip[m] ? "—" : (share[m] != null ? share[m] + "%" : ""); });
+        document.querySelectorAll("[data-set]").forEach(function (el) { el.hidden = el.getAttribute("data-set") !== setter || !!skip[setter]; });
         if (prev && prev !== "—" && prev !== $("v-lk").textContent) { var bx = document.querySelector(".vbox"); bx.classList.remove("flash"); void bx.offsetWidth; bx.classList.add("flash"); }
       }
       function toggle(m, on) { skip[m] = !on; document.querySelectorAll('[data-c="' + m + '"]').forEach(function (cb) { cb.checked = on; var el = cb.closest("tr,.tile"); if (el) el.classList.toggle("off", !on); }); showValue(); }
@@ -181,17 +187,18 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
         document.querySelectorAll(".vt button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-v") === view); });
         var off = function (c) { return skip[c.mls] ? " off" : ""; }, chk = function (c) { return skip[c.mls] ? "" : " checked"; };
         if (view === "table") {
-          $("cwrap").innerHTML = '<table class="comps"><thead><tr><th></th>' + [["address", "Sold comp", ""], ["area", "Area", ""], ["year", "Built", ""], ["sqft", "Sq ft", "r"], ["soldPrice", "Sold", "r"], ["adjusted", "Adjusted", "r"]].map(function (h) { return '<th data-sort="' + h[0] + '" class="' + h[2] + '">' + h[1] + (sortKey === h[0] ? '<span class="ar">' + (sortDir > 0 ? "▲" : "▼") + "</span>" : "") + "</th>"; }).join("") + '</tr></thead><tbody>' + sortedComps().map(function (c) {
-            return '<tr class="' + off(c) + '"><td><input type="checkbox" data-c="' + esc(c.mls) + '"' + chk(c) + " /></td><td><button type=\"button\" class=\"lnk\" data-open=\"" + esc(c.mls) + "\">" + esc(c.address) + " 📷</button></td><td>" + esc(c.area || "") + "</td><td>" + esc(c.year || "") + '</td><td class="r">' + (c.sqft ? Math.round(c.sqft).toLocaleString("en-CA") : "") + '</td><td class="r">' + money(c.soldPrice) + '</td><td class="r"><b>' + money(c.adjusted) + "</b></td></tr>";
+          $("cwrap").innerHTML = '<table class="comps"><thead><tr><th></th>' + [["address", "Sold comp", ""], ["area", "Area", ""], ["year", "Built", ""], ["sqft", "Sq ft", "r"], ["soldPrice", "Sold", "r"], ["adjusted", "Adjusted", "r"], ["weight", "Weight", "r"]].map(function (h) { return '<th data-sort="' + h[0] + '" class="' + h[2] + '">' + h[1] + (sortKey === h[0] ? '<span class="ar">' + (sortDir > 0 ? "▲" : "▼") + "</span>" : "") + "</th>"; }).join("") + '</tr></thead><tbody>' + sortedComps().map(function (c) {
+            return '<tr class="' + off(c) + '"><td><input type="checkbox" data-c="' + esc(c.mls) + '"' + chk(c) + " /></td><td><button type=\"button\" class=\"lnk\" data-open=\"" + esc(c.mls) + "\">" + esc(c.address) + " 📷</button></td><td>" + esc(c.area || "") + "</td><td>" + esc(c.year || "") + '</td><td class="r">' + (c.sqft ? Math.round(c.sqft).toLocaleString("en-CA") : "") + '</td><td class="r">' + money(c.soldPrice) + '</td><td class="r"><b>' + money(c.adjusted) + '</b><div class="setv" data-set="' + esc(c.mls) + '" hidden>◆ sets the value</div></td><td class="r wt" data-w="' + esc(c.mls) + '"></td></tr>';
           }).join("") + "</tbody></table>";
         } else {
           $("cwrap").innerHTML = '<div class="tiles">' + sortedComps().map(function (c) {
             return '<div class="tile' + off(c) + '" data-open="' + esc(c.mls) + '"><label class="tk" title="Use this comp"><input type="checkbox" data-c="' + esc(c.mls) + '"' + chk(c) + ' /> Use</label><span class="tv">📷</span>' + (c.image ? '<img src="' + esc(c.image) + '" alt="" loading="lazy" />' : '<div class="ph"></div>') +
               '<div class="tb"><div class="ta">' + esc(c.address) + '</div><div class="tm">' + esc([c.area, c.year ? "built " + c.year : "", c.sqft ? Math.round(c.sqft).toLocaleString("en-CA") + " sq ft" : "", c.beds ? c.beds + " bd" : ""].filter(Boolean).join(" · ")) + "</div>" +
-              '<div class="tp"><span>Sold ' + money(c.soldPrice) + "</span><b>" + money(c.adjusted) + "</b></div></div></div>";
+              '<div class="tp"><span>Sold ' + money(c.soldPrice) + "</span><b>" + money(c.adjusted) + '</b></div><div class="tp" style="margin-top:2px"><span class="setv" data-set="' + esc(c.mls) + '" hidden>◆ sets the value</span><span class="wt">weight <span data-w="' + esc(c.mls) + '"></span></span></div></div></div>';
           }).join("") + "</div>";
         }
         $("cwrap").querySelectorAll("[data-c]").forEach(function (cb) { cb.onchange = function () { toggle(cb.getAttribute("data-c"), cb.checked); }; });
+        showValue();
         $("cwrap").querySelectorAll("th[data-sort]").forEach(function (th) { th.onclick = function () { var k = th.getAttribute("data-sort"); setSort(k, sortKey === k ? -sortDir : (k === "address" || k === "area" ? 1 : -1)); }; });
         $("cwrap").querySelectorAll(".tk").forEach(function (l) { l.onclick = function (e) { e.stopPropagation(); }; });
         $("cwrap").querySelectorAll("[data-open]").forEach(function (el) { el.onclick = function () { openComp(el.getAttribute("data-open")); }; });
