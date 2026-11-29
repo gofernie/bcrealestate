@@ -25,6 +25,20 @@ async function siteInfo(sb: any, siteId: string) {
   return { site, agent, city, domain: String(site.domain || "").replace(/^www\./, "") };
 }
 
+// pitch-city-v1: value a listing in its OWN city (a Duncan agent's Nanaimo listing uses Nanaimo sales)
+async function listingCity(sb: any, mls: string, fallback: string) {
+  const slug = (v: any) => String(v || "").toLowerCase().trim().replace(/\s+/g, "-");
+  try {
+    const { data: lr } = await sb.from("listing_rows").select("normalized_city, city").eq("mls_number", mls).limit(1);
+    const c = slug(lr?.[0]?.normalized_city || lr?.[0]?.city);
+    if (c) return c;
+    const { data: sl } = await sb.from("sold_listings").select("city").eq("mls_number", mls).limit(1);
+    const c2 = slug(sl?.[0]?.city);
+    if (c2) return c2;
+  } catch {}
+  return fallback;
+}
+
 async function valueIt(city: string, mls: string): Promise<any> {
   const found: any = await findSubject(city, { mls });
   // sold-pitch-v1: a home that isn't for sale any more is valued blind (only sales before it sold, in sale-date dollars)
@@ -52,9 +66,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
     if (b.action === "prepare") {
       if (!UUID.test(siteId) || !mls) return json({ ok: false, error: "Pick an agent and enter an MLS® number." }, 400);
       const si = await siteInfo(sb, siteId); if (!si) return json({ ok: false, error: "Site not found." }, 404);
-      const v: any = await valueIt(si.city, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
+      const lc = await listingCity(sb, mls, si.city);
+      const v: any = await valueIt(lc, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
       const s = v.cma.subject;
-      return json({ ok: true, mode: v.mode, sold: v.sold || null, city: si.city, subject: { mls, image: s.image, address: s.address, status: s.status, listPrice: s.status === "A" ? s.listPrice : null, askPrice: s.listPrice || null, lastSold: s.lastSold || null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, baths: s.baths, year: s.year, lot: s.lot, lat: s.lat, lng: s.lng },
+      return json({ ok: true, mode: v.mode, sold: v.sold || null, city: lc, subject: { mls, image: s.image, address: s.address, status: s.status, listPrice: s.status === "A" ? s.listPrice : null, askPrice: s.listPrice || null, lastSold: s.lastSold || null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, baths: s.baths, year: s.year, lot: s.lot, lat: s.lat, lng: s.lng },
         comps: v.cma.comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldPrice: c.soldPrice, soldDate: c.soldDate, adjusted: c.adjusted, weight: c.weight, sqft: c.sqft, beds: c.beds, baths: c.baths, year: c.year, lot: c.lot, distKm: c.distKm, lat: c.lat, lng: c.lng })),
         core: v.cma.confidence?.core || [0.94, 1.07], confidence: v.cma.confidence ? { level: v.cma.confidence.level, reasons: v.cma.confidence.reasons || [] } : null,
         agent: { name: si.agent?.name || "", email: /@demo\.bc\.realestate$/i.test(si.agent?.email || "") ? "" : si.agent?.email || "" } });
@@ -75,7 +90,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const si = await siteInfo(sb, siteId); if (!si) return json({ ok: false, error: "Site not found." }, 404);
       if (!/\.bc\.realestate$/.test(si.domain)) return json({ ok: false, error: "Pitches are for demo sites (name.bc.realestate) only." }, 400);
       if (!si.site.agent_id) return json({ ok: false, error: "That demo site has no login account." }, 400);
-      const v: any = await valueIt(si.city, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
+      const lc = await listingCity(sb, mls, si.city);
+      const v: any = await valueIt(lc, mls); if (v.error) return json({ ok: false, error: v.error }, 400);
       const cma = v.cma, s = cma.subject, soldMode = v.mode === "sold", sold = v.sold || null;
       const skip = new Set((Array.isArray(b.skip) ? b.skip : []).map(String));
       const comps = cma.comps.filter((c: any) => !skip.has(String(c.mls)));
@@ -95,7 +111,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       // 2. shared CMA report (pitch mode)
       const agentName = name;
       const data: any = {
-        v: 4, pitch: true, city: si.city, mls, address: s.address, listPrice, listedAt: s.listedAt || null,
+        v: 4, pitch: true, city: lc, mls, address: s.address, listPrice, listedAt: s.listedAt || null,
         likely: base, lo: r1k(base * core[0]), hi: r1k(base * core[1]), core, criteria: cma.criteria || "", activeCount: cma.activeCount || (cma.actives || []).length,
         confidence: cma.confidence ? { level: cma.confidence.level, reasons: cma.confidence.reasons || [] } : null,
         subject: { beds: s.beds, baths: s.baths, sqft: s.sqft, year: s.year, lot: s.lot, type: s.type || s.family, area: s.area },
