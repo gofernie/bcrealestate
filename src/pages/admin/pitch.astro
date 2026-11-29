@@ -25,6 +25,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
   .comps { width: 100%; border-collapse: collapse; font-size: 14px; } .comps td, .comps th { padding: 7px 6px; border-bottom: 1px solid #efebe2; text-align: left; } .comps th { font-size: 11px; text-transform: uppercase; color: #5d6868; }
   .comps th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; } .comps th[data-sort]:hover { color: #1f2a2a; } .comps th .ar { font-size: 10px; margin-left: 3px; }
   .qmk { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 50%; border: 1px solid #b8b2a3; font-size: 9px; color: #7a7466; vertical-align: 1px; }
+  #pvw[hidden] { display: none !important; }
   .setv { font-size: 11px; font-weight: 800; color: #b5651d; white-space: nowrap; } .wt { font-size: 12px; color: #5d6868; } td.wt { font-weight: 700; }
   .comps tr.off td { opacity: .45; text-decoration: line-through; } .r { text-align: right; }
   .msg { font-size: 14px; color: #5d6868; margin: 10px 0 0; } .err { color: #a12f2f; } .ok { color: #1f6b3f; font-weight: 700; }
@@ -103,16 +104,28 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       <div style="display:grid;gap:10px">
         <label>To<input id="to" type="email" /></label>
         <label>Subject<input id="subject" /></label>
+        <div id="photo-prev"></div>
         <label>Message<textarea id="body"></textarea></label>
       </div>
       <div class="row" style="margin-top:12px;align-items:center">
+        <label style="display:flex;gap:6px;align-items:center;font-weight:600" id="photo-opt" hidden><input type="checkbox" id="usephoto" checked /> Put their listing card (photo, price, CMA) at the top</label>
         <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="bcc" checked /> Send me a copy</label>
+        <button class="btn ghost" id="preview" type="button">Preview</button>
         <button class="btn" id="send" type="button">Send email</button>
         <button class="btn ghost" id="copy" type="button">Copy text instead</button>
       </div>
       <p class="msg" id="m3"></p>
     </section>
   </main>
+  <div id="pvw" hidden style="position:fixed;inset:0;background:rgba(15,25,25,.7);z-index:2000;display:flex;align-items:flex-start;justify-content:center;padding:24px;overflow:auto">
+    <div style="background:#fff;border-radius:10px;width:min(720px,100%);box-shadow:0 10px 40px rgba(0,0,0,.35);overflow:hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #e4e0d6;font-size:14px">
+        <div><div><b>From:</b> <span id="pvw-from"></span></div><div><b>To:</b> <span id="pvw-to"></span></div><div><b>Subject:</b> <span id="pvw-sub"></span></div></div>
+        <button type="button" id="pvw-x" class="btn ghost" style="padding:8px 14px">Close</button>
+      </div>
+      <iframe id="pvw-f" title="Email preview" style="width:100%;height:70vh;border:0;display:block;background:#fff"></iframe>
+    </div>
+  </div>
   <ListingViewer />
   <script is:inline>
     (function () {
@@ -121,7 +134,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       var k = function (v) { return v ? "$" + Math.round(v / 1000) + "K" : "—"; };
       var r1k = function (v) { return Math.round(v / 1000) * 1000; };
       var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
-      var skip = {}, P = null, read = null, view = "tiles", cond = 0, share = {}, setter = "";
+      var skip = {}, P = null, read = null, view = "tiles", cond = 0, share = {}, setter = "", lastBuild = null;
       var condLabel = function (p) { return (p <= -11 ? "Fixer / project" : p < 0 ? "Dated" : p > 0 ? "Updated" : "Average") + " (" + (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%)"; };
       function paintCond(el, lab) { if (!el) return; var v = Number(el.value), mn = Number(el.min), mx = Number(el.max), p0 = (0 - mn) / (mx - mn) * 100, pv = (v - mn) / (mx - mn) * 100, c = v < 0 ? "#c0392b" : "#2e8b57", a = Math.min(p0, pv), b = Math.max(p0, pv); el.style.background = v === 0 ? "#ddd8cc" : "linear-gradient(to right, #ddd8cc " + a + "%, " + c + " " + a + "%, " + c + " " + b + "%, #ddd8cc " + b + "%)"; if (lab) lab.className = v < 0 ? "down" : v > 0 ? "up" : ""; }
       function setCond(p) { cond = p; $("cond").value = String(p); $("cond-v").textContent = condLabel(p); paintCond($("cond"), $("cond-v")); showValue(); }
@@ -241,16 +254,32 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
           $("nums").innerHTML = "<div>Comps alone<b>" + money(n.compsAlone) + "</b></div><div>With condition (" + (n.pct >= 0 ? "+" : "") + n.pct + "%)<b>" + money(n.withCondition) + "</b></div>" + (n.listPrice ? "<div>Listed at<b>" + money(n.listPrice) + "</b></div>" : "") + (n.sold ? "<div>Actually sold for<b>" + money(n.sold) + "</b></div>" : "") + "<div>Comps used<b>" + n.comps + "</b></div>" + (j.photoRead ? "" : '<div class="err">Photo read failed, so the email skips the condition numbers.</div>');
           $("links").innerHTML = 'CMA report: <a href="' + esc(j.reportUrl) + '" target="_blank">' + esc(j.reportUrl) + '</a><br>CRM demo (open in incognito only): <a href="' + esc(j.crmUrl) + '" target="_blank">' + esc(j.crmUrl.slice(0, 80)) + '…</a><br>Site: <a href="' + esc(j.siteUrl) + '" target="_blank">' + esc(j.siteUrl) + "</a>";
           $("to").value = j.to; $("subject").value = j.subject; $("body").value = j.body;
+          lastBuild = j; $("photo-opt").hidden = !j.photo;
+          $("photo-prev").innerHTML = j.photo ? '<img src="' + esc(j.photo) + '" alt="" style="width:180px;border-radius:8px;display:block" />' : "";
           $("s3").hidden = false; $("s3").scrollIntoView({ behavior: "smooth" });
         }).catch(function (e) { busy($("build"), false, "Make the pitch"); $("m2").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
       };
       $("send").onclick = function () {
         busy($("send"), true, "Sending…"); $("m3").textContent = "";
-        api({ action: "send", to: $("to").value, subject: $("subject").value, body: $("body").value, bcc_me: $("bcc").checked }).then(function (j) {
+        api({ action: "send", to: $("to").value, subject: $("subject").value, body: $("body").value, bcc_me: $("bcc").checked, photo: lastBuild && lastBuild.photo && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? lastBuild.reportUrl : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null }).then(function (j) {
           if (!j.ok) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
           $("send").textContent = "Sent ✓"; $("m3").innerHTML = '<span class="ok">Sent to ' + esc($("to").value) + " from " + esc(j.from) + ".</span>";
         }).catch(function (e) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
       };
+      $("usephoto").onchange = function () { var pv = $("photo-prev"); if (pv) pv.style.display = $("usephoto").checked ? "" : "none"; };
+      // pitch-preview-v1: show the email exactly as it will be sent
+      $("preview").onclick = function () {
+        busy($("preview"), true, "Loading…");
+        api({ action: "preview", to: $("to").value, subject: $("subject").value, body: $("body").value, photo: lastBuild && lastBuild.photo && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? lastBuild.reportUrl : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null }).then(function (j) {
+          busy($("preview"), false, "Preview");
+          if (!j.ok) { $("m3").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
+          $("pvw-from").textContent = j.from || ""; $("pvw-to").textContent = $("to").value; $("pvw-sub").textContent = $("subject").value;
+          $("pvw-f").srcdoc = '<!doctype html><html><head><meta charset="utf-8"><base target="_blank"></head><body style="margin:0;padding:20px;background:#fff">' + j.html + "</body></html>";
+          $("pvw").hidden = false;
+        }).catch(function (e) { busy($("preview"), false, "Preview"); $("m3").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
+      $("pvw-x").onclick = function () { $("pvw").hidden = true; };
+      $("pvw").onclick = function (e) { if (e.target === $("pvw")) $("pvw").hidden = true; };
       $("copy").onclick = function () { try { navigator.clipboard.writeText($("body").value); $("m3").textContent = "Message copied. Paste it into Gmail."; } catch (e) {} };
     })();
   </script>

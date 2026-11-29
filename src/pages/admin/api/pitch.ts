@@ -133,7 +133,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const first = name.split(/\s+/)[0];
       const addr = short(s.address);
       const areas: any[] = Array.isArray(read?.areas) ? read.areas : [];
-      const nice = (a: string) => a.toLowerCase().replace("windows/exterior", "windows and exterior").replace("overall finish", "finishes");
+      const nice = (a: string) => a.toLowerCase().replace("windows/exterior", "exterior").replace("overall finish", "finishes");
       const up = areas.filter((a) => /updated|renovated/.test(a.rating)).map((a) => nice(a.area));
       const dated = areas.filter((a) => a.rating === "dated").map((a) => nice(a.area));
       const list = (xs: string[]) => xs.length <= 1 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
@@ -154,6 +154,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const intro = soldMode
         ? `I've been building a valuation tool and wanted to see how it does on a real sale, so I ran ${addr}, which you sold${soldWhen ? ` in ${soldWhen}` : ""}:`
         : `I ran your listing at ${addr} through a valuation tool I've been building:`;
+      // pitch-email-v2: skimmable: short personal opening, then **bold** mini-headings with bullets
       const body = `Hi ${first},
 
 ${intro}
@@ -162,37 +163,64 @@ ${reportUrl}
 
 ${(soldMode ? soldValue : valueLine).replace(/\s+/g, " ").trim()}
 
-It works both sides of a deal. ${soldMode ? "With a buyer, I'd run any listing they like" : "If I had a buyer for this listing, I'd run it"} to see whether the price is accurate or out of line before we write an offer. On the listing side, if a home sits at 100 days with no deal, running it for your seller shows where the market actually is, from real sales, not just your opinion. And it's one click to send them a link like this one.
+**Where it helps**
+• With a buyer: ${soldMode ? "run any listing they like" : "run a listing like this one"} to see whether the price is right before you write an offer.
+• With a seller: at 100 days and no deal, show them where the market really is, from real sales, in one link like this one.
 
-So hey, here's your site:
-
+**Your demo site**
 https://${si.domain}${pw ? `\nPassword: ${pw}` : ""}
 
-Have a look around. If you like it, I'd be happy to walk you through what's behind the scenes. The guide builder asks you a few questions about your area, and the AI turns your answers into a polished local article. That's what Google rewards: unique, useful content from someone who actually knows the place, which the big portals can't copy. The CRM has some nice features to help you stay on top of your buyers and past clients, including an email builder that suggests relevant topics for each person and lets you drop in rich market details and graphs with a click.
+**What's behind the scenes**
+• Local guides: answer a few questions about your area and the AI writes a polished article. Unique local content is what Google rewards, and the big portals can't copy it.
+• CRM email builder: suggests a topic for each client and drops in market stats and graphs with a click.
+• Shortlists: hand-pick homes and send them as a private web page instead of a pile of links.
+• Sessions: see what each buyer actually looked at (which homes, how many photos, how long, what they skipped). Learn what they really want, not just what they tell you.
 
-You can try the CRM right now. This link signs you in with yourself set up as a contact${soldMode ? "" : ", and as the seller of your own listing"}, so send yourself an email and see what your clients would get:
-
+**Try the CRM now**
+This link signs you in as your own contact${soldMode ? "" : ", set up as the seller of your listing"}. Send yourself an email and see what your clients would get:
 ${crmUrl}
 
-Just so you know, it's all still in beta. I'm waiting on VIREB approval and finishing the company setup, so it's private for now (hence the password) and not something you could put on your own domain just yet. That's also why your feedback now is so valuable.
-
-I'd really value your honest take, especially on the numbers.
+It's all still in beta while I wait on VIREB approval and finish the company setup, so it's private for now (hence the password). That's why your honest take matters so much right now, especially on the numbers.
 
 Chris`;
-      return json({ ok: true, to: email, subject, body, reportUrl, crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
+      return json({ ok: true, to: email, subject, body, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
-    if (b.action === "send") {
+    if (b.action === "send" || b.action === "preview") {
       const to = normEmailX(b.to), subject = String(b.subject || "").trim().slice(0, 200), text = String(b.body || "").trim();
-      if (!to || !subject || !text) return json({ ok: false, error: "Needs a To address, subject and message." }, 400);
-      const rkey = env("RESEND_API_KEY"); if (!rkey) return json({ ok: false, error: "RESEND_API_KEY is not set." }, 500);
+      if (b.action === "send" && (!to || !subject || !text)) return json({ ok: false, error: "Needs a To address, subject and message." }, 400);
+      const rkey = env("RESEND_API_KEY"); if (!rkey && b.action === "send") return json({ ok: false, error: "RESEND_API_KEY is not set." }, 500);
       const myName = env("DEFAULT_AGENT_NAME") || "Chris Crump", myEmail = env("DEFAULT_AGENT_EMAIL") || "chris@crump.ca";
       const senderDomain = (env("SENDER_ADDRESS") || "notify@bc.realestate").split("@")[1] || "bc.realestate";
       const from = `${myName} <${myName.toLowerCase().split(/\s+/)[0].replace(/[^a-z0-9]/g, "") || "chris"}@${senderDomain}>`;
-      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${esc(text).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60">${u.length > 70 ? u.slice(0, 60) + "…" : u}</a>`).replace(/\n/g, "<br>")}</div>`;
+      // pitch-photo-v1: optional small photo of their own listing at the top, linking to their report
+      let photoHtml = "";
+      const ph = String(b.photo || ""), phLink = String(b.photo_link || "");
+      if (/^https:\/\/(cdn\.repliers\.io|[a-z0-9.-]*bc\.realestate)\//i.test(ph)) {
+        // pitch-card-v1: their listing as a card (photo, address, price, the CMA numbers, a button), not a loose photo
+        const c: any = b.card || {}, link = /^https:\/\//.test(phLink) ? esc(phLink) : "";
+        const n = (v: any) => (Number(v) > 0 ? Number(v) : 0);
+        const lines = [
+          n(c.sold) ? `Sold for <b>${money(n(c.sold))}</b>` : n(c.listPrice) ? `Listed at <b>${money(n(c.listPrice))}</b>` : "",
+          n(c.compsAlone) ? `Comps ${k(n(c.compsAlone))}${n(c.withCondition) && n(c.withCondition) !== n(c.compsAlone) ? ` &rarr; with condition <b style="color:#2f6f73">${k(n(c.withCondition))}</b>` : ""}` : "",
+        ].filter(Boolean).map((t) => `<div style="font-size:13px;color:#444444;margin:2px 0">${t}</div>`).join("");
+        const img = `<img src="${esc(ph)}" width="200" alt="${esc(String(b.photo_alt || "Your listing"))}" style="display:block;width:200px;height:auto;border:0;border-radius:10px 0 0 10px">`;
+        photoHtml = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px;margin:0 0 20px;border:1px solid #e4e0d6;border-radius:10px;background:#faf9f6;border-collapse:separate"><tr>`
+          // pitch-card-tidy-v1: photo fills the full card height (cover); Outlook desktop gets the plain image
+          + `<td width="200" valign="middle" bgcolor="#e9e5db" background="${esc(ph)}" style="padding:0;width:200px;background-color:#e9e5db;background-image:url('${esc(ph)}');background-size:cover;background-position:center;border-radius:10px 0 0 10px">`
+          + `<!--[if mso]>${img}<![endif]--><!--[if !mso]><!-->${link ? `<a href="${link}" style="display:block;width:200px;min-height:150px;text-decoration:none">&nbsp;</a>` : `<div style="width:200px;min-height:150px">&nbsp;</div>`}<!--<![endif]--></td>`
+          + `<td valign="middle" style="padding:14px 16px;font-family:Arial,Helvetica,sans-serif">`
+          + `<div style="font-size:10.5px;letter-spacing:1px;font-weight:bold;color:#2f6f73;text-transform:uppercase">${c.sold ? "Your sale &middot; blind CMA" : "Your listing &middot; quick CMA"}</div>`
+          + `<div style="font-size:18px;font-weight:bold;color:#1a1a1a;margin:4px 0 6px;line-height:1.25">${esc(String(b.photo_alt || ""))}</div>${lines}`
+          // pitch-card-nobutton: no button, so the eye goes to the reading below
+          + `</td></tr></table>`;
+      }
+      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\//.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>")}</div>`;
+      const plainText = text.replace(/\*\*([^*\n]+)\*\*/g, "$1");
+      if (b.action === "preview") return json({ ok: true, html, from });
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST", headers: { Authorization: `Bearer ${rkey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from, to: [to], ...(b.bcc_me ? { bcc: [myEmail] } : {}), reply_to: myEmail, subject, text, html }),
+        body: JSON.stringify({ from, to: [to], ...(b.bcc_me ? { bcc: [myEmail] } : {}), reply_to: myEmail, subject, text: plainText, html }),
       });
       const j: any = await r.json().catch(() => ({}));
       if (!r.ok) return json({ ok: false, error: j?.message || "Resend error " + r.status }, 502);
