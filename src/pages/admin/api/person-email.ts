@@ -35,7 +35,7 @@ function chartHtml(g?: string) {
   const city = m[1].replace(/-/g, " ").replace(/\b\w/g, (x) => x.toUpperCase());
   return `<br><a href="${u}" style="display:inline-block;margin-top:8px;background:#1f6b60;color:#ffffff;text-decoration:none;font-weight:bold;font-size:14px;padding:11px 18px;border-radius:6px">See the ${city} market report &rarr;</a>`;
 }
-const toHtml = (t: string) => escH(t).replace(/https?:\/\/[^\s<]+/g, (u) => linkOrButton(u)).replace(/^[ \t]*\u2022[ \t]*/gm, "&nbsp;&nbsp;&nbsp;&bull;&nbsp;").replace(/\n/g, "<br>");
+const toHtml = (t: string) => escH(t).replace(/https?:\/\/[^\s<]+/g, (u) => linkOrButton(u)).replace(/^[ \t]*\u2022[ \t]*/gm, "&nbsp;&nbsp;&nbsp;&bull;&nbsp;").replace(/^([A-Z][^\n:<>]{2,48}:)[ \t]*$/gm, "<strong>$1</strong>").replace(/\n/g, "<br>"); // email-headings-v1: a short line ending in ":" on its own is a sub-heading
 const money = (n: number) => (n > 0 ? "$" + Math.round(n).toLocaleString("en-CA") : "");
 const nice = (d: string) => new Date(d + "T12:00").toLocaleDateString("en-CA", { month: "long", day: "numeric" });
 const TYPE_OF: Record<string, string> = { market: "market", rates: "financing", loved: "homes", checkin: "checkin", value: "market" };
