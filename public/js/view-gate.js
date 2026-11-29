@@ -16,7 +16,9 @@
   if (h.includes('nogate')) LS.set('off', true);
   if (h.includes('gatetest')) LS.set('test', true);
   if (LS.get('test', false)) { CFG.free = 2; CFG.hardAt = 5; }
-  if (LS.get('off', false) || location.pathname.startsWith('/admin')) return;
+  const vgHost = location.hostname.toLowerCase().replace(/^www\./, '');
+  const vgDemo = /\.bc\.realestate$/.test(vgHost) || /\.localhost$/.test(vgHost);
+  if (vgDemo || LS.get('off', false) || location.pathname.startsWith('/admin')) return;
 
   const track = (n) => { try { window.fathom && window.fathom.trackEvent(n); } catch {} };
   const idFromPath = (p) => { const m = p.match(/\/listing\/([A-Za-z0-9]+)/); return m ? m[1] : null; };
