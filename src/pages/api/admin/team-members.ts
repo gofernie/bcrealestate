@@ -12,6 +12,7 @@ const s = (v: unknown, max = 300) => String(v ?? "").trim().slice(0, max);
 function clean(raw: unknown) {
   const out = (Array.isArray(raw) ? raw : []).map((m: any) => {
     const photo = s(m?.photo, 1000);
+    const cut = s(m?.photo_cutout, 1000);
     const row: Record<string, unknown> = {
       name: s(m?.name, 120),
       role: m?.role === "lead" ? "lead" : "member",
@@ -21,6 +22,8 @@ function clean(raw: unknown) {
       email: s(m?.email, 200),
       bio: s(m?.bio, 4000),
       mls_agent_id: s(m?.mls_agent_id, 60),
+      photo_cutout: /^https?:\/\//i.test(cut) ? cut : "",
+      photo_style: m?.photo_style === "cutout" ? "cutout" : "",
     };
     if (s(m?.slug)) row.slug = s(m.slug, 120);
     if (m?.active === false) row.active = false;

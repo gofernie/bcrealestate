@@ -2,7 +2,7 @@ import { getSite } from "./getSite";
 // team-sites-v1: members of a team site, stored as sites.team_members (jsonb)
 export type TeamMember = {
   name: string; slug: string; role: "lead" | "member"; title: string;
-  photo: string; phone: string; email: string; bio: string; mls_agent_id: string; initials: string;
+  photo: string; phone: string; email: string; bio: string; mls_agent_id: string; initials: string; cutout?: boolean;
 };
 
 const slugify = (v: string) => v.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -19,7 +19,8 @@ export function getTeamMembers(site: any): TeamMember[] {
         slug: s(m.slug) || slugify(name),
         role: m.role === "lead" ? "lead" : "member",
         title: s(m.title) || "REALTOR\u00AE",
-        photo: s(m.photo || m.photo_url),
+        photo: (m.photo_style === "cutout" && s(m.photo_cutout)) ? s(m.photo_cutout) : s(m.photo || m.photo_url),
+        cutout: m.photo_style === "cutout" && !!s(m.photo_cutout),
         phone: s(m.phone),
         email: s(m.email),
         bio: s(m.bio),

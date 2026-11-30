@@ -920,6 +920,38 @@ const siteId = String(Astro.params.id || "");
                     Drop a headshot here or choose an image.
                     This photo appears in the site's agent branding.
                   </p>
+<div class="aps" data-aps><!-- agent-photo-style-v1 -->
+  <span class="aps__label">Show photo as</span>
+  <label><input type="radio" name="aps-style" value="cutout" /> Background removed</label>
+  <label><input type="radio" name="aps-style" value="original" /> Original photo</label>
+  <em class="aps__status" data-aps-status></em>
+</div>
+<style is:global>
+  .aps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 12px; font-size: .86rem; }
+  .aps__label { color: #6b6358; font-weight: 700; }
+  .aps label { display: inline-flex; align-items: center; gap: 6px; color: #1f1b16; cursor: pointer; }
+  .aps__status { color: #6b6358; font-style: normal; font-size: .8rem; }
+</style>
+<script is:inline>
+(function () {
+  var box = document.querySelector("[data-aps]"); if (!box) return;
+  var idm = location.pathname.match(/\/admin\/sites\/([0-9a-f-]{36})/i); if (!idm) return;
+  var url = "/api/admin/agent-photo-style?siteId=" + encodeURIComponent(idm[1]);
+  var status = box.querySelector("[data-aps-status]");
+  fetch(url).then(function (r) { return r.json(); }).then(function (j) {
+    var el = box.querySelector('input[value="' + ((j && j.style) || "cutout") + '"]'); if (el) el.checked = true;
+  }).catch(function () {});
+  box.addEventListener("change", async function (e) {
+    var t = e.target; if (!t || t.name !== "aps-style") return;
+    status.textContent = "Saving\u2026";
+    try {
+      var r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ siteId: idm[1], style: t.value }) });
+      var j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || "Save failed.");
+      status.textContent = "Saved.";
+    } catch (err) { status.textContent = err.message || "Save failed."; }
+  });
+})();
+</script>
 
                   <label
                     class="agent-photo-drop"
@@ -1472,7 +1504,7 @@ const siteId = String(Astro.params.id || "");
           <div class="section" id="s-team">
             <button type="button" class="section__trigger" data-toggle>
               <div class="section__trigger-left">
-                <div class="section__icon">TEAM</div>
+                <div class="section__icon">TM</div>
                 <div>
                   <div class="section__title">Team members</div>
                   <div class="section__subtitle">For team sites only. Two or more members turns on the team strip and /team pages. Saves on its own.</div>
@@ -1507,6 +1539,9 @@ const siteId = String(Astro.params.id || "");
             #s-team .tm-btn { padding: 10px 18px; border: 0; border-radius: 999px; background: #1f1b16; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
             #s-team .tm-btn--ghost { border: 1px solid #d8cfbf; background: #fff; color: #1f1b16; }
             #s-team .tm-status { color: #6b6358; font-size: .86rem; }
+            #s-team .tm-photo img.tm-cut { background: #e6f0f2; }
+            #s-team .tm-style { display: grid; gap: 4px; font-size: .76rem; color: #1f1b16; }
+            #s-team .tm-style label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
             @media (max-width: 700px) { #s-team .tm-card, #s-team .tm-fields { grid-template-columns: 1fr; } }
           </style>
           <script is:inline>
@@ -1520,6 +1555,8 @@ const siteId = String(Astro.params.id || "");
             var say = function (s) { status.textContent = s; };
             var esc = function (v) { return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
             var initials = function (n) { return String(n || "?").trim().split(/\s+/).slice(0, 2).map(function (w) { return w[0] || ""; }).join("").toUpperCase(); };
+            var isCut = function (mb) { return mb.photo_style === "cutout" && !!mb.photo_cutout; };
+            var shown = function (mb) { return isCut(mb) ? mb.photo_cutout : mb.photo; };
             var fld = function (label, key, val, ph) { return '<label><span>' + label + '</span><input data-f="' + key + '" value="' + esc(val) + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '></label>'; };
 
             function render() {
@@ -1528,8 +1565,9 @@ const siteId = String(Astro.params.id || "");
                 var card = document.createElement("div");
                 card.className = "tm-card"; card.dataset.i = String(i);
                 card.innerHTML =
-                  '<div class="tm-photo">' + (mb.photo ? '<img src="' + esc(mb.photo) + '" alt="">' : '<span>' + esc(initials(mb.name)) + '</span>') +
+                  '<div class="tm-photo">' + (mb.photo ? '<img src="' + esc(shown(mb)) + '" alt=""' + (isCut(mb) ? ' class="tm-cut"' : '') + '>' : '<span>' + esc(initials(mb.name)) + '</span>') +
                   '<label class="tm-upload">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp" data-f="file" hidden></label>' +
+                  (mb.photo ? '<div class="tm-style"><label><input type="radio" name="tm-style-' + i + '" data-f="style" value="cutout"' + (mb.photo_style === "cutout" ? " checked" : "") + '> Background removed</label><label><input type="radio" name="tm-style-' + i + '" data-f="style" value="original"' + (mb.photo_style !== "cutout" ? " checked" : "") + '> Original</label></div>' : '') +
                   (mb.photo ? '<button type="button" class="tm-link" data-act="nophoto">Remove photo</button>' : '') + '</div>' +
                   '<div class="tm-fields">' +
                   fld("Name", "name", mb.name) + fld("Title", "title", mb.title, "REALTOR&reg;") +
@@ -1545,7 +1583,7 @@ const siteId = String(Astro.params.id || "");
 
             list.addEventListener("input", function (e) {
               var t = e.target, card = t.closest(".tm-card"), k = t.dataset && t.dataset.f;
-              if (!card || !k || k === "file" || k === "lead") return;
+              if (!card || !k || k === "file" || k === "lead" || k === "style") return;
               members[+card.dataset.i][k] = t.value;
             });
             list.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault(); });
@@ -1553,14 +1591,27 @@ const siteId = String(Astro.params.id || "");
               var t = e.target, card = t.closest(".tm-card"); if (!card) return;
               var i = +card.dataset.i;
               if (t.dataset.f === "lead") { members.forEach(function (x, j) { x.role = j === i ? "lead" : "member"; }); return; }
+              if (t.dataset.f === "style") {
+                members[i].photo_style = t.value === "cutout" ? "cutout" : "original";
+                if (t.value === "cutout" && !members[i].photo_cutout && members[i].photo) {
+                  say("Removing background\u2026");
+                  try {
+                    var r0 = await fetch(api("team-photo"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ siteId: siteId, fromUrl: members[i].photo }) });
+                    var j0 = await r0.json();
+                    if (!r0.ok || !j0.ok) throw new Error(j0.error || "Background removal failed.");
+                    members[i].photo_cutout = j0.cutout_url; say("Background removed. Click Save team to keep it.");
+                  } catch (err) { members[i].photo_style = "original"; say(err.message || "Background removal failed."); }
+                } else { say("Unsaved changes."); }
+                render(); return;
+              }
               if (t.dataset.f === "file" && t.files && t.files[0]) {
                 say("Uploading photo\u2026");
-                var fd = new FormData(); fd.append("siteId", siteId); fd.append("file", t.files[0]);
+                var fd = new FormData(); fd.append("siteId", siteId); fd.append("file", t.files[0]); if (members[i].photo_style === "cutout") fd.append("cutout", "1");
                 try {
                   var r = await fetch(api("team-photo"), { method: "POST", body: fd });
                   var j = await r.json();
                   if (!r.ok || !j.ok) throw new Error(j.error || "Upload failed.");
-                  members[i].photo = j.url; render(); say("Photo uploaded. Click Save team to keep it.");
+                  members[i].photo = j.url; members[i].photo_cutout = j.cutout_url || ""; render(); say("Photo uploaded. Click Save team to keep it.");
                 } catch (err) { say(err.message || "Upload failed."); }
               }
             });
@@ -1568,7 +1619,7 @@ const siteId = String(Astro.params.id || "");
               var b = e.target.closest("[data-act]"); if (!b) return;
               var i = +b.closest(".tm-card").dataset.i, a = b.dataset.act;
               if (a === "remove") members.splice(i, 1);
-              else if (a === "nophoto") members[i].photo = "";
+              else if (a === "nophoto") { members[i].photo = ""; members[i].photo_cutout = ""; }
               else if (a === "up" && i > 0) members.splice(i - 1, 0, members.splice(i, 1)[0]);
               else if (a === "down" && i < members.length - 1) members.splice(i + 1, 0, members.splice(i, 1)[0]);
               render(); say("Unsaved changes.");
