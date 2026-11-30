@@ -223,11 +223,13 @@ const message = [
     let agentEmail = "";
     let agentName = "Your agent";
     let siteName = "your real estate site";
+    let memberEmail = "";
+    let memberName = "";
 
     if (siteId) {
       const { data: siteForLead, error: siteLookupError } = await supabase
         .from("sites")
-        .select("agent_id, site_name")
+        .select("agent_id, site_name, team_members")
         .eq("id", siteId)
         .maybeSingle();
 
@@ -236,6 +238,17 @@ const message = [
       }
 
       siteName = String(siteForLead?.site_name || siteName).trim();
+
+      // team-lead-routing-v1: a message from a team member's profile goes to that member (team inbox cc'd)
+      const wantedMember = String(body.team_member || String(body.source || "").match(/^Team member:\s*(.+)$/i)?.[1] || "").trim().toLowerCase();
+      if (wantedMember && Array.isArray(siteForLead?.team_members)) {
+        const tm: any = siteForLead.team_members.find((m: any) => m && m.active !== false && String(m.name || "").trim().toLowerCase() === wantedMember);
+        if (tm) {
+          memberName = String(tm.name).trim();
+          const me = String(tm.email || "").trim();
+          if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(me)) memberEmail = me;
+        }
+      }
 
       const agentId = String(siteForLead?.agent_id || "").trim();
 
@@ -284,7 +297,9 @@ const message = [
         console.error("Lead SMS notification failed:", smsError);
       }
     }
-    if (resendApiKey && agentEmail) {
+    const toEmail = memberEmail || agentEmail;
+    const ccEmail = memberEmail && agentEmail && agentEmail.toLowerCase() !== memberEmail.toLowerCase() ? agentEmail : "";
+    if (resendApiKey && toEmail) {
       const source = String(body.source || "intent_refined_search");
       const adminUrl =
         `${new URL(request.url).origin}/admin/leads?${
@@ -315,9 +330,10 @@ const message = [
 
         await resend.emails.send({
           from: leadEmailFrom,
-          to: [agentEmail],
+          to: [toEmail],
+          ...(ccEmail ? { cc: [ccEmail] } : {}),
           replyTo: email || undefined,
-          subject: `New lead from ${siteName}`,
+          subject: memberName ? `New lead for ${memberName} from ${siteName}` : `New lead from ${siteName}`,
           text: leadText,
           html: `
             <div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;padding:28px 20px;color:#17202a;line-height:1.55;">
@@ -340,7 +356,7 @@ const message = [
       } catch (notificationError) {
         console.error("Lead email notification failed:", notificationError);
       }
-    } else if (!agentEmail) {
+    } else if (!toEmail) {
       console.warn("Lead saved, but no agent email is configured for this site.");
     }
     return new Response(JSON.stringify({ ok: true, lead: data }), {    
