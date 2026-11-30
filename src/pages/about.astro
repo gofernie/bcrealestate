@@ -1,0 +1,132 @@
+---
+// about-page-v1: solo agent About page; team sites go to /team/
+import Layout from "../layouts/Layout.astro";
+import SiteNav from "../components/SiteNav.astro";
+import { getAgentForSite } from "../lib/getAgentForSite";
+import { getRequestSite, isTeamSite } from "../lib/team";
+
+export const prerender = false;
+
+const { site, qs } = await getRequestSite(Astro);
+if (!site || /^(www\.)?bc\.realestate$/i.test(String(site?.domain || ""))) return Astro.rewrite("/404");
+if (isTeamSite(site)) return Astro.redirect(`/team/${qs}`, 302);
+
+const agent: any = await getAgentForSite(site);
+if (!agent?.name) return Astro.rewrite("/404");
+
+const name = String(agent.name).trim();
+const first = name.split(/\s+/)[0];
+const title = String(agent?.title || "REALTOR\u00AE");
+const credentials = String(agent?.credentials || "");
+const brokerage = String(agent?.brokerage || "");
+const phone = String(agent?.phone || "").trim();
+const email = String(agent?.email || "").trim();
+const photo = String(agent?.photo_original_url || agent?.photo_url || "").trim();
+const about = String(site?.about_text || site?.bio || agent?.short_bio || "").trim();
+const facts = (Array.isArray(site?.about_facts) ? site.about_facts : []).filter((f: any) => f && String(f.label || "").trim() && String(f.value || "").trim());
+const city = String(site?.primary_city || site?.city || "nanaimo");
+const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const accent = site?.accent_color || "#2f6f73";
+const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+---
+<Layout title={`About ${name} | ${title} in ${cityLabel}`} accentColor={accent} city={city} site={site}>
+  <SiteNav site={site} city={city} />
+  <main class="about">
+    <div class="about__head">
+      {photo ? <img src={photo} alt={name} decoding="async" /> : <span class="about__initials">{initials}</span>}
+      <div>
+        <p class="about__eyebrow">About</p>
+        <h1>{name}{credentials ? ` ${credentials}` : ""}</h1>
+        <p class="about__title">{title}{brokerage ? ` \u00B7 ${brokerage}` : ""}</p>
+        <div class="about__actions">
+          {phone && <a class="about__btn" href={`tel:${phone.replace(/[^\d+]/g, "")}`}>Call {phone}</a>}
+          {email && <a class="about__btn about__btn--ghost" href={`mailto:${email}`}>Email {first}</a>}
+        </div>
+      </div>
+    </div>
+    {about && <p class="about__text">{about}</p>}
+    {facts.length > 0 && (
+      <dl class="about__facts">
+        {facts.map((f: any) => (<div><dt>{f.label}</dt><dd>{f.value}</dd></div>))}
+      </dl>
+    )}
+    <form class="about__form" data-about-form data-site-id={String(site.id)}>
+      <h2>Send {first} a message</h2>
+      <div class="about__fields">
+        <label><span>Name</span><input name="name" autocomplete="name" required /></label>
+        <label><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
+        <label><span>Phone <em>optional</em></span><input name="phone" type="tel" autocomplete="tel" /></label>
+      </div>
+      <label><span>Message</span><textarea name="question" rows="4" required placeholder="Ask about a home, an area, or your search."></textarea></label>
+      <div class="about__form-actions"><button type="submit">Send message</button><span role="status" aria-live="polite"></span></div>
+    </form>
+  </main>
+</Layout>
+<script>
+  document.querySelectorAll("[data-about-form]").forEach((form) => {
+    if (!(form instanceof HTMLFormElement)) return;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const status = form.querySelector('[role="status"]');
+      const btn = form.querySelector('button[type="submit"]');
+      const d = new FormData(form);
+      const q = String(d.get("question") || "").trim();
+      if (btn instanceof HTMLButtonElement) btn.disabled = true;
+      if (status) status.textContent = "Sending\u2026";
+      try {
+        const r = await fetch("/api/intent-lead", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            site_id: form.dataset.siteId || "",
+            name: String(d.get("name") || "").trim(),
+            email: String(d.get("email") || "").trim(),
+            phone: String(d.get("phone") || "").trim(),
+            question: q,
+            source: "About page",
+            message: ["About page contact request.", q ? `Question: ${q}` : ""].filter(Boolean).join("\n"),
+          }),
+        });
+        if (!r.ok) throw new Error("Could not send your message.");
+        form.reset();
+        if (status) status.textContent = "Message sent \u2014 thank you.";
+      } catch (err) {
+        if (status) status.textContent = err instanceof Error ? err.message : "Could not send your message.";
+      } finally {
+        if (btn instanceof HTMLButtonElement) btn.disabled = false;
+      }
+    });
+  });
+</script>
+<style>
+  .about { max-width: 900px; margin: 0 auto; padding: 44px 24px 72px; }
+  .about__head { display: grid; grid-template-columns: 240px 1fr; gap: 32px; align-items: center; }
+  .about__head img, .about__initials { width: 240px; aspect-ratio: 4 / 5; border-radius: 14px; object-fit: cover; object-position: center 20%; background: color-mix(in srgb, var(--accent, #2f6f73) 10%, #fff); }
+  .about__initials { display: grid; place-items: center; color: var(--accent, #2f6f73); font-size: 2.8rem; font-weight: 800; }
+  .about__eyebrow { margin: 0 0 8px; color: var(--accent, #2f6f73); font-size: .72rem; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
+  .about h1 { margin: 0; font-family: var(--f-display, Georgia, serif); font-size: clamp(1.9rem, 3.6vw, 2.8rem); line-height: 1.05; color: var(--ink, #101828); }
+  .about__title { margin: 8px 0 0; color: var(--muted, #475467); font-weight: 600; }
+  .about__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .about__btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 7px; background: var(--accent, #2f6f73); color: #fff; font-weight: 800; font-size: .9rem; text-decoration: none; }
+  .about__btn--ghost { border: 1px solid var(--line-warm, #d0d5dd); background: #fff; color: var(--ink, #101828); }
+  .about__text { margin: 34px 0 0; max-width: 68ch; font-size: 1.05rem; line-height: 1.75; color: #2b3438; white-space: pre-line; }
+  .about__facts { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 0; }
+  .about__facts > div { padding: 9px 13px; border: 1px solid color-mix(in srgb, var(--accent, #2f6f73) 25%, #e3e8ea); border-radius: 7px; background: #fff; }
+  .about__facts dt { margin: 0 0 2px; color: var(--accent, #2f6f73); font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .about__facts dd { margin: 0; color: #1f2a2e; font-size: .94rem; font-weight: 600; }
+  .about__form { display: grid; gap: 12px; margin-top: 40px; padding: 22px; border: 1px solid var(--line-warm, #e3e6e8); border-radius: 14px; background: color-mix(in srgb, var(--accent, #2f6f73) 5%, #fff); }
+  .about__form h2 { margin: 0 0 4px; color: var(--ink, #101828); font-size: 1.15rem; }
+  .about__fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .about__form label { display: grid; gap: 5px; }
+  .about__form label > span { color: var(--muted, #475467); font-size: .82rem; }
+  .about__form em { font-style: normal; opacity: .7; }
+  .about__form input, .about__form textarea { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid #d0d5dd; border-radius: 7px; background: #fff; font: inherit; }
+  .about__form-actions { display: flex; align-items: center; gap: 12px; }
+  .about__form-actions button { padding: 10px 18px; border: 0; border-radius: 7px; background: var(--accent, #2f6f73); color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+  .about__form-actions [role="status"] { color: var(--muted, #475467); font-size: .86rem; }
+  @media (max-width: 700px) {
+    .about__head { grid-template-columns: 1fr; }
+    .about__head img, .about__initials { width: 180px; }
+    .about__fields { grid-template-columns: 1fr; }
+  }
+</style>
