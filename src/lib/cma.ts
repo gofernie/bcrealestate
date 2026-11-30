@@ -57,6 +57,69 @@ function km(aLat: number, aLng: number, bLat: number, bLng: number) {
 export const imgUrl = (v: any, size = "medium") => { const s = str(v); if (!s) return null; if (/^https?:\/\//i.test(s)) return s; return `https://cdn.repliers.io/${s.replace(/^\/+/, "")}?class=${size}`; };
 const lotOf = (r: any) => num(r?.lot_size_sqft) ?? (num(r?.lot_size_acres) ? Number(r.lot_size_acres) * 43560 : null);
 
+// cma-history-v1: 17 years of VIREB sold data (Matrix "cma sold" exports, table cma_sales) for Nanaimo + Lantzville.
+// Used for the subject's full sale history, filling in missing home details, and long-range "value since".
+const CMA_SALES_CITIES = new Set(["nanaimo", "lantzville", "cassidy"]);
+const hasCmaSales = (city: string) => cityGroup(city).some((c) => CMA_SALES_CITIES.has(c));
+const SUBTYPE: Record<string, string> = { house: "Single Family Detached", condo: "Condo Apartment", townhouse: "Row/Townhouse", mobile: "Manufactured Home" };
+function addrParts(a: any) {
+  const s = cleanAddr(a).toUpperCase().replace(/[#,.]/g, " ").replace(/\s+/g, " ").trim();
+  const m = s.match(/^(?:(?:UNIT|SUITE|APT|STE)\s+)?([A-Z0-9]+)\s*-\s*(\d+[A-Z]?)\s+(.+)$/)
+    || s.match(/^(?:UNIT|SUITE|APT|STE)\s+([A-Z0-9]+)\s+(\d+[A-Z]?)\s+(.+)$/);
+  if (m) return { unit: m[1], num: m[2], street: m[3] };
+  const u2 = s.match(/^([A-Z0-9]+)\s+(\d+[A-Z]?)\s+([A-Z].*)$/); // "302 580 Stewart Ave"
+  if (u2 && /\d/.test(u2[1])) return { unit: u2[1], num: u2[2], street: u2[3] };
+  const n = s.match(/^(\d+[A-Z]?)\s+(.+)$/);
+  return n ? { unit: "", num: n[1], street: n[2] } : null;
+}
+/** Every recorded sale of this address in cma_sales, newest first. */
+async function cmaSalesFor(address: any): Promise<any[]> {
+  const p = addrParts(address); if (!p) return [];
+  const word = p.street.split(" ").find((w) => /^[A-Z]{2,}$/.test(w)) || p.street.split(" ")[0];
+  const { data, error } = await db().from("cma_sales")
+    .select("mls_no, address, unit_number, street_number, property_sub_type, sub_area, date_sold, price_sold, price_list, days_on_market, fin_sqft_total, beds, baths, year_built, lot_size_sqft, assessed_value, assessed_year")
+    .ilike("address", `%${p.num} ${word}%`).order("date_sold", { ascending: false }).limit(60);
+  if (error) { console.error("cma_sales lookup failed:", error.message); return []; }
+  const u = p.unit.replace(/^0+/, "");
+  return (data || []).filter((r: any) => str(r.street_number).toUpperCase() === p.num && str(r.unit_number).toUpperCase().replace(/^0+/, "") === u);
+}
+/** Smoothed median $/sqft for a sub-type: the latest month, plus any months asked for (YYYY-MM). */
+async function cmaIndex(subType: string, months: string[]) {
+  const sb = db();
+  const recent = iso(new Date(Date.now() - 200 * DAY)).slice(0, 7) + "-01";
+  const [{ data: now }, { data: at }] = await Promise.all([
+    sb.from("cma_market_index").select("month, median_ppsf").eq("property_sub_type", subType).gte("month", recent).gte("sample_size", 20).order("month", { ascending: false }).limit(1),
+    months.length ? sb.from("cma_market_index").select("month, median_ppsf, sample_size").eq("property_sub_type", subType).in("month", [...new Set(months)].map((m) => m + "-01")) : Promise.resolve({ data: [] as any[] }),
+  ]);
+  const n0: any = now?.[0]; if (!n0 || !num(n0.median_ppsf)) return null;
+  const map = new Map<string, number>();
+  for (const r of (at || []) as any[]) if (num(r.median_ppsf) && Number(r.sample_size) >= 5) map.set(String(r.month).slice(0, 7), Number(r.median_ppsf));
+  return { now: Number(n0.median_ppsf), asOf: String(n0.month).slice(0, 7), at: (m: string) => map.get(m) ?? null };
+}
+/** Attach the full sale history (with today's index value of each sale) and fill gaps from cma_sales. */
+async function addHistory(city: string, s: Subject | null): Promise<Subject | null> {
+  if (!s || !s.address || !hasCmaSales(city)) return s;
+  try {
+    const rows = await cmaSalesFor(s.address);
+    if (!rows.length) return s;
+    const subType = str(rows[0].property_sub_type) || SUBTYPE[s.family] || "";
+    const idx = subType ? await cmaIndex(subType, rows.map((r) => String(r.date_sold).slice(0, 7))) : null;
+    const history = rows.map((r: any) => {
+      const then = idx?.at(String(r.date_sold).slice(0, 7)), f = idx && then ? idx.now / then : null;
+      return { mls: str(r.mls_no), date: String(r.date_sold).slice(0, 10), price: Number(r.price_sold), listPrice: num(r.price_list), dom: r.days_on_market ?? null,
+        sqft: num(r.fin_sqft_total), todayValue: f ? Math.round((Number(r.price_sold) * f) / 1000) * 1000 : null, change: f ? Math.round((f - 1) * 1000) / 10 : null };
+    });
+    const x = rows[0];
+    return {
+      ...s,
+      sqft: s.sqft || num(x.fin_sqft_total), beds: s.beds || num(x.beds), baths: s.baths || num(x.baths),
+      year: s.year || num(x.year_built), lot: s.lot || num(x.lot_size_sqft),
+      history, historyIndex: idx ? { name: `Nanaimo ${subType} $/sq ft`, asOf: idx.asOf } : null,
+      assessed: num(x.assessed_value) ? { value: Number(x.assessed_value), year: num(x.assessed_year) } : null,
+    } as Subject;
+  } catch (e: any) { console.error("CMA history failed:", e?.message || e); return s; }
+}
+
 async function pageAll(build: (a: number, b: number) => any) {
   const out: any[] = [];
   for (let from = 0; from < 20000; from += 1000) {
@@ -73,6 +136,7 @@ export type Subject = {
   mls?: string | null; address?: string | null; type?: string | null; family: Family; area?: string | null;
   sqft?: number | null; beds?: number | null; baths?: number | null; year?: number | null; lot?: number | null;
   lat?: number | null; lng?: number | null; waterfront?: boolean | null; listPrice?: number | null; status?: string | null; image?: string | null; lastSold?: { price: number; date: string } | null; project?: string[];
+  history?: any[]; historyIndex?: { name: string; asOf: string } | null; assessed?: { value: number; year: number | null } | null; // cma-history-v1
 };
 
 const ROW_COLS = "mls_number, address, image_url, description, normalized_type, normalized_area, area, normalized_city, city, beds, baths, sqft, year_built, lot_size_sqft, lot_size_acres, waterfront, ocean_view, lat, lng, price, status, listed_at";
@@ -85,7 +149,7 @@ const FIXER = /teardown|tear down|tear-down|handyman|fixer|tlc|t\.l\.c|as-is|as 
 export function projectKind(terms?: string[]) { const t = (terms || []).join(" "); return !t ? null : FIXER.test(t) ? "fixer" : "development"; }
 export const FIXER_AUTO_CONDITION = -12; // Chris's call for fixers / renos
 // Backtest: development wording + house built 1965 or earlier -> CMA ~+9% high (7 sales); newer houses ~0%.
-export const OLD_DEV_AUTO_CONDITION = -14; // Chris's call: start deliberately low; testing showed ~-8%
+export const OLD_DEV_AUTO_CONDITION = -8; // cma-olddev-v2: was -14 (start low); testing showed ~-8%, and 2025-26 VIREB sales of pre-1965 houses worded for development sold 6-10% under a lot-aware estimate
 export function autoConditionFor(s: Subject) {
   const k = projectKind(s.project);
   if (k === "fixer") return FIXER_AUTO_CONDITION;
@@ -125,6 +189,7 @@ async function enrichSubject(s: Subject | null): Promise<Subject | null> {
     beds: s.beds || num(x.beds), baths: s.baths || num(x.baths), sqft: s.sqft || num(x.sqft),
     area: str(x.normalized_area) || s.area || str(x.raw_area) || null,
     lastSold: num(x.sold_price) ? { price: Number(x.sold_price), date: String(x.sold_date).slice(0, 10) } : null,
+    image: s.image || imgUrl(x.image_url || (Array.isArray(x.images) ? x.images[0] : null), "medium"), // cma-photoread-sold-v1
     project: s.project && s.project.length ? s.project : projectTerms(x.description),
   };
 }
@@ -132,7 +197,7 @@ async function enrichSubject(s: Subject | null): Promise<Subject | null> {
 /** Find the subject home by MLS number or address. Returns matches to pick from when the address is ambiguous. */
 export async function findSubject(city: string, q: { mls?: string; address?: string }) {
   const r: any = await findSubjectRaw(city, q);
-  if (r.subject) r.subject = await enrichSubject(r.subject);
+  if (r.subject) r.subject = await addHistory(city, await enrichSubject(r.subject)); // cma-history-v1
   return r;
 }
 async function findSubjectRaw(city: string, q: { mls?: string; address?: string }) {
@@ -179,6 +244,13 @@ async function findSubjectRaw(city: string, q: { mls?: string; address?: string 
       if (s0) n0 = { ...s0, area: s0.raw_area };
     }
     if (n0 && num(n0.lat)) nearby = { address: n0.address, lat: Number(n0.lat), lng: Number(n0.lng), area: n0.normalized_area || n0.area, city: n0.city };
+  }
+  // cma-history-v1: sold before the feed cache started? cma_sales goes back to 2009 (Nanaimo).
+  if (hasCmaSales(city)) {
+    const hit = (await cmaSalesFor(addr))[0];
+    if (hit) return { subject: { address: cleanAddr(hit.address), type: hit.property_sub_type, family: familyOf(hit.property_sub_type),
+      area: nearby?.area || null, lat: nearby?.lat || null, lng: nearby?.lng || null,
+      sqft: num(hit.fin_sqft_total), beds: num(hit.beds), baths: num(hit.baths), year: num(hit.year_built), lot: num(hit.lot_size_sqft), status: "sold" } as Subject, matches: [] };
   }
   return { subject: null, matches: [], nearby, error: nearby
     ? `${addr} hasn't been listed or sold since the cache started. Enter its type and size below and value it again; it will be placed on the map next to ${nearby.address}.`
@@ -296,7 +368,8 @@ async function buildContext(city: string, fam: Family, cutoff = "") {
   // 4. Rates for size, lot and age, worked out from the last year of this city's sales
   // cutoff (blind tests): fit only on the 12 months before the test window
   const cut0 = cutoff ? iso(new Date(new Date(cutoff + "T12:00:00Z").getTime() - 365 * DAY)) : "";
-  const yr = comps0.filter((c) => (cutoff ? c.soldDate < cutoff && c.soldDate >= cut0 : c.days <= 365) && (fam === "land" || c.sqft));
+  // cma-owntype-rates-v1: fit size/age rates on this type only (townhouses were being priced with condo sales)
+  const yr = comps0.filter((c) => (cutoff ? c.soldDate < cutoff && c.soldDate >= cut0 : c.days <= 365) && (fam === "land" || c.sqft) && c.family === fam);
   const ppsf = median(yr.filter((c) => c.sqft && c.sqft > 300).map((c) => c.timePrice / c.sqft!)) || 400;
   const useLot = fam === "house" || fam === "land";
   const rates: any = { source: "defaults", sqft: 0.5 * ppsf, lot: fam === "land" ? 4 : 2, year: fam === "house" ? 1500 : 1000, ppsf: Math.round(ppsf) };
@@ -319,7 +392,17 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
   const sb = db();
   const fam = s.family;
   const ctx = await getContext(city, fam, opts.cutoff || "");
-  const { pool, index, rates, useLot, famMatch } = ctx;
+  const { pool, index, useLot, famMatch } = ctx;
+  const rates: any = { ...ctx.rates };
+  // cma-oldlot-v1: for an older house the lot is most of the value. The all-houses fit gave ~$3/sq ft of lot;
+  // 2025-26 Nanaimo sales of pre-1965 houses put it near $11. Refit size + lot on older houses only.
+  if (fam === "house" && s.year && s.year <= 1965 && s.lot && !opts.cutoff) {
+    const old = (ctx.comps0 as any[]).filter((c) => c.days <= 365 && c.family === "house" && c.year && c.year <= 1965 && c.sqft && c.lot && c.lot >= 3000 && c.lot <= 40000);
+    if (old.length >= 25) {
+      const b = ols(old.map((c) => [c.sqft, c.lot]), old.map((c) => c.timePrice));
+      if (b && b[2] > rates.lot) { rates.lot = clamp(b[2], rates.lot, 20); rates.source += `; lot rate refit on ${old.length} houses built 1965 or earlier`; }
+    }
+  }
   // asOf (backtests): only sales before that date count, and recency is measured from it
   const asOfMs = opts.asOf ? new Date(opts.asOf + "T12:00:00Z").getTime() : 0;
   const comps0 = (ctx.comps0 as any[]).filter((c) => c.mls !== str(s.mls) && (!opts.asOf || c.soldDate < opts.asOf))
@@ -370,9 +453,47 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
     return { ...c, distKm: distKm == null ? null : Math.round(distKm * 10) / 10, adjustments: adj, adjusted: Math.round(adjusted), gross: Math.round(gross * 1000) / 10, weight: w, flags };
   }).sort((a, b) => b.weight - a.weight).slice(0, 15);
   const wSum = comps.reduce((t, c) => t + c.weight, 0) || 1;
-  comps.forEach((c) => (c.weight = Math.round((c.weight / wSum) * 1000) / 10));
+  comps.forEach((c: any) => { c.weight = c.weight / wSum; c.w0 = c.weight; }); // w0: uncapped share, for cma-compare-v1
+  // cma-weight-cap-v1: no single comp carries more than 35% (one close sale was setting the whole value)
+  const CAP = 0.35;
+  if (comps.length >= 3) for (let it = 0; it < 10; it++) {
+    const over = comps.filter((c) => c.weight > CAP + 1e-9); if (!over.length) break;
+    const extra = over.reduce((t, c) => t + c.weight - CAP, 0); over.forEach((c) => (c.weight = CAP));
+    const rest = comps.filter((c) => c.weight < CAP - 1e-9), restSum = rest.reduce((t, c) => t + c.weight, 0);
+    if (!restSum) break; rest.forEach((c) => (c.weight += extra * (c.weight / restSum)));
+  }
+  comps.forEach((c) => (c.weight = Math.round(c.weight * 1000) / 10));
+  // cma-own-sale-v1: the subject's own sale in the last 2 years, moved to today by the index, blended into Likely on the page
+  let ownSale: any = null;
+  if (!opts.asOf && !opts.cutoff) {
+    const cands = [s.lastSold, ...((s.history || []).slice(0, 1).map((h: any) => ({ price: h.price, date: h.date })))].filter((x: any) => x && num(x.price) && x.date);
+    const o: any = cands.sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)))[0];
+    if (o) {
+      const days = Math.round((Date.now() - new Date(String(o.date).slice(0, 10) + "T12:00:00Z").getTime()) / DAY);
+      if (days >= 0 && days <= 730) {
+        const then = index ? Number(index.at(String(o.date).slice(0, 7))) : NaN;
+        const tf = index && Number.isFinite(then) && then > 0 ? clamp(index.now / then, 0.8, 1.25) : 1;
+        const blend = days <= 365 ? 0.5 : 0.5 - 0.25 * (days - 365) / 365;
+        ownSale = { price: Number(o.price), date: String(o.date).slice(0, 10), months: Math.round(days / 30.4), timeFactor: Math.round(tf * 1000) / 1000, adjusted: Math.round(Number(o.price) * tf), blend: Math.round(blend * 100) / 100 };
+      }
+    }
+  }
   const sm0 = summarize(comps);
   const confidence = sm0 ? confidenceOf(sm0, fam, step > 0, s.waterfront, s.project) : { level: "low", reasons: ["No comps"], band: BANDS.low, core: CORE.low };
+  const confidenceBase = JSON.parse(JSON.stringify(confidence)); // cma-live-conf-v1: the page re-runs the agree check on the ticked comps
+  // cma-agree-v1: two independent reads (comps vs the home's own recent sale). Agreeing → one level more confident; far apart → say so.
+  if (ownSale && sm0 && fam !== "mobile") {
+    const k$ = (v: number) => "$" + Math.round(v / 1000).toLocaleString("en-CA") + "K";
+    const gap = Math.abs(sm0.likely - ownSale.adjusted) / ((sm0.likely + ownSale.adjusted) / 2);
+    ownSale.gap = Math.round(gap * 1000) / 10;
+    const c: any = confidence; c.reasons = c.reasons || [];
+    if (gap <= 0.05 && c.level !== "high") {
+      c.level = c.level === "low" ? "medium" : "high"; c.band = BANDS[c.level]; c.core = CORE[c.level];
+      c.reasons.unshift(`Comps (${k$(sm0.likely)}) and this home's own sale (${k$(ownSale.adjusted)} today) agree within ${ownSale.gap}%, so confidence is raised one level`);
+    } else if (gap > 0.15) {
+      c.reasons.unshift(`Wide range: the comps (${k$(sm0.likely)}) and this home's own sale (${k$(ownSale.adjusted)} today) disagree by ${Math.round(gap * 100)}%. Check the size and condition, or untick comps that don't fit`);
+    }
+  }
 
   // 7. Competition: active listings like the subject
   if (opts.skipActives) return { subject: s, criteria: STEPS[step].label, widened: step > 0, poolSize: pool.length, index: null, rates, comps, actives: [], activeCount: 0, areas: [], confidence };
@@ -401,13 +522,19 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
     index: index ? { ticker: index.ticker, asOf: index.asOf } : null,
     rates: { source: rates.source, sqft: Math.round(rates.sqft), lot: Math.round(rates.lot * 100) / 100, year: Math.round(rates.year), medianPpsf: rates.ppsf },
     comps, actives: actives.slice(0, 12), activeCount: actives.length, areas, confidence,
-    projectKind: projectKind(s.project), autoCondition: autoConditionFor(s),
+    projectKind: projectKind(s.project), autoCondition: autoConditionFor(s), ownSale,
+    confidenceBase, confLevels: { band: BANDS, core: CORE },
   };
 }
 
 /** cma-since-v1: what a past purchase price would be worth today, moved by the city's sold index. */
 export async function valueSince(city: string, family: Family, month: string, price: number) {
   const index = await loadIndex(city, family === "other" ? "house" : family);
+  // cma-history-v1: before the sold index starts (or no index), use the cma_sales $/sq ft index back to 2009
+  if ((!index || month < index.first) && hasCmaSales(city) && SUBTYPE[family === "other" ? "house" : family]) {
+    const sub = SUBTYPE[family === "other" ? "house" : family], li = await cmaIndex(sub, [month]), then = li?.at(month);
+    if (li && then) { const f = li.now / then; return { ticker: `Nanaimo ${sub} $/sq ft`, first: "2009-01", asOf: li.asOf, month, price, factor: f, value: Math.round((price * f) / 1000) * 1000, change: Math.round((f - 1) * 1000) / 10 }; }
+  }
   if (!index) return { error: "No sold index for this city." };
   if (month < index.first) return { error: `The index only goes back to ${index.first}.`, first: index.first };
   const then = index.at(month), f = index.now / then;
@@ -454,7 +581,11 @@ export function summarize(comps: { adjusted: number; weight: number }[]) {
   if (!s.length) return null;
   const tot = s.reduce((t, x) => t + x.w, 0);
   const pct = (p: number) => { let acc = 0; for (const x of s) { acc += x.w; if (acc / tot >= p) return x.v; } return s[s.length - 1].v; };
-  const likely = pct(0.5);
+  // cma-trimmed-v1: Likely = weighted average of the middle 80% of the weight (backtest Nov 2026, 158 Nanaimo houses:
+  // typical miss 8.3% vs 8.8% for the middle value; within 10%: 59.5% vs 56.3%)
+  let acc = 0, sum = 0, wsum = 0; const lo = 0.1 * tot, hi = 0.9 * tot;
+  for (const x of s) { const a = acc, b = acc + x.w; acc = b; const keep = Math.max(0, Math.min(b, hi) - Math.max(a, lo)); sum += x.v * keep; wsum += keep; }
+  const likely = wsum ? sum / wsum : pct(0.5);
   return { likely, spread: (pct(0.8) - pct(0.2)) / likely, n: s.length };
 }
 
@@ -487,6 +618,52 @@ export async function backtest(city: string, fam: Family, days = 90, includeRows
     rows: includeRows ? rows.map((r) => ({ ...r, err: Math.round(r.err * 10000) / 10000 })) : undefined,
     worst: [...rows].sort((a, b) => Math.abs(b.err) - Math.abs(a.err)).slice(0, 12).map((r) => ({ ...r, err: Math.round(r.err * 1000) / 10 })),
   };
+}
+
+/** cma-compare-v1: backtest several ways of turning the comps into one number, on the same sales. Read-only. */
+export async function compareMethods(city: string, fam: Family, days = 90) {
+  const ctx = await getContext(city, fam);
+  const subjects = (ctx.comps0 as any[]).filter((c) => c.days <= days && c.family === fam && (fam === "land" || c.sqft));
+  const capW = (ws: number[], cap: number) => {
+    const w = ws.slice(); if (!cap || w.length < 3) return w;
+    for (let it = 0; it < 10; it++) {
+      const over = w.map((x, i) => (x > cap + 1e-9 ? i : -1)).filter((i) => i >= 0); if (!over.length) break;
+      let extra = 0; over.forEach((i) => { extra += w[i] - cap; w[i] = cap; });
+      const rest = w.map((x, i) => (x < cap - 1e-9 ? i : -1)).filter((i) => i >= 0), rs = rest.reduce((t, i) => t + w[i], 0);
+      if (!rs) break; rest.forEach((i) => (w[i] += extra * (w[i] / rs)));
+    }
+    return w;
+  };
+  const est = (vals: number[], ws: number[], how: string) => {
+    const s = vals.map((v, i) => ({ v, w: Math.max(ws[i], 0.001) })).sort((a, b) => a.v - b.v), tot = s.reduce((t, x) => t + x.w, 0);
+    if (how === "mean") return s.reduce((t, x) => t + x.v * x.w, 0) / tot;
+    if (how === "median") { let acc = 0; for (const x of s) { acc += x.w; if (acc / tot >= 0.5) return x.v; } return s[s.length - 1].v; }
+    // trimmed: weighted mean of the middle 80% of the weight
+    let acc = 0, sum = 0, wsum = 0; const lo = 0.1 * tot, hi = 0.9 * tot;
+    for (const x of s) { const a = acc, b = acc + x.w; acc = b; const keep = Math.max(0, Math.min(b, hi) - Math.max(a, lo)); sum += x.v * keep; wsum += keep; }
+    return wsum ? sum / wsum : est(vals, ws, "median");
+  };
+  const variants: { name: string; how: string; cap: number; same?: boolean }[] = [];
+  for (const how of ["median", "trimmed", "mean"]) for (const cap of [0, 0.35, 0.25]) variants.push({ name: `${how === "median" ? "middle value" : how === "trimmed" ? "average of middle 80%" : "plain average"} · ${cap ? "cap " + cap * 100 + "%" : "no cap"}`, how, cap });
+  // cma-compare-v2: townhouses also take condo comps (and condos townhouse comps); test leaving the other type out
+  if (fam === "townhouse" || fam === "condo") for (const how of ["trimmed", "median"]) variants.push({ name: `${how === "trimmed" ? "average of middle 80%" : "middle value"} · cap 35% · same type only`, how, cap: 0.35, same: true });
+  const errs: number[][] = variants.map(() => []);
+  for (const c of subjects) {
+    const s: Subject = { mls: c.mls, address: c.address, type: c.type, family: fam, area: c.area, sqft: c.sqft, beds: c.beds, year: c.year, lot: c.lot, lat: c.lat, lng: c.lng, waterfront: c.waterfront, project: c.project };
+    const r: any = await runCma(city, s, { asOf: c.soldDate, skipActives: true });
+    if (!r.comps?.length) continue;
+    variants.forEach((v, i) => {
+      const cs = v.same ? r.comps.filter((x: any) => x.family === fam) : r.comps; if (!cs.length) return;
+      const vals = cs.map((x: any) => x.adjusted), w0 = cs.map((x: any) => x.w0 ?? x.weight / 100);
+      const pred = est(vals, capW(w0, v.cap), v.how) / c.timeFactor; errs[i].push(pred / c.soldPrice - 1);
+    });
+  }
+  const out = variants.map((v, i) => {
+    const e = errs[i], a = e.map(Math.abs).sort((x, y) => x - y), n = a.length, pc = (x: number) => Math.round(x * 1000) / 10;
+    return { method: v.name, tested: n, typicalMissPct: n ? pc(a[Math.floor(n / 2)]) : null, missFor80PctOfSales: n ? pc(a[Math.min(n - 1, Math.floor(0.8 * n))]) : null,
+      biasPct: n ? pc(median(e) || 0) : null, within5Pct: n ? pc(e.filter((x) => Math.abs(x) <= 0.05).length / n) : null, within10Pct: n ? pc(e.filter((x) => Math.abs(x) <= 0.1).length / n) : null };
+  }).sort((a, b) => (a.typicalMissPct ?? 99) - (b.typicalMissPct ?? 99));
+  return { city, family: fam, days, note: "Each recent sale valued using only earlier sales. Lower miss is better; bias below 0 = tool too low. Current setting: average of middle 80% · cap 35%.", results: out };
 }
 
 /** cma-blind-v1: what the CMA would have said about one sold home using only sales from before it sold. */

@@ -1,7 +1,7 @@
 // cma-v1: agent-only CMA endpoint. /admin/api/* needs a login (middleware admin-api-guard-v1).
 import type { APIRoute } from "astro";
 import { logAi } from "../../../lib/aiLog";
-import { findSubject, runCma, cityAreas, familyOf, valueSince, backtest, imgUrl, blindValue, suggestAddresses, type Subject } from "../../../lib/cma";
+import { findSubject, runCma, cityAreas, familyOf, valueSince, backtest, imgUrl, blindValue, suggestAddresses, compareMethods, type Subject } from "../../../lib/cma";
 
 export const prerender = false;
 
@@ -20,6 +20,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
     if (p.get("suggest") != null) return json({ items: await suggestAddresses(city, String(p.get("suggest") || "")) }); /* cma-suggest-v1 */
     if (p.get("photoread")) return json(await readCondition(String(p.get("photoread")).replace(/[^A-Za-z0-9]/g, ""), (locals as any).adminAccess, !!p.get("fresh"))); /* cma-vision-v1 */
     if (p.get("blind1")) return json(await blindValue(city, String(p.get("blind1")).replace(/[^A-Za-z0-9]/g, ""))); /* cma-blind-v1 */
+    if (p.get("compare")) return json(await compareMethods(city, familyOf(p.get("compare")), Math.min(365, Number(p.get("days")) || 90))); /* cma-compare-v1 */
     if (p.get("backtest")) return json(await backtest(city, familyOf(p.get("backtest")), Math.min(365, Number(p.get("days")) || 90), !!p.get("rows"), !!p.get("blind"))); /* cma-backtest-v1 */
     if (p.get("photos")) { /* cma-photos-v1: agent-only sold photo viewer */
       const { createClient } = await import("@supabase/supabase-js");

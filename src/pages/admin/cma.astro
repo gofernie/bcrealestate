@@ -390,7 +390,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
         }
         data = j; off = {}; cond = j.autoCondition || 0; photoRead = null; photoReadBusy = false;
         // cma-autovision-v1: fixer / development listings get their photos read automatically; the fixed % is the fallback
-        if (j.projectKind && j.subject && j.subject.mls && j.subject.image) setTimeout(function () { startPhotoRead(true); }, 0);
+        // cma-noautovision-v1: Chris's call: never read photos automatically; the button runs it (fixed % stays as the starting point)
         fill(j.subject);
         render();
       }).catch(function (e) { out.innerHTML = '<div class="msg err">' + esc(e.message) + "</div>"; });
@@ -412,16 +412,58 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
       for (var i = 0; i < s.length; i++) { acc += s[i].w; if (acc / tot >= p) return s[i].v; }
       return s.length ? s[s.length - 1].v : null;
     }
+    // cma-trimmed-v1: weighted average of the middle 80% of the weight (beat the middle value in the Nov 2026 backtest)
+    function trimmedMean(list) {
+      var s = list.slice().sort(function (a, b) { return a.v - b.v; }), tot = s.reduce(function (t, x) { return t + x.w; }, 0);
+      var acc = 0, sum = 0, ws = 0, lo = 0.1 * tot, hi = 0.9 * tot;
+      s.forEach(function (x) { var a = acc, b = acc + x.w; acc = b; var keep = Math.max(0, Math.min(b, hi) - Math.max(a, lo)); sum += x.v * keep; ws += keep; });
+      return ws ? sum / ws : pct(list, 0.5);
+    }
+    // cma-live-conf-v1: weights of the ticked comps, re-capped at 35% so unticking can't hand one comp the whole value
+    function liveWeights() {
+      var on = data.comps.filter(function (c) { return !off[c.mls]; });
+      var w = {}, tot = 0; on.forEach(function (c) { w[c.mls] = Math.max(c.weight, 0.1); tot += w[c.mls]; });
+      on.forEach(function (c) { w[c.mls] = w[c.mls] / (tot || 1); });
+      if (on.length >= 3) for (var it = 0; it < 10; it++) {
+        var over = on.filter(function (c) { return w[c.mls] > 0.35 + 1e-9; }); if (!over.length) break;
+        var extra = 0; over.forEach(function (c) { extra += w[c.mls] - 0.35; w[c.mls] = 0.35; });
+        var rest = on.filter(function (c) { return w[c.mls] < 0.35 - 1e-9; }), rs = 0; rest.forEach(function (c) { rs += w[c.mls]; });
+        if (!rs) break; rest.forEach(function (c) { w[c.mls] += extra * (w[c.mls] / rs); });
+      }
+      return w;
+    }
+    // cma-live-conf-v1: redo the comps-vs-own-sale agreement check on the ticked comps
+    var curConf = null;
+    function liveConf(compsOnly) {
+      var base = data.confidenceBase || data.confidence, os = data.ownSale, L = data.confLevels;
+      if (!base || !os || !L || !compsOnly || data.subject.family === "mobile") return data.confidence;
+      var c = JSON.parse(JSON.stringify(base)); c.reasons = c.reasons || [];
+      var k = function (v) { return "$" + Math.round(v / 1000).toLocaleString("en-CA") + "K"; };
+      var gap = Math.abs(compsOnly - os.adjusted) / ((compsOnly + os.adjusted) / 2), g1 = Math.round(gap * 1000) / 10;
+      if (gap <= 0.05 && c.level !== "high") {
+        c.level = c.level === "low" ? "medium" : "high"; c.band = L.band[c.level]; c.core = L.core[c.level];
+        c.reasons.unshift("Comps (" + k(compsOnly) + ") and this home's own sale (" + k(os.adjusted) + " today) agree within " + g1 + "%, so confidence is raised one level");
+      } else if (gap > 0.15) {
+        c.reasons.unshift("Wide range: the comps (" + k(compsOnly) + ") and this home's own sale (" + k(os.adjusted) + " today) disagree by " + Math.round(gap * 100) + "%. Check the size and condition, or untick comps that don't fit");
+      }
+      return c;
+    }
     function summary() {
-      var on = data.comps.filter(function (c) { return !off[c.mls]; }).map(function (c) { return { v: c.adjusted, w: Math.max(c.weight, 0.1) }; });
-      if (!on.length) return null;
+      var lw = liveWeights();
+      var on = data.comps.filter(function (c) { return !off[c.mls]; }).map(function (c) { return { v: c.adjusted, w: lw[c.mls] }; });
+      if (!on.length) { curConf = data.confidence; return null; }
       var f = 1 + cond / 100;
+      var compsOnly = trimmedMean(on); // cma-trimmed-v1
+      curConf = liveConf(compsOnly);
       // cma-confidence-v1: range = likely × backtested band for this confidence level
-      var band = (data.confidence && data.confidence.band) || [0.85, 1.15];
-      var core = (data.confidence && data.confidence.core) || [0.94, 1.07];
-      var likely = pct(on, 0.5) * f, lo = likely * core[0], hi = likely * core[1], wlo = likely * band[0], whi = likely * band[1];
+      var band = (curConf && curConf.band) || [0.85, 1.15];
+      var core = (curConf && curConf.core) || [0.94, 1.07];
+      // cma-own-sale-v1: blend in the home's own recent sale (time-adjusted); condition only moves the comps part
+      var os = data.ownSale, a = os ? os.blend : 0;
+      var base0 = os ? compsOnly * (1 - a) + os.adjusted * a : compsOnly;
+      var likely = os ? compsOnly * f * (1 - a) + os.adjusted * a : compsOnly * f, lo = likely * core[0], hi = likely * core[1], wlo = likely * band[0], whi = likely * band[1];
       var r = function (v) { return Math.round(v / 1000) * 1000; };
-      return { lo: r(lo), likely: r(likely), hi: r(hi), wlo: r(wlo), whi: r(whi), n: on.length, base: r(likely / f) };
+      return { lo: r(lo), likely: r(likely), hi: r(hi), wlo: r(wlo), whi: r(whi), n: on.length, base: r(base0), compsOnly: r(compsOnly) };
     }
     function condLabel() { return cond <= -11 ? "Fixer / project" : cond < 0 ? "Dated" : cond > 0 ? "Updated" : "Average"; }
     function condCls() { return cond > 0 ? " up" : cond < 0 ? " down" : ""; }
@@ -447,7 +489,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
       return '<div class="projwarn dev"><strong>Marketed on land or development potential.</strong> ' + said + "In testing, homes listed this way with newer houses sold close to the comps on average but scattered widely, because the lot can be worth more or less than the house suggests. No automatic adjustment; use the slider for the house's condition, and weigh the lot yourself.</div>";
     }
     function confBlock() {
-      var c = data.confidence; if (!c) return "";
+      var c = curConf || data.confidence; if (!c) return "";
       var lab = { high: "High confidence", medium: "Medium confidence", low: "Low confidence" }[c.level];
       var tip = { high: "Tested on past Nanaimo sales: the Likely figure was usually within about 6% of what the home actually sold for.", medium: "Tested on past sales: the Likely figure was usually within about 8% of the actual sale price.", low: "Treat as a rough guide. Tested on past sales: the Likely figure was often 14% or more off the actual sale price." }[c.level];
       return '<div class="conf conf-' + c.level + '"><strong>' + lab + "</strong> · " + tip + (c.reasons && c.reasons.length ? '<ul>' + c.reasons.map(function (r) { return "<li>" + esc(r) + "</li>"; }).join("") + "</ul>" : "") + "</div>";
@@ -464,7 +506,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
     // cma-vision-v1: ask Claude to read the photos and description
     var photoRead = null, photoReadBusy = false;
     function photoReadBlock() {
-      var s = data.subject; if (!s || !s.mls || !s.image) return "";
+      var s = data.subject; if (!s || !s.mls) return ""; // cma-photoread-sold-v1: photos can come from the sold record even with no main image
       if (photoReadBusy) return '<div class="pr"><p class="pr-busy">' + (data.projectKind ? "Fixer / development listing: reading the photos and description to set condition…" : "Reading the photos and description…") + "</p></div>";
       if (!photoRead) return '<div class="pr no-print"><button type="button" class="pr-btn" id="pr-go">📷 Read the photos &amp; description</button><span class="foot"> Claude looks at the listing photos and description and sets a suggested condition.</span></div>';
       if (photoRead.error) return '<div class="pr"><p class="pr-err">' + esc(photoRead.error) + "</p></div>";
@@ -495,10 +537,12 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
     function condText() { return condLabel() + (cond ? " (" + (cond > 0 ? "+" : "") + cond + "%)" : ""); }
     function condNote(sm) {
       if (!sm) return "";
-      if (!cond) return "Comps alone: <strong>" + money(sm.base) + "</strong> · no condition adjustment";
-      if (photoRead && !photoRead.error && cond === photoRead.suggested_pct) return "Comps alone: <strong>" + money(sm.base) + "</strong> → set from the photos " + (cond > 0 ? "+" : "") + cond + "%: <strong>" + money(sm.likely) + "</strong> (<span class=\"delta\">" + signed(sm.likely - sm.base) + "</span>)";
-      if (data.autoCondition && cond === data.autoCondition) return "Comps alone: <strong>" + money(sm.base) + "</strong> → auto-set for " + (data.projectKind === "fixer" ? "a fixer listing " : "an older house on development land ") + cond + "%: <strong>" + money(sm.likely) + "</strong> (<span class=\"delta\">" + signed(sm.likely - sm.base) + "</span>)";
-      return "Comps alone: <strong>" + money(sm.base) + "</strong> → with condition " + (cond > 0 ? "+" : "") + cond + "%: <strong>" + money(sm.likely) + "</strong> (<span class=\"delta\">" + signed(sm.likely - sm.base) + "</span>)";
+      // cma-own-sale-v1: with the home's own sale blended in, the pre-condition figure isn't "comps alone"
+      function baseLbl(sm) { return data.ownSale ? "Before condition: <strong>" + money(sm.base) + "</strong> <span style=\"color:#6b7676\">(comps alone " + money(sm.compsOnly) + ", own sale " + money(data.ownSale.adjusted) + ")</span>" : "Comps alone: <strong>" + money(sm.base) + "</strong>"; }
+      if (!cond) return baseLbl(sm) + " · no condition adjustment";
+      if (photoRead && !photoRead.error && cond === photoRead.suggested_pct) return baseLbl(sm) + " → set from the photos " + (cond > 0 ? "+" : "") + cond + "%: <strong>" + money(sm.likely) + "</strong> (<span class=\"delta\">" + signed(sm.likely - sm.base) + "</span>)";
+      if (data.autoCondition && cond === data.autoCondition) return baseLbl(sm) + " → auto-set for " + (data.projectKind === "fixer" ? "a fixer listing " : "an older house on development land ") + cond + "%: <strong>" + money(sm.likely) + "</strong> (<span class=\"delta\">" + signed(sm.likely - sm.base) + "</span>)";
+      return baseLbl(sm) + " → with condition " + (cond > 0 ? "+" : "") + cond + "%: <strong>" + money(sm.likely) + "</strong> (<span class=\"delta\">" + signed(sm.likely - sm.base) + "</span>)";
     }
     function condBlock(sm) {
       return '<div class="condbox' + condCls() + '"><div class="condhead"><strong>Condition adjustment</strong><span class="condval" id="cl">' + condText() + '</span></div>' +
@@ -511,7 +555,8 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
     function vt() { return '<span class="vt no-print"><button type="button" data-view="tiles"' + (view === "tiles" ? ' class="on"' : "") + '>Tiles</button><button type="button" data-view="table"' + (view === "table" ? ' class="on"' : "") + ">Table</button></span>"; }
     function render() {
       var s = data.subject, sm = summary();
-      var maxW = Math.max.apply(null, data.comps.map(function (c) { return c.weight; }).concat([1]));
+      var lwD = liveWeights(), wOf = function (c) { return off[c.mls] ? c.weight : Math.round((lwD[c.mls] || 0) * 1000) / 10; }; // cma-live-conf-v1
+      var maxW = Math.max.apply(null, data.comps.map(wOf).concat([1]));
       // cma-subjcard-v1
       var facts = [
         ["Beds", s.beds], ["Baths", s.baths],
@@ -520,13 +565,28 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
         ["Lot", s.lot ? Math.round(s.lot).toLocaleString("en-CA") + " sq ft" + '<em>' + (s.lot / 43560).toFixed(2) + " ac</em>" : null],
         s.waterfront ? ["Waterfront", "Yes"] : null,
       ].filter(function (x) { return x && x[1] != null && x[1] !== ""; }).map(function (x) { return '<span class="sf"><span>' + x[0] + "</span><strong>" + x[1] + "</strong></span>"; }).join("");
+      // cma-history-v1: every recorded sale of this address (VIREB 2009+), each moved to today by the $/sq ft index
+      var histHtml = "";
+      if (s.history && s.history.length) {
+        histHtml = '<div class="subj-hist" style="margin-top:14px;border-top:1px solid rgba(0,0,0,.08);padding-top:10px">' +
+          '<p class="subj-kicker" style="margin:0 0 6px">Sale history · ' + s.history.length + (s.history.length === 1 ? " sale" : " sales") + "</p>" +
+          '<table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr style="text-align:left;color:#6b7676;font-size:12px">' +
+          '<th style="padding:4px 8px 4px 0;font-weight:600">Sold</th><th style="padding:4px 8px;font-weight:600">Price</th><th style="padding:4px 8px;font-weight:600">Asking</th><th style="padding:4px 8px;font-weight:600">Days</th><th style="padding:4px 0 4px 8px;font-weight:600">Today by index</th></tr></thead><tbody>' +
+          s.history.map(function (h) {
+            return '<tr style="border-top:1px solid rgba(0,0,0,.05)"><td style="padding:5px 8px 5px 0">' + prettyDate(h.date) + '</td><td style="padding:5px 8px"><strong>' + money(h.price) + "</strong></td>" +
+              '<td style="padding:5px 8px">' + (h.listPrice ? money(h.listPrice) : "—") + '</td><td style="padding:5px 8px">' + (h.dom != null ? h.dom : "—") + "</td>" +
+              '<td style="padding:5px 0 5px 8px">' + (h.todayValue ? money(h.todayValue) + ' <span style="color:#6b7676">(' + (h.change >= 0 ? "+" : "") + h.change + "%)</span>" : "—") + "</td></tr>";
+          }).join("") + "</tbody></table>" +
+          (s.historyIndex ? '<p class="meta" style="margin:6px 0 0;font-size:12px">Today by index: the sale price moved by the ' + esc(s.historyIndex.name) + " median (3-month smoothed) to " + esc(s.historyIndex.asOf) + ". A rough guide only; it ignores renovations and condition.</p>" : "") +
+          "</div>";
+      }
       var subTitle = [nice(s.type || s.family), nice(s.area), s.mls ? "MLS® " + esc(s.mls) : "Entered by hand"].filter(Boolean).join(" · ");
       if (s.lastSold) subTitle += ' · <span class="subj-sold">Last sold <b>' + money(s.lastSold.price) + "</b> " + prettyDate(s.lastSold.date) + "</span>";
       var html = '<section class="card subjcard">' +
         (s.image ? '<img class="subj-img' + (s.status === "A" || s.lastSold ? ' subj-open" data-subj-open="1" title="Open listing' : "") + '" src="' + esc(s.image) + '" alt="" />' : "") +
         '<div class="subj-main"><div class="subj-top"><div><p class="subj-kicker">Valuing</p><h2 class="subj-title">' + (s.status === "A" || s.lastSold ? '<button type="button" class="subj-link" data-subj-open="1">' + esc(fixCase(s.address) || "MLS® " + s.mls) + ' <span>📷</span></button>' : esc(fixCase(s.address) || (s.mls ? "MLS® " + s.mls : "Home entered by hand"))) + '</h2><p class="subj-sub">' + subTitle + "</p></div>" +
         '<button class="ghost no-print" id="share" title="Save this CMA as a link you can send">Share link</button> <button class="ghost no-print" id="print">Print</button></div>' +
-        '<div class="subj-facts">' + facts + (s.listPrice && s.status === "A" ? '<span class="sf sf-list"><span>Listed at</span><strong>' + money(s.listPrice) + "</strong></span>" : "") + "</div></div></section>";
+        '<div class="subj-facts">' + facts + (s.listPrice && s.status === "A" ? '<span class="sf sf-list"><span>Listed at</span><strong>' + money(s.listPrice) + "</strong></span>" : "") + (s.assessed ? '<span class="sf"><span>Assessed' + (s.assessed.year ? " " + s.assessed.year : "") + "</span><strong>" + money(s.assessed.value) + "</strong></span>" : "") + "</div>" + histHtml + "</div></section>";
 
       if (!data.comps.length) {
         html += '<div class="msg err">No comparable sales found, even after widening the search. Check the type and size.</div>';
@@ -535,7 +595,8 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
           withTips('<div><span>Low</span>', "x") + '<strong>' + (sm ? k(sm.lo) : "—") + "</strong></div>" +
           withTips('<div class="likely"><span>Likely</span>', "x") + '<strong>' + (sm ? money(sm.likely) : "—") + "</strong></div>" +
           withTips('<div><span>High</span>', "x") + '<strong>' + (sm ? k(sm.hi) : "—") + "</strong></div></div>" +
-          '<p class="wide" id="wide">' + wideText(sm) + "</p>" + '<div id="lg">' + listGap(sm) + "</div>" +
+          '<p class="wide" id="wide">' + wideText(sm) + "</p>" +
+          (data.ownSale ? '<p class="meta" style="margin:6px 0 0;padding:8px 10px;background:#eef5f4;border-radius:6px;color:#1f2a2a">Includes this home\'s own sale: <strong>' + money(data.ownSale.price) + "</strong> " + prettyDate(data.ownSale.date) + " → <strong>" + money(data.ownSale.adjusted) + "</strong> today by the index (" + (data.ownSale.timeFactor >= 1 ? "+" : "") + Math.round((data.ownSale.timeFactor - 1) * 1000) / 10 + "%), weighted " + Math.round(data.ownSale.blend * 100) + "% of Likely. The rest comes from the comps" + (sm && sm.compsOnly ? " (" + money(sm.compsOnly) + " on their own)" : "") + ".</p>" : "") + '<div id="lg">' + listGap(sm) + "</div>" +
           condBlock(sm) +
           projectBlock() + confBlock() +
           '<p class="meta">' + (sm ? sm.n : 0) + " of " + data.comps.length + " comps ticked · " + esc(data.criteria) +
@@ -557,7 +618,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
               '<td class="r">' + money(c.soldPrice) + '<br><span class="foot">' + esc(c.soldDate) + "</span></td>" +
               '<td class="r">' + (c.sqft ? Math.round(c.sqft).toLocaleString("en-CA") : "—") + '</td><td class="r">' + (c.beds || "—") + '</td><td class="r">' + (c.year || "—") + "</td>" +
               '<td class="r">' + (c.distKm != null ? c.distKm + " km" : "—") + '</td><td class="r"><strong>' + money(c.adjusted) + "</strong></td>" +
-              '<td class="r"><span class="w" style="width:' + Math.round((c.weight / maxW) * 40) + 'px"></span>' + c.weight + "%</td></tr>";
+              '<td class="r"><span class="w" style="width:' + Math.round((wOf(c) / maxW) * 40) + 'px"></span>' + wOf(c) + "%</td></tr>";
           }).join("") + "</tbody></table></section>";
         } else {
           html += '<section class="card"><h3 class="ct-h">Comparable sales' + vt() + '</h3><div class="cmap" id="map-comps"></div><div class="ctg">' +
@@ -569,7 +630,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
                 '<div class="ct-img" data-ph="' + esc(c.mls) + '">' + (c.image ? '<img src="' + esc(c.image) + '" alt="" loading="lazy" />' : '<span class="ct-noimg">No photo</span>') + '<span class="ct-n">' + (ci + 1) + "</span></div>" +
                 '<div class="ct-body"><button type="button" class="lst sold ct-addr" data-ph="' + esc(c.mls) + '">' + esc(fixCase(c.address) || "MLS® " + c.mls) + '</button><div class="foot">' + esc(c.area || "") + " · " + nice(c.type) + " · MLS® " + esc(c.mls) + "</div>" +
                 c.flags.map(function (f) { return '<span class="flag">' + esc(f) + "</span>"; }).join(" ") +
-                '<div class="ct-row"><div><span>Sold</span><strong>' + money(c.soldPrice) + "</strong><em>" + prettyDate(c.soldDate) + '</em></div><div class="r"><span>Adjusted</span><strong>' + money(c.adjusted) + '</strong><em><i class="w" style="width:' + Math.round((c.weight / maxW) * 40) + 'px"></i> ' + c.weight + "%</em></div></div>" +
+                '<div class="ct-row"><div><span>Sold</span><strong>' + money(c.soldPrice) + "</strong><em>" + prettyDate(c.soldDate) + '</em></div><div class="r"><span>Adjusted</span><strong>' + money(c.adjusted) + '</strong><em><i class="w" style="width:' + Math.round((wOf(c) / maxW) * 40) + 'px"></i> ' + wOf(c) + "%</em></div></div>" +
                 '<div class="ct-facts">' + facts + "</div>" +
                 '<details class="adj"><summary>Adjustments</summary><div><span>Sold ' + esc(c.soldDate) + (c.listPrice ? " (listed " + k(c.listPrice) + ")" : "") + "</span><span>" + money(c.soldPrice) + "</span></div>" + adj + '<div><strong>Adjusted</strong><strong>' + money(c.adjusted) + "</strong></div></details></div></div>";
             }).join("") + "</div></section>";
