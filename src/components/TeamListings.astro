@@ -56,7 +56,7 @@ const items = (listings as any[]).map((l) => {
 /* listing-overlay-v2: preload the market page once, then open listings in its modal without reloading */
 (function () {
   if (window.__listingOverlayBound) return; window.__listingOverlayBound = true;
-  var layer = null, frame = null, homeSrc = "", usingFallback = false, shownAt = 0;
+  var layer = null, frame = null, homeSrc = "", usingFallback = false, shownAt = 0, cardCache = {};
   var sec = function () { return document.querySelector("[data-tl]"); };
 
   function buildHomeSrc() {
@@ -67,11 +67,48 @@ const items = (listings as any[]).map((l) => {
   function win() { try { return frame && frame.contentWindow; } catch (e) { return null; } }
   function sheet() { try { return frame.contentDocument.getElementById("preview-sheet"); } catch (e) { return null; } }
   function isShown() { return layer && !layer.classList.contains("is-idle"); }
+  // warm-listings-v1: prepare each listing card in the preloaded page so the first click only opens the modal
+  function warm(id) {
+    var w = win();
+    if (!id || !w || typeof w.ensureHomeListingCard !== "function") return Promise.resolve(null);
+    if (!cardCache[id]) cardCache[id] = Promise.resolve().then(function () { return w.ensureHomeListingCard(id); }).catch(function () { return null; });
+    return cardCache[id];
+  }
+  function warmAll() {
+    if (usingFallback) return;
+    var tries = 0;
+    (function go() {
+      var w = win();
+      if (!(w && typeof w.ensureHomeListingCard === "function")) { if (++tries < 60) setTimeout(go, 150); return; }
+      var primary = (sec() && sec().getAttribute("data-primary")) || "";
+      var ids = [].slice.call(document.querySelectorAll("a[data-listing-overlay]"))
+        .filter(function (a) { var c = a.getAttribute("data-listing-city") || ""; return !c || !primary || c === primary; })
+        .map(function (a) { return a.getAttribute("data-listing-id"); });
+      ids.reduce(function (p, id) { return p.then(function () { return warm(id); }); }, Promise.resolve());
+    })();
+  }
 
+  function pruneFrame() {
+    try {
+      var d = frame.contentDocument, s = d && d.getElementById("preview-sheet");
+      if (!s) return;
+      var keep = function (el) { return el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.id === "preview-sheet" || el.id === "sheet-overlay" || el.classList.contains("ls-layer") || el.classList.contains("ls-panel"); };
+      var hide = function (el) { el.style.setProperty("display", "none", "important"); };
+      var wrap = s.parentElement;
+      [].slice.call(d.body.children).forEach(function (el) { if (el !== wrap && !keep(el)) hide(el); });
+      if (wrap && wrap !== d.body) [].slice.call(wrap.children).forEach(function (el) { if (!keep(el)) hide(el); });
+      [].slice.call(d.querySelectorAll(".agent-brand-strip, [class*='agent-strip'], .site-nav, header, footer")).forEach(function (el) { if (!s.contains(el)) hide(el); });
+    } catch (e) {}
+  }
   function reveal() {
     if (!isShown()) return;
-    frame.style.opacity = "1";
-    var l = layer.querySelector(".lo-loading"); if (l) l.style.display = "none";
+    pruneFrame();
+    requestAnimationFrame(function () {
+      if (!isShown()) return;
+      pruneFrame();
+      frame.style.opacity = "1";
+      var l = layer.querySelector(".lo-loading"); if (l) l.style.display = "none";
+    });
   }
   function watchSheet() {
     var s = sheet(); if (!s || s.__parentWatch) return; s.__parentWatch = true;
@@ -89,7 +126,7 @@ const items = (listings as any[]).map((l) => {
     frame = document.createElement("iframe");
     frame.className = "lo-frame"; frame.title = "Listing"; frame.style.opacity = "0";
     homeSrc = buildHomeSrc(); frame.src = homeSrc;
-    frame.addEventListener("load", function () { watchSheet(); setTimeout(watchSheet, 1000); });
+    frame.addEventListener("load", function () { watchSheet(); setTimeout(watchSheet, 1000); warmAll(); });
     layer.appendChild(frame);
     document.body.appendChild(layer);
   }
@@ -101,10 +138,11 @@ const items = (listings as any[]).map((l) => {
     var l = layer.querySelector(".lo-loading"); if (l) l.style.display = "";
     document.documentElement.style.overflow = "";
     if (s && s.classList.contains("open") && w && typeof w.closeSheet === "function") { try { w.closeSheet(); } catch (e) {} }
-    if (usingFallback) { usingFallback = false; frame.src = homeSrc; }
+    if (usingFallback) { usingFallback = false; cardCache = {}; frame.src = homeSrc; }
   }
   function fallback(href) {
     usingFallback = true;
+    cardCache = {};
     frame.src = href + (href.indexOf("?") > -1 ? "&" : "?") + "modal_embed=1";
   }
   function openInFrame(id, href) {
@@ -114,7 +152,7 @@ const items = (listings as any[]).map((l) => {
       var ready = w && w.document && w.document.readyState === "complete" && typeof w.ensureHomeListingCard === "function" && typeof w.openSheet === "function";
       if (ready) {
         watchSheet();
-        Promise.resolve().then(function () { return w.ensureHomeListingCard(id); })
+        warm(id)
           .then(function (card) { if (card) w.openSheet(card); else fallback(href); })
           .catch(function () { fallback(href); });
         return;
@@ -152,6 +190,13 @@ const items = (listings as any[]).map((l) => {
     }, { rootMargin: "300px" });
     io.observe(s0);
   }
+  // start the preload early: shortly after load, or as soon as a listing is hovered/touched
+  var early = function () { ensureLayer(); };
+  if (document.readyState === "complete") setTimeout(early, 800);
+  else window.addEventListener("load", function () { setTimeout(early, 800); });
+  var onIntent = function (e) { if (e.target && e.target.closest && e.target.closest("a[data-listing-overlay]")) ensureLayer(); };
+  document.addEventListener("pointerover", onIntent, { passive: true });
+  document.addEventListener("touchstart", onIntent, { passive: true });
 })();
 </script>
 <style is:global>
