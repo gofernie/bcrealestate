@@ -3778,3 +3778,87 @@ html body .panel__room-level-title { margin-bottom: 8px !important; }
   #book-showing-btn#book-showing-btn#book-showing-btn#book-showing-btn:hover, #ask-question-btn#ask-question-btn#ask-question-btn#ask-question-btn:hover { color: #6d3fd1 !important; box-shadow: 0 3px 10px rgba(124, 58, 237, .14) !important; }
   #book-showing-btn#book-showing-btn#book-showing-btn#book-showing-btn:hover *, #ask-question-btn#ask-question-btn#ask-question-btn#ask-question-btn:hover * { color: #6d3fd1 !important; }
 </style>
+<script is:inline>
+/* modal-embed-v1: inside the team/about listing overlay, show only the listing modal and tell the parent when it closes */
+(function () {
+  try { if (new URLSearchParams(location.search).get("modal_embed") !== "1" || window.parent === window) return; } catch (e) { return; }
+  document.documentElement.classList.add("modal-embed");
+  var sent = false;
+  var notify = function () { if (sent) return; sent = true; try { window.parent.postMessage({ type: "locus-modal-closed" }, location.origin); } catch (e) {} };
+  var hook = function () {
+    var c = window.closeSheet;
+    if (typeof c === "function" && !c.__embedHook) { var w = function () { var r = c.apply(this, arguments); notify(); return r; }; w.__embedHook = true; window.closeSheet = w; }
+  };
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") notify(); });
+  document.addEventListener("click", function (e) { if (e.target === document.body || e.target === document.documentElement) notify(); });
+  hook();
+  document.addEventListener("DOMContentLoaded", function () { hook(); setTimeout(hook, 1500); setTimeout(hook, 4000); });
+})();
+</script>
+<style is:global>
+  html.modal-embed, html.modal-embed body { background: transparent !important; }
+  /* modal-embed-v2: keep only the listing modal and its backdrop */
+  html.modal-embed body > *:not(script):not(style):not(:has(#preview-sheet)):not(.ls-layer):not(.ls-panel) { display: none !important; }
+  html.modal-embed body > *:has(> #preview-sheet) > *:not(#preview-sheet):not(#sheet-overlay):not(script):not(style) { display: none !important; }
+  html.modal-embed #sheet-overlay { background: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+</style>
+<script is:inline>
+/* modal-embed-v3: inside the overlay, keep only the listing modal - hide everything else inline (beats page !important rules) */
+(function () {
+  if (!document.documentElement.classList.contains("modal-embed")) return;
+  var hide = function (el) { if (el && el.style) el.style.setProperty("display", "none", "important"); };
+  var keep = function (el) { return !el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.id === "preview-sheet" || el.id === "sheet-overlay" || (el.classList && (el.classList.contains("ls-layer") || el.classList.contains("ls-panel"))); };
+  var prune = function () {
+    var sheet = document.getElementById("preview-sheet");
+    if (!sheet) return;
+    var wrap = sheet.parentElement;
+    [].slice.call(document.body.children).forEach(function (el) { if (el !== wrap && !keep(el)) hide(el); });
+    if (wrap && wrap !== document.body) [].slice.call(wrap.children).forEach(function (el) { if (!keep(el)) hide(el); });
+    var ov = document.getElementById("sheet-overlay");
+    if (ov) { ov.style.setProperty("background", "transparent", "important"); ov.style.setProperty("backdrop-filter", "none", "important"); ov.style.setProperty("-webkit-backdrop-filter", "none", "important"); }
+    // no paging through the homepage's listings from here
+    [].slice.call(sheet.querySelectorAll(".panel__header button, .panel__header a, .panel__header span, .panel__header div")).forEach(function (el) {
+      var t = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (el.children.length === 0 && (/^\d+\s+OF\s+\d+$/i.test(t) || /^Prev\b/i.test(t) || /^Next\b/i.test(t))) hide(el.closest("button, a") || el);
+    });
+  };
+  var basePrune = prune, readySent = false;
+  prune = function () {
+    basePrune();
+    var s = document.getElementById("preview-sheet");
+    if (!readySent && s && s.classList.contains("open")) { readySent = true; try { window.parent.postMessage({ type: "locus-modal-ready" }, location.origin); } catch (e) {} }
+  };
+  var poll = setInterval(function () { prune(); if (readySent) clearInterval(poll); }, 120);
+  setTimeout(function () { clearInterval(poll); }, 12000);
+  prune();
+  document.addEventListener("DOMContentLoaded", prune);
+  window.addEventListener("load", function () { prune(); setTimeout(prune, 400); setTimeout(prune, 1500); });
+  try { new MutationObserver(function () { prune(); }).observe(document.body, { childList: true }); } catch (e) {}
+})();
+</script>
+<script is:inline>
+/* modal-embed-v4: close the overlay as soon as the listing modal stops being open, however it was closed */
+(function () {
+  if (!document.documentElement.classList.contains("modal-embed")) return;
+  var wasOpen = false, done = false;
+  var notify = function () { if (done) return; done = true; try { window.parent.postMessage({ type: "locus-modal-closed" }, location.origin); } catch (e) {} };
+  var check = function () {
+    var s = document.getElementById("preview-sheet");
+    if (!s) return;
+    var open = s.classList.contains("open");
+    if (open) wasOpen = true;
+    else if (wasOpen) notify();
+  };
+  var watch = function () {
+    var s = document.getElementById("preview-sheet");
+    if (!s || s.__embedWatch) return;
+    s.__embedWatch = true;
+    new MutationObserver(check).observe(s, { attributes: true, attributeFilter: ["class"] });
+    check();
+  };
+  watch();
+  document.addEventListener("DOMContentLoaded", watch);
+  window.addEventListener("load", watch);
+  window.addEventListener("popstate", function () { setTimeout(check, 50); });
+})();
+</script>

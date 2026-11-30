@@ -1222,7 +1222,59 @@ const siteId = String(Astro.params.id || "");
                 <input id="homepageHeroUploadInput" type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden />
                 <button type="button" class="btn btn--ghost" id="uploadHomepageHero">Upload image</button>
                 <span class="hint">Choose a photo from your computer.</span>
+              </div>              <!-- hero-from-listing-v1 -->
+              <div data-hero-listing style="margin:0 0 14px;">
+                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                  
+                  <button type="button" class="btn btn--ghost" data-hl-load>Add photos from featured home</button>
+                  <span class="hint" data-hl-hint>Uses the MLS® number in Featured home below.</span>
+                </div>
+                <div data-hl-grid class="hl-grid"></div>
               </div>
+              <style is:global>
+                .hl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
+                .hl-grid:empty { display: none; }
+                .hl-thumb { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: #ece6da; cursor: pointer; aspect-ratio: 4 / 3; }
+                .hl-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+                .hl-thumb:hover { border-color: #1f1b16; }
+                .hl-thumb.is-added { border-color: #2f8f5b; }
+                .hl-thumb.is-added::after { content: "Added"; position: absolute; right: 6px; bottom: 6px; padding: 2px 7px; border-radius: 999px; background: #2f8f5b; color: #fff; font-size: .7rem; font-weight: 700; }
+              </style>
+              <script is:inline>
+              (function () {
+                var box = document.querySelector("[data-hero-listing]"); if (!box) return;
+                var idm = location.pathname.match(/\/admin\/sites\/([0-9a-f-]{36})/i); if (!idm) return;
+                var btn = box.querySelector("[data-hl-load]");
+                var grid = box.querySelector("[data-hl-grid]"), hint = box.querySelector("[data-hl-hint]");
+                var urlIn = document.getElementById("homepageHeroImageUrl"), addBtn = document.getElementById("addHomepageHero");
+                
+                btn.addEventListener("click", async function () {
+                  var fm = document.querySelector('input[name="featuredListingMls"]') || document.querySelector('input[placeholder^="Paste MLS"]'); var mls = String((fm && fm.value) || "").replace(/[^0-9a-z]/gi, "");
+                  if (!mls) { hint.textContent = "Add an MLS\u00AE number in Featured home below first (or use Random pick)."; if (fm) fm.focus(); return; }
+                  btn.disabled = true; hint.textContent = "Loading photos\u2026"; grid.innerHTML = "";
+                  try {
+                    var r = await fetch("/api/site-settings?id=" + encodeURIComponent(idm[1]) + "&listing_mls=" + encodeURIComponent(mls));
+                    var j = await r.json();
+                    if (!r.ok || !j || !j.ok || !Array.isArray(j.images) || !j.images.length) throw new Error((j && j.error) || "No photos found - the listing must be active.");
+                    j.images.filter(function (u) { return /^https?:\/\/\S+$/i.test(String(u || "")); }).forEach(function (u) {
+                      var b = document.createElement("button");
+                      b.type = "button"; b.className = "hl-thumb"; b.title = "Add to hero images";
+                      var im = document.createElement("img"); im.src = u; im.alt = ""; im.loading = "lazy";
+                      b.appendChild(im);
+                      b.addEventListener("click", function () {
+                        if (!urlIn || !addBtn || addBtn.disabled) return;
+                        urlIn.value = String(u).replace(/^http:/i, "https:");
+                        addBtn.click();
+                        b.classList.add("is-added");
+                      });
+                      grid.appendChild(b);
+                    });
+                    hint.textContent = "Click a photo to add it, then click Save hero images.";
+                  } catch (err) { hint.textContent = err.message || "Could not load photos."; }
+                  finally { btn.disabled = false; }
+                });
+              })();
+              </script>
               <div
                 id="homepageHeroImages"
                 style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin:4px 0 16px;"
@@ -1572,7 +1624,7 @@ const siteId = String(Astro.params.id || "");
                   '<div class="tm-fields">' +
                   fld("Name", "name", mb.name) + fld("Title", "title", mb.title, "REALTOR&reg;") +
                   fld("Phone", "phone", mb.phone) + fld("Email", "email", mb.email) +
-                  fld("MLS agent ID", "mls_agent_id", mb.mls_agent_id) +
+                  fld("MLS agent ID", "mls_agent_id", mb.mls_agent_id, "Board ID, e.g. 232941") +
                   '<label class="tm-wide"><span>Bio</span><textarea rows="3" data-f="bio">' + esc(mb.bio) + '</textarea></label>' +
                   '<div class="tm-row tm-wide"><label class="tm-check"><input type="radio" name="tm-lead" data-f="lead"' + (mb.role === "lead" ? " checked" : "") + '> Team lead</label>' +
                   '<span><button type="button" class="tm-link" data-act="up" title="Move up">&uarr;</button><button type="button" class="tm-link" data-act="down" title="Move down">&darr;</button>' +
@@ -2278,6 +2330,12 @@ loadPage();
     );
 
     let heroImagesByCity = {};
+    let heroLibraryByCity = {}; /* hero-tick-v1 */
+    const libraryFor = (city) => {
+      const lib = Array.isArray(heroLibraryByCity[city]) ? heroLibraryByCity[city] : [];
+      const on = Array.isArray(heroImagesByCity[city]) ? heroImagesByCity[city] : [];
+      return [...new Set([...lib, ...on])];
+    };
 
     if (
       !siteId ||
@@ -2324,7 +2382,7 @@ loadPage();
     };
 
     const renderImages = () => {
-      const images = currentImages();
+      const images = libraryFor(selectedCity());
 
       grid.replaceChildren();
 
@@ -2389,14 +2447,33 @@ loadPage();
           const city = selectedCity();
           const nextImages = [...currentImages()];
 
-          nextImages.splice(index, 1);
-          heroImagesByCity[city] = nextImages;
+          heroImagesByCity[city] = nextImages.filter((u) => u !== url);
+          heroLibraryByCity[city] = libraryFor(city).filter((u) => u !== url);
 
           renderImages();
           setStatus("Unsaved changes");
         });
 
-        footer.append(number, remove);
+        const tickedNow = currentImages().includes(url);
+        const tick = document.createElement("label");
+        tick.style.cssText = "display:inline-flex;align-items:center;gap:6px;font-size:.8rem;font-weight:600;cursor:pointer;";
+        const tickBox = document.createElement("input");
+        tickBox.type = "checkbox";
+        tickBox.checked = tickedNow;
+        tickBox.addEventListener("change", () => {
+          const city = selectedCity();
+          const lib = libraryFor(city);
+          const on = new Set(currentImages());
+          if (tickBox.checked) on.add(url); else on.delete(url);
+          heroImagesByCity[city] = lib.filter((u) => on.has(u));
+          heroLibraryByCity[city] = lib;
+          renderImages();
+          setStatus("Unsaved changes");
+        });
+        tick.append(tickBox, document.createTextNode("In rotation"));
+        if (!tickedNow) card.style.opacity = ".5";
+
+        footer.append(tick, remove);
         card.append(image, footer);
         grid.appendChild(card);
       });
@@ -2462,6 +2539,23 @@ loadPage();
     });
 
     addButton.addEventListener("click", addImage);
+
+    // hero-tick-v1: load the library, and save it alongside the rotation
+    fetch(`/api/admin/hero-library?siteId=${encodeURIComponent(siteId)}`)
+      .then((r) => r.json())
+      .then((j) => { heroLibraryByCity = j && j.library && typeof j.library === "object" ? j.library : {}; renderImages(); })
+      .catch(() => {});
+    saveButton.addEventListener("click", () => {
+      const cities = new Set([...Object.keys(heroLibraryByCity), ...Object.keys(heroImagesByCity)]);
+      const library = {};
+      cities.forEach((c) => { library[c] = libraryFor(c); });
+      heroLibraryByCity = library;
+      fetch(`/api/admin/hero-library?siteId=${encodeURIComponent(siteId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ siteId, library }),
+      }).catch(() => {});
+    });
 
     input.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;

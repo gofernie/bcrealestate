@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { getSite } from "./getSite";
 // team-sites-v1: members of a team site, stored as sites.team_members (jsonb)
 export type TeamMember = {
@@ -43,4 +44,31 @@ export async function getRequestSite(Astro: any) {
   const domain = isLocal && preview ? preview : requestDomain.replace(/\.localhost$/, ".bc.realestate");
   const site = await getSite(domain);
   return { site, qs: isLocal && preview ? `?siteDomain=${encodeURIComponent(preview)}` : "" };
+}
+// team-listings-v1: active listings where a team member is a listing agent (matched by board agent ID only)
+const tagCity = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+export async function getMemberListings(site: any, members: TeamMember[]) {
+  const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+  const markets = Array.isArray(site?.secondary_markets) ? site.secondary_markets.map((m: any) => tagCity(typeof m === "string" ? m : m?.city)) : [];
+  const cities = new Set([tagCity(site?.primary_city || site?.city), ...markets].filter(Boolean));
+  const byMember: Record<string, any[]> = {};
+
+  await Promise.all(members.map(async (m) => {
+    const id = String(m.mls_agent_id || "").trim();
+    if (!id) { byMember[m.slug] = []; return; }
+    const { data, error } = await sb.from("listing_rows").select("*").eq("status", "A")
+      .contains("raw", { agents: [{ boardAgentId: id }] })
+      .order("listed_at", { ascending: false }).limit(24);
+    if (error) console.error("Team listings query failed:", error.message);
+    byMember[m.slug] = (data || []).filter((r: any) => !cities.size || cities.has(tagCity(r.normalized_city)));
+  }));
+
+  const all: any[] = [];
+  const seen = new Set<string>();
+  for (const m of members) for (const r of byMember[m.slug] || []) {
+    if (!seen.has(String(r.id))) { seen.add(String(r.id)); all.push(r); }
+  }
+  all.sort((a, b) => new Date(b.listed_at || 0).getTime() - new Date(a.listed_at || 0).getTime());
+  return { byMember, all };
 }
