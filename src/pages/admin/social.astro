@@ -1,0 +1,773 @@
+---
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getSite } from "../../lib/getSite";
+import { getAdminUser, allowedSiteIds, canEditGuide } from "../../lib/guideAccess";
+import { getBranding, getSocialInfo } from "../../lib/socialInfo";
+export const prerender = false;
+
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const allowed = await allowedSiteIds(sb, me);
+const qs = Astro.url.searchParams;
+const selectedCity = "nanaimo";
+
+let site: any = null;
+const askedSite = String(qs.get("site_id") || (Astro.locals as any).adminAccess?.currentSiteId || "");
+if (/^[0-9a-f-]{36}$/i.test(askedSite)) site = (await sb.from("sites").select("*").eq("id", askedSite).maybeSingle()).data;
+if (!site) site = await getSite(Astro.url.hostname.replace(/\.localhost$/, ".bc.realestate"), selectedCity);
+if (site && allowed && !allowed.includes(site.id)) site = allowed.length ? (await sb.from("sites").select("*").eq("id", allowed[0]).maybeSingle()).data : null;
+
+const brand = await getBranding(sb, site?.id || "");
+const isMain = String(site?.domain || "") === "bc.realestate";
+const siteFilter = (qb: any) => site?.id ? (isMain ? qb.or(`site_id.eq.${site.id},site_id.is.null`) : qb.eq("site_id", site.id)) : qb.is("site_id", null);
+const { data: intents } = await siteFilter(sb.from("intent_pages").select("id,city,slug,card_title,hero_heading,nav_label")).order("city").order("slug").limit(500);
+const { data: guides } = await siteFilter(sb.from("guide_pages").select("id,city,slug,title")).order("city").order("slug").limit(200);
+
+const cityName = (c: unknown) => String(c || "").replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+const pick = String(qs.get("pick") || "");
+const [pickKind, pickId] = pick.split(":");
+let start: any = null;
+if ((pickKind === "intent" || pickKind === "guide") && /^[0-9a-f-]{36}$/i.test(pickId || "")) {
+  const ok = pickKind === "guide" ? await canEditGuide(sb, me, pickId) : true;
+  const pg = ok ? (await sb.from(pickKind === "guide" ? "guide_pages" : "intent_pages").select("*").eq("id", pickId).maybeSingle()).data : null;
+  if (pg && (!allowed || !pg.site_id || allowed.includes(pg.site_id))) {
+    const info = await getSocialInfo(sb, pickKind as any, pg);
+    start = { ...info, id: pg.id, about: [info.headline, info.sub].filter(Boolean).join(". ") };
+  }
+}
+const homeCity = site?.primary_city || site?.city || "";
+if (!start) start = {
+  kind: "", id: "", slug: "post", headline: "", sub: "", eyebrow: cityName(homeCity), image: "",
+  accent: brand.accent, agentLine: brand.agentLine, missingBrokerage: brand.missingBrokerage,
+  url: `https://${brand.domain}/`, displayUrl: brand.domain, city: homeCity, siteId: site?.id || "", about: "",
+};
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Social posts</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style is:global>
+      @media (min-width: 769px) { .mobile-topbar, .drawer-overlay { display: none !important; } }
+      @media (max-width: 768px) { .mobile-topbar { display: flex !important; width: 100% !important; } }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+   *, *::before, *::after { box-sizing: border-box; margin: 0; }
+
+      :root {
+        --bg: #f7f4ef;
+        --surface: #fff;
+        --border: rgba(24,22,20,0.10);
+        --border-strong: rgba(24,22,20,0.22);
+        --ink: #181614;
+        --muted: rgba(24,22,20,0.52);
+        --radius: 16px;
+        --font-body: "DM Sans", system-ui, sans-serif;
+        --font-display: "Instrument Serif", Georgia, serif;
+      }
+
+      body {
+        font-family: var(--font-body);
+        background: var(--bg);
+        color: var(--ink);
+        font-size: 15px;
+        line-height: 1.5;
+      }
+
+  .page {
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        min-height: 100vh;
+      }
+
+      .main {
+        padding: 40px 48px 80px;
+        max-width: 1180px;
+        min-width: 0;
+      }
+
+      /* ── Page header ── */
+      .topbar {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 18px;
+        margin-bottom: 32px;
+        flex-wrap: wrap;
+      }
+
+      .topbar h1 {
+        font-family: var(--font-body);
+        font-size: 2.2rem;
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: -0.03em;
+      }
+
+      .intro {
+        color: var(--muted);
+        margin-top: 6px;
+        font-size: 0.9rem;
+        line-height: 1.55;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      /* ── Buttons ── */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 11px 20px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        font: inherit;
+        font-size: 0.86rem;
+        font-weight: 700;
+        cursor: pointer;
+        text-decoration: none;
+        transition: background 0.14s, color 0.14s, border-color 0.14s;
+      }
+
+      .btn--primary {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+      }
+
+      .btn--primary:hover { background: #333; border-color: #333; }
+
+      .btn--ghost {
+        background: transparent;
+        color: var(--ink);
+        border-color: var(--border-strong);
+      }
+
+      .btn--ghost:hover { background: rgba(24,22,20,0.05); }
+
+      .btn--danger {
+        background: transparent;
+        color: #b33;
+        border-color: rgba(180,35,24,0.25);
+      }
+
+      .btn--danger:hover { background: #fff6f6; }
+
+      /* ── Filter pills ── */
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 20px;
+      }
+
+    .filter-pill {
+        display: inline-flex;
+        align-items: center;
+        min-height: 32px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--muted);
+        font: inherit;
+        font-size: 0.8rem;
+        font-weight: 700;
+        cursor: pointer;
+        text-decoration: none;
+        transition: background 0.14s, color 0.14s, border-color 0.14s;
+      }
+
+      .filter-pill.active,
+      .filter-pill:hover {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+      }
+
+   /* ── Grid ── */
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+
+      /* ── Page card ── */
+     .page-card {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 20px;
+        border-radius: 6px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+
+      .page-card h2 {
+        font-family: var(--font-display);
+        font-size: 1.15rem;
+        font-weight: 400;
+        letter-spacing: -0.02em;
+        line-height: 1.2;
+      }
+
+      .slug {
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+
+      .copy {
+        color: var(--muted);
+        font-size: 0.88rem;
+        line-height: 1.5;
+        margin-top: 6px;
+      }
+
+      /* ── Tags ── */
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 10px;
+      }
+
+    .tag {
+        display: inline-flex;
+        align-items: center;
+        min-height: 22px;
+        padding: 0 8px;
+        border-radius: 6px;
+        background: rgba(24,22,20,0.07);
+        color: var(--muted);
+        font-size: 0.72rem;
+        font-weight: 700;
+      }
+
+      .tag.dark {
+        background: var(--ink);
+        color: #fff;
+      }
+
+      .tag.intent {
+        background: rgba(24,22,20,0.10);
+        color: var(--ink);
+      }
+
+      .tag.published {
+        background: rgba(34,139,85,0.10);
+        color: #2d7a2d;
+      }
+
+      .tag.draft {
+        background: rgba(24,22,20,0.06);
+        color: var(--muted);
+      }
+
+      /* ── Card actions ── */
+      .card-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
+        margin-top: auto;
+      }
+
+      /* ── Empty / error ── */
+      .empty {
+        padding: 24px;
+        border-radius: var(--radius);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 0.9rem;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .error {
+        color: #b33;
+        font-weight: 700;
+        margin-bottom: 16px;
+      }
+
+      form { margin: 0; }
+
+@media (max-width: 860px) {
+        .page { display: block; }
+        .main { padding: 24px 20px 60px; }
+        .topbar { flex-direction: column; align-items: flex-start; }
+        .grid { grid-template-columns: 1fr; }
+      }
+
+     .nav-sort-card {
+  margin-bottom: 24px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.nav-sort-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 16px 20px;
+  background: none;
+  border: none;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.nav-sort-toggle:hover { background: var(--bg); }
+
+#nav-sort-body {
+  padding: 0 20px 20px;
+}
+
+.nav-sort-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: move;
+}
+
+.drag-handle {
+  display: grid;
+  grid-template-columns: repeat(2, 4px);
+  gap: 4px 5px;
+  width: 14px;
+  flex: 0 0 14px;
+  cursor: grab;
+}
+
+.drag-handle span {
+  width: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(24, 22, 20, 0.42);
+}
+
+.nav-remove-btn {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  border-radius: 4px;
+  line-height: 1;
+}
+
+.nav-remove-btn:hover {
+  background: #fff0f0;
+  color: #b33;
+}
+    </style>
+  </head>
+
+<body>
+  <div class="page">
+    <AdminSidebar active="social" siteId={site?.id || ""} />
+    <main class="main">
+<div class="sx">
+  <header class="sx-head">
+    <h1>Social posts</h1>
+    <p>Make a square post for Facebook, Instagram or LinkedIn. The footer always shows <strong>{start.agentLine}</strong>, which covers the BC rule about showing the brokerage.</p>
+  </header>
+  {start.missingBrokerage && <p class="sx-warn">This agent has no brokerage saved. BC advertising rules need it on the post, so add it to the agent profile before posting.</p>}
+
+  <form method="GET" class="sx-start">
+    <input type="hidden" name="site_id" value={site?.id || ""} />
+    <label for="sx-pick">Start from</label>
+    <select id="sx-pick" name="pick" onchange="this.form.submit()">
+      <option value="">Blank post</option>
+      {(intents || []).length > 0 && (
+        <optgroup label="Search pages">
+          {(intents || []).map((p: any) => <option value={`intent:${p.id}`} selected={pick === `intent:${p.id}`}>{cityName(p.city)}: {p.card_title || p.hero_heading || p.nav_label || p.slug}</option>)}
+        </optgroup>
+      )}
+      {(guides || []).length > 0 && (
+        <optgroup label="Guides">
+          {(guides || []).map((p: any) => <option value={`guide:${p.id}`} selected={pick === `guide:${p.id}`}>{cityName(p.city)}: {p.title || p.slug}</option>)}
+        </optgroup>
+      )}
+    </select>
+  </form>
+
+  <div class="sx-grid" id="sx" data-start={JSON.stringify(start)}>
+    <div class="sx-preview">
+      <canvas width="1080" height="1080"></canvas>
+      <div class="sx-row">
+        <button type="button" class="sx-btn sx-btn--dark" data-download>Download image</button>
+        <span class="sx-note" data-credit></span>
+      </div>
+    </div>
+
+    <div class="sx-controls">
+      <section class="sx-box">
+        <h2>Words</h2>
+        <label class="sx-field">Small label above the headline <input type="text" data-eyebrow maxlength="40" /></label>
+        <label class="sx-field">Headline <input type="text" data-headline maxlength="90" /></label>
+        <label class="sx-field">Line under it <textarea rows="2" data-sub maxlength="200"></textarea></label>
+        <label class="sx-field">Link (shown on the card and used when sharing) <input type="url" data-link /></label>
+        <label class="sx-accent">Accent colour <input type="color" data-accent /></label>
+      </section>
+
+      <section class="sx-box">
+        <h2>Photo</h2>
+        <div class="sx-row">
+          {start.image && <button type="button" class="sx-btn" data-photo-page>Page photo</button>}
+          <label class="sx-btn">Upload your own<input type="file" accept="image/*" data-photo-file hidden /></label>
+          <button type="button" class="sx-btn" data-photo-none>No photo</button>
+        </div>
+        <div class="sx-row">
+          <input type="text" class="sx-grow" data-ux-q placeholder="Search Unsplash photos" />
+          <button type="button" class="sx-btn" data-ux-search>Search Unsplash</button>
+          <button type="button" class="sx-btn" data-ux-next>Next</button>
+        </div>
+        <span class="sx-note" data-ux-status></span>
+        <div class="sx-thumbs" data-ux-thumbs></div>
+        <p class="sx-note">Use your own photos or Unsplash. Don't use photos from other brokerages' listings.</p>
+      </section>
+
+      <section class="sx-box">
+        <h2>Captions</h2>
+        <label class="sx-field">What's this post about? <textarea rows="3" data-about placeholder="e.g. Ski season's coming. Here's what's for sale near Fernie Alpine Resort right now."></textarea></label>
+        <div class="sx-row">
+          <button type="button" class="sx-btn sx-btn--dark" data-captions>Write captions</button>
+          <span class="sx-note" data-cap-status></span>
+        </div>
+        {[["facebook", "Facebook"], ["linkedin", "LinkedIn"], ["instagram", "Instagram"]].map(([k, label]) => (
+          <div class="sx-cap">
+            <div class="sx-cap-head"><strong>{label}</strong><button type="button" class="sx-btn sx-btn--sm" data-copy={k}>Copy</button></div>
+            <textarea rows="6" data-cap={k}></textarea>
+          </div>
+        ))}
+        <div class="sx-row">
+          <a class="sx-btn" data-share-fb href="#" target="_blank" rel="noopener">Share to Facebook</a>
+          <a class="sx-btn" data-share-li href="#" target="_blank" rel="noopener">Share to LinkedIn</a>
+        </div>
+        <p class="sx-note">Copy the caption first, then paste it into the share window. For Instagram, download the image and copy the caption.</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<style>
+  .sx { max-width: 1180px; padding: 32px 28px 64px; }
+  .sx-head h1 { font-family: var(--font-display, Georgia, serif); font-weight: 400; font-size: 2.2rem; margin: 0 0 6px; }
+  .sx-head p { color: rgba(24,22,20,0.6); margin: 0 0 18px; max-width: 760px; }
+  .sx-warn { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 12px; border-radius: 10px; font-size: 0.88rem; margin: 0 0 16px; }
+  .sx-start { display: flex; gap: 10px; align-items: center; margin-bottom: 22px; flex-wrap: wrap; }
+  .sx-start label { font-weight: 600; font-size: 0.9rem; }
+  .sx-start select { min-width: 280px; max-width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(24,22,20,0.22); font: inherit; background: #fff; }
+  .sx-grid { display: grid; grid-template-columns: minmax(300px, 480px) 1fr; gap: 28px; align-items: start; }
+  @media (max-width: 960px) { .sx-grid { grid-template-columns: 1fr; } }
+  .sx-preview { position: sticky; top: 20px; }
+  .sx-preview canvas { width: 100%; height: auto; display: block; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+  .sx-box { background: #fff; border: 1px solid rgba(24,22,20,0.10); border-radius: 16px; padding: 18px 20px; margin-bottom: 16px; }
+  .sx-box h2 { font-size: 1rem; margin: 0 0 10px; }
+  .sx-field { display: block; margin-top: 10px; font-size: 0.82rem; font-weight: 600; }
+  .sx-field input, .sx-field textarea, .sx-grow { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(24,22,20,0.22); font: inherit; font-size: 0.92rem; font-weight: 400; background: #fff; }
+  .sx-grow { flex: 1 1 160px; width: auto; margin-top: 0; min-width: 0; }
+  .sx-accent { display: flex; gap: 10px; align-items: center; margin-top: 12px; font-size: 0.82rem; font-weight: 600; }
+  .sx-accent input { width: 42px; height: 32px; padding: 0; border: 0; background: none; }
+  .sx-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .sx-btn { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(24,22,20,0.22); background: #fff; color: #181614; font: inherit; font-size: 0.86rem; font-weight: 600; cursor: pointer; text-decoration: none; }
+  .sx-btn:hover { border-color: #181614; }
+  .sx-btn--dark { background: #181614; color: #fff; border-color: #181614; }
+  .sx-btn--dark:hover { background: #333; }
+  .sx-btn--sm { padding: 4px 10px; font-size: 0.78rem; }
+  .sx-btn:disabled { opacity: .5; cursor: default; }
+  .sx-note { font-size: 0.8rem; color: rgba(24,22,20,0.6); }
+  .sx-box > .sx-note { display: block; margin-top: 10px; }
+  .sx-thumbs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 10px; }
+  .sx-thumbs:empty { display: none; }
+  .sx-thumbs :global(.sx-thumb) { aspect-ratio: 1; border: 0; padding: 0; border-radius: 6px; background-size: cover; background-position: center; cursor: pointer; }
+  .sx-thumbs :global(.sx-thumb:hover) { outline: 2px solid #9aa09c; }
+  .sx-thumbs :global(.sx-thumb.is-on) { outline: 3px solid #181614; outline-offset: 1px; }
+  .sx-cap { margin-top: 14px; }
+  .sx-cap-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .sx-cap textarea { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(24,22,20,0.22); font: inherit; font-size: 0.88rem; }
+</style>
+
+<script>
+  const root = document.getElementById("sx");
+  if (root) {
+    const S = JSON.parse(root.dataset.start || "{}");
+    const canvas = root.querySelector("canvas");
+    const ctx = canvas.getContext("2d");
+    const q = (s) => root.querySelector(s);
+    const FONT = '"Inter", "Helvetica Neue", Arial, sans-serif';
+    let photo = null;
+    let credit = null;
+    const ux = { results: [], i: -1 };
+
+    q("[data-eyebrow]").value = S.eyebrow || "";
+    q("[data-headline]").value = S.headline || "";
+    q("[data-sub]").value = S.sub || "";
+    q("[data-link]").value = S.url || "";
+    q("[data-accent]").value = S.accent || "#e8a33d";
+    q("[data-about]").value = S.about || "";
+    q("[data-ux-q]").value = String(S.city || "").replace(/-/g, " ");
+
+    const loadImg = (src) => new Promise((res) => {
+      if (!src) return res(null);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => res(img);
+      img.onerror = () => res(null);
+      img.src = src;
+    });
+
+    const wrap = (text, maxW, font, maxLines) => {
+      ctx.font = font;
+      const words = String(text).split(/\s+/).filter(Boolean);
+      const lines = [];
+      let line = "";
+      for (const w of words) {
+        const t = line ? line + " " + w : w;
+        if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
+      }
+      if (line) lines.push(line);
+      if (lines.length > maxLines) {
+        const cut = lines.slice(0, maxLines);
+        cut[maxLines - 1] = cut[maxLines - 1].replace(/\s*\S*$/, "") + "\u2026";
+        return { lines: cut, over: true };
+      }
+      return { lines, over: false };
+    };
+
+    const fit = (text, weight, start, min, maxW) => {
+      let size = start;
+      for (; size > min; size -= 2) { ctx.font = `${weight} ${size}px ${FONT}`; if (ctx.measureText(text).width <= maxW) break; }
+      ctx.font = `${weight} ${size}px ${FONT}`;
+    };
+
+    const textOn = (hex) => {
+      const n = parseInt(String(hex).slice(1), 16);
+      const l = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+      return l > 0.6 ? "#141a17" : "#ffffff";
+    };
+
+    const linkUrl = () => { try { return new URL(q("[data-link]").value.trim()); } catch { return null; } };
+    const displayUrl = () => { const u = linkUrl(); return u ? (u.host + u.pathname).replace(/\/+$/, "") : (S.displayUrl || ""); };
+    const tagged = (src) => { const u = linkUrl(); if (!u) return ""; u.searchParams.set("utm_source", src); u.searchParams.set("utm_medium", "social"); return u.href; };
+    const updateShare = () => {
+      q("[data-share-fb]").href = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(tagged("facebook"))}`;
+      q("[data-share-li]").href = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(tagged("linkedin"))}`;
+    };
+
+    const draw = () => {
+      const W = 1080, H = 1080, pad = 72, footH = 150, areaH = H - footH;
+      const accent = q("[data-accent]").value || "#e8a33d";
+      const eyebrow = q("[data-eyebrow]").value.trim();
+      const headline = q("[data-headline]").value.trim();
+      const sub = q("[data-sub]").value.trim();
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = "#1d2421";
+      ctx.fillRect(0, 0, W, H);
+      if (photo) {
+        const s = Math.max(W / photo.width, areaH / photo.height);
+        const w = photo.width * s, h = photo.height * s;
+        ctx.drawImage(photo, (W - w) / 2, (areaH - h) / 2, w, h);
+      }
+      const g = ctx.createLinearGradient(0, areaH * 0.2, 0, areaH);
+      g.addColorStop(0, "rgba(10,14,12,0)");
+      g.addColorStop(1, "rgba(10,14,12,0.88)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, areaH);
+
+      ctx.textBaseline = "alphabetic";
+      let y = areaH - pad;
+      const subLines = sub ? wrap(sub, W - pad * 2, `400 34px ${FONT}`, 3).lines : [];
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      ctx.font = `400 34px ${FONT}`;
+      for (let i = subLines.length - 1; i >= 0; i--) { ctx.fillText(subLines[i], pad, y); y -= 46; }
+      if (subLines.length) y -= 22;
+
+      let size = 92, hl = { lines: [] };
+      for (; size >= 56; size -= 4) { hl = wrap(headline, W - pad * 2, `800 ${size}px ${FONT}`, 3); if (!hl.over) break; }
+      const lh = size * 1.08;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `800 ${size}px ${FONT}`;
+      for (let i = hl.lines.length - 1; i >= 0; i--) { ctx.fillText(hl.lines[i], pad, y); y -= lh; }
+
+      if (eyebrow) {
+        const t = eyebrow.toUpperCase();
+        ctx.font = `700 26px ${FONT}`;
+        const tw = ctx.measureText(t).width;
+        const bottom = hl.lines.length ? y + lh - size * 0.78 - 26 : y;
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.roundRect(pad, bottom - 50, tw + 40, 50, 25);
+        ctx.fill();
+        ctx.fillStyle = textOn(accent);
+        ctx.fillText(t, pad + 20, bottom - 16);
+      }
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, areaH, W, footH);
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, areaH, W, 8);
+      const du = displayUrl();
+      ctx.fillStyle = "#141a17";
+      fit(du, 800, 40, 22, W - pad * 2);
+      ctx.fillText(du, pad, areaH + 72);
+      ctx.fillStyle = "#5b625e";
+      fit(S.agentLine || "", 500, 28, 18, W - pad * 2);
+      ctx.fillText(S.agentLine || "", pad, areaH + 118);
+    };
+
+    const status = q("[data-ux-status]");
+    const creditEl = q("[data-credit]");
+    const thumbs = q("[data-ux-thumbs]");
+    const mkLink = (text, href) => { const a = document.createElement("a"); a.textContent = text; a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; };
+
+    const setPhoto = async (src, cr) => {
+      creditEl.textContent = "";
+      if (!src) { photo = null; credit = null; ux.i = -1; thumbs.querySelectorAll(".sx-thumb").forEach((b) => b.classList.remove("is-on")); draw(); return; }
+      status.textContent = "Loading\u2026";
+      let img = await loadImg(src);
+      if (!img && /^https?:/.test(src)) img = await loadImg(`/.netlify/images?url=${encodeURIComponent(src)}&w=1200`);
+      if (!img) { status.textContent = "That photo wouldn't load."; return; }
+      photo = img;
+      credit = cr || null;
+      if (credit) creditEl.append("Photo by ", mkLink(credit.name, `${credit.profile}?utm_source=bcrealestate&utm_medium=referral`), " on ", mkLink("Unsplash", "https://unsplash.com/?utm_source=bcrealestate&utm_medium=referral"));
+      thumbs.querySelectorAll(".sx-thumb").forEach((b, idx) => b.classList.toggle("is-on", !!credit && idx === ux.i));
+      status.textContent = "";
+      draw();
+    };
+
+    const searchUx = async (query) => {
+      const r = await fetch(`/api/admin/social-unsplash?q=${encodeURIComponent(query)}`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+      return d.results || [];
+    };
+
+    const runSearch = async () => {
+      const input = q("[data-ux-q]");
+      const city = String(S.city || "").replace(/-/g, " ");
+      status.textContent = "Searching\u2026";
+      try {
+        let res = await searchUx(input.value.trim() || city || "british columbia");
+        for (const alt of [city && `${city} british columbia`, "british columbia"]) {
+          if (res.length || !alt) continue;
+          res = await searchUx(alt);
+          if (res.length) input.value = alt;
+        }
+        ux.results = res;
+        ux.i = res.length ? 0 : -1;
+        thumbs.textContent = "";
+        res.forEach((ph, idx) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "sx-thumb";
+          b.style.backgroundImage = `url("${ph.thumb}")`;
+          b.title = ph.name;
+          b.addEventListener("click", () => { ux.i = idx; setPhoto(ph.full, ph); });
+          thumbs.appendChild(b);
+        });
+        if (res.length) await setPhoto(res[0].full, res[0]);
+        else status.textContent = "No photos found. Try other words.";
+      } catch (e) {
+        status.textContent = String(e.message || e);
+      }
+    };
+
+    q("[data-ux-search]").addEventListener("click", runSearch);
+    q("[data-ux-q]").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } });
+    q("[data-ux-next]").addEventListener("click", () => {
+      if (!ux.results.length) return runSearch();
+      ux.i = (ux.i + 1) % ux.results.length;
+      setPhoto(ux.results[ux.i].full, ux.results[ux.i]);
+    });
+    q("[data-photo-page]")?.addEventListener("click", () => { ux.i = -1; setPhoto(S.image, null); });
+    q("[data-photo-none]").addEventListener("click", () => setPhoto("", null));
+    q("[data-photo-file]").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) { ux.i = -1; setPhoto(URL.createObjectURL(f), null); }
+      e.target.value = "";
+    });
+
+    ["[data-eyebrow]", "[data-headline]", "[data-sub]", "[data-accent]"].forEach((s) => q(s).addEventListener("input", draw));
+    q("[data-link]").addEventListener("input", () => { draw(); updateShare(); });
+
+    q("[data-download]").addEventListener("click", () => {
+      if (credit?.download) fetch("/api/admin/social-unsplash", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ download: credit.download }) }).catch(() => {});
+      const name = (q("[data-headline]").value || "post").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "post";
+      try {
+        canvas.toBlob((b) => {
+          if (!b) return;
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(b);
+          a.download = `${name}-social.png`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        }, "image/png");
+      } catch { status.textContent = "That photo can't be downloaded. Pick another."; }
+    });
+
+    root.querySelectorAll("[data-copy]").forEach((btn) => btn.addEventListener("click", async () => {
+      const ta = q(`[data-cap="${btn.dataset.copy}"]`);
+      try { await navigator.clipboard.writeText(ta.value); btn.textContent = "Copied"; setTimeout(() => (btn.textContent = "Copy"), 1500); } catch {}
+    }));
+
+    const capBtn = q("[data-captions]");
+    capBtn.addEventListener("click", async () => {
+      const st = q("[data-cap-status]");
+      capBtn.disabled = true;
+      st.textContent = "Writing\u2026";
+      try {
+        const r = await fetch("/api/admin/social-caption", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ about: q("[data-about]").value, link: q("[data-link]").value.trim(), site_id: S.siteId || "", city: S.city || "", kind: S.kind || "", id: S.id || "" }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+        ["facebook", "linkedin", "instagram"].forEach((k) => { q(`[data-cap="${k}"]`).value = d[k] || ""; });
+        st.textContent = "Done. Edit as needed.";
+        capBtn.textContent = "Rewrite captions";
+      } catch (e) {
+        st.textContent = String(e.message || e);
+      } finally {
+        capBtn.disabled = false;
+      }
+    });
+
+    (async () => {
+      try { await document.fonts.ready; } catch {}
+      if (S.image) await setPhoto(S.image, null); else draw();
+      updateShare();
+    })();
+  }
+</script>
+</main></div>
+</body>
+</html>
