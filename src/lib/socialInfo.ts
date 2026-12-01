@@ -36,7 +36,10 @@ export async function getBranding(sb: any, siteId: string) {
   const agentLine = name ? `${name}, REALTOR\u00AE${brokerage ? ` \u00B7 ${brokerage}` : ""}` : DEFAULT_AGENT_LINE;
   const domain = String(site?.domain || "bc.realestate").replace(/^https?:\/\//, "").replace(/\/+$/, "");
   const accent = /^#[0-9a-f]{6}$/i.test(String(site?.accent_color || "")) ? site.accent_color : DEFAULT_ACCENT;
-  return { site, agentLine, hasAgent: !!name, missingBrokerage: !!name && !brokerage, domain, accent };
+  const agentPhoto = String(agent?.photo_url || agent?.headshot_url || agent?.photo || agent?.image_url || agent?.avatar_url || agent?.headshot || site?.agent_photo_url || "");
+  const phone = stripText(agent?.phone || agent?.mobile || agent?.cell || site?.agent_phone || site?.phone || "");
+  const logoUrl = String(site?.logo_url || agent?.logo_url || "");
+  return { site, name, agentLine, hasAgent: !!name, missingBrokerage: !!name && !brokerage, domain, accent, photoUrl: agentPhoto, phone, logoUrl };
 }
 
 export async function getSocialInfo(sb: any, kind: "intent" | "guide", page: any) {
@@ -52,7 +55,7 @@ export async function getSocialInfo(sb: any, kind: "intent" | "guide", page: any
   const eyebrow = stripText(page?.eyebrow || [page?.area, page?.city].filter(Boolean).join(", "));
   const image = page?.hero_image_url || page?.interscroller_img || firstPhoto(page?.photos) || b.site?.hero_image_url || "";
   return {
-    kind, slug: String(page?.slug || "post"), headline, sub, eyebrow, image, accent: b.accent, agentLine: b.agentLine,
+    kind, agentName: b.name, logoUrl: b.logoUrl, photoUrl: b.photoUrl, phone: b.phone, slug: String(page?.slug || "post"), headline, sub, eyebrow, image, accent: b.accent, agentLine: b.agentLine,
     hasAgent: b.hasAgent, missingBrokerage: b.missingBrokerage,
     url, displayUrl: b.domain + path, siteId: page?.site_id || "", city: page?.city || "",
     urls: { facebook: tag("facebook"), linkedin: tag("linkedin"), instagram: tag("instagram") },

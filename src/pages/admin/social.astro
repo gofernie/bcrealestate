@@ -27,6 +27,8 @@ const { data: guides } = await siteFilter(sb.from("guide_pages").select("id,city
 
 const cityName = (c: unknown) => String(c || "").replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
 const pick = String(qs.get("pick") || "");
+const modeQ = String(qs.get("mode") || "");
+const mode = modeQ === "post" || modeQ === "video" ? modeQ : (pick ? "post" : "");
 const [pickKind, pickId] = pick.split(":");
 let start: any = null;
 if ((pickKind === "intent" || pickKind === "guide") && /^[0-9a-f-]{36}$/i.test(pickId || "")) {
@@ -43,6 +45,11 @@ if (!start) start = {
   accent: brand.accent, agentLine: brand.agentLine, missingBrokerage: brand.missingBrokerage,
   url: `https://${brand.domain}/`, displayUrl: brand.domain, city: homeCity, siteId: site?.id || "", about: "",
 };
+start = { agentName: brand.name, logoUrl: brand.logoUrl, photoUrl: brand.photoUrl, phone: brand.phone, ...start };
+const videoCities = Array.from(new Set([homeCity, start.city, ...(intents || []).map((p: any) => p.city)].filter(Boolean).map((x: any) => String(x).toLowerCase())));
+const videoImage = site?.hero_image_url || "";
+const sid = site?.id || "";
+const modeHref = (m: string) => `/admin/social?${sid ? `site_id=${sid}&` : ""}mode=${m}`;
 ---
 <html lang="en">
   <head>
@@ -393,87 +400,259 @@ if (!start) start = {
     <AdminSidebar active="social" siteId={site?.id || ""} />
     <main class="main">
 <div class="sx">
+  <div id="sx-data" data-start={JSON.stringify(start)} hidden></div>
   <header class="sx-head">
     <h1>Social posts</h1>
-    <p>Make a square post for Facebook, Instagram or LinkedIn. The footer always shows <strong>{start.agentLine}</strong>, which covers the BC rule about showing the brokerage.</p>
+    <p>Everything made here carries <strong>{start.agentLine}</strong>, which covers the BC rule about showing the brokerage.</p>
   </header>
-  {start.missingBrokerage && <p class="sx-warn">This agent has no brokerage saved. BC advertising rules need it on the post, so add it to the agent profile before posting.</p>}
+  {start.missingBrokerage && <p class="sx-warn">This agent has no brokerage saved. BC advertising rules need it on every post, so add it to the agent profile before posting.</p>}
 
-  <form method="GET" class="sx-start">
-    <input type="hidden" name="site_id" value={site?.id || ""} />
-    <label for="sx-pick">Start from</label>
-    <select id="sx-pick" name="pick" onchange="this.form.submit()">
-      <option value="">Blank post</option>
-      {(intents || []).length > 0 && (
-        <optgroup label="Search pages">
-          {(intents || []).map((p: any) => <option value={`intent:${p.id}`} selected={pick === `intent:${p.id}`}>{cityName(p.city)}: {p.card_title || p.hero_heading || p.nav_label || p.slug}</option>)}
-        </optgroup>
-      )}
-      {(guides || []).length > 0 && (
-        <optgroup label="Guides">
-          {(guides || []).map((p: any) => <option value={`guide:${p.id}`} selected={pick === `guide:${p.id}`}>{cityName(p.city)}: {p.title || p.slug}</option>)}
-        </optgroup>
-      )}
-    </select>
-  </form>
+  <nav class:list={["sx-modes", { "sx-modes--big": !mode }]}>
+    <a href={modeHref("post")} class:list={["sx-mode", { "is-on": mode === "post" }]}>
+      <strong>Image post</strong>
+      <span>Square image and captions for Facebook, Instagram or LinkedIn</span>
+    </a>
+    <a href={modeHref("video")} class:list={["sx-mode", { "is-on": mode === "video" }]}>
+      <strong>Market video</strong>
+      <span>Vertical monthly update for Reels and Stories</span>
+    </a>
+  </nav>
 
-  <div class="sx-grid" id="sx" data-start={JSON.stringify(start)}>
-    <div class="sx-preview">
-      <canvas width="1080" height="1080"></canvas>
-      <div class="sx-row">
-        <button type="button" class="sx-btn sx-btn--dark" data-download>Download image</button>
-        <span class="sx-note" data-credit></span>
+  {mode === "post" && (
+    <section id="sx-post">
+      <form method="GET" class="sx-start">
+        <input type="hidden" name="site_id" value={sid} />
+        <input type="hidden" name="mode" value="post" />
+        <label for="sx-pick">Start from</label>
+        <select id="sx-pick" name="pick" onchange="this.form.submit()">
+          <option value="">Blank post</option>
+          {(intents || []).length > 0 && (
+            <optgroup label="Search pages">
+              {(intents || []).map((p: any) => <option value={`intent:${p.id}`} selected={pick === `intent:${p.id}`}>{cityName(p.city)}: {p.card_title || p.hero_heading || p.nav_label || p.slug}</option>)}
+            </optgroup>
+          )}
+          {(guides || []).length > 0 && (
+            <optgroup label="Guides">
+              {(guides || []).map((p: any) => <option value={`guide:${p.id}`} selected={pick === `guide:${p.id}`}>{cityName(p.city)}: {p.title || p.slug}</option>)}
+            </optgroup>
+          )}
+        </select>
+      </form>
+
+      <div class="sx-grid">
+        <div class="sx-preview">
+          <canvas width="1080" height="1080" data-post-canvas></canvas>
+          <div class="sx-row"><button type="button" class="sx-btn sx-btn--dark" data-download>Download image</button></div>
+        </div>
+        <div class="sx-controls">
+          <section class="sx-box">
+            <h2>Words</h2>
+            <label class="sx-field">Small label above the headline <input type="text" data-eyebrow maxlength="40" /></label>
+            <label class="sx-field">Headline <input type="text" data-headline maxlength="90" /></label>
+            <label class="sx-field">Line under it <textarea rows="2" data-sub maxlength="200"></textarea></label>
+            <label class="sx-field">Link (shown on the card and used when sharing) <input type="url" data-link /></label>
+            <label class="sx-accent">Accent colour <input type="color" data-accent /></label>
+          </section>
+
+          <section class="sx-box" data-picker data-default-image={start.image || ""} data-default-q={String(start.city || homeCity || "").replace(/-/g, " ")}>
+            <h2>Photo</h2>
+            <div class="sx-row">
+              {start.image && <button type="button" class="sx-btn" data-p-page>Page photo</button>}
+              <label class="sx-btn">Upload your own<input type="file" accept="image/*" data-p-file hidden /></label>
+              <button type="button" class="sx-btn" data-p-none>No photo</button>
+            </div>
+            <div class="sx-row">
+              <input type="text" class="sx-grow" data-p-q placeholder="Search Unsplash photos" />
+              <button type="button" class="sx-btn" data-p-search>Search Unsplash</button>
+              <button type="button" class="sx-btn" data-p-next>Next</button>
+            </div>
+            <span class="sx-note" data-p-status></span>
+            <div class="sx-thumbs" data-p-thumbs></div>
+            <button type="button" class="sx-btn sx-btn--sm" data-p-more hidden style="margin-top:10px">More photos</button>
+            <p class="sx-note" data-p-credit></p>
+            <p class="sx-note">Use your own photos or Unsplash. Don't use photos from other brokerages' listings.</p>
+          </section>
+
+          <section class="sx-box">
+            <h2>Captions</h2>
+            <label class="sx-field">What's this post about? <textarea rows="3" data-about placeholder="e.g. Ski season's coming. Here's what's for sale near Fernie Alpine Resort right now."></textarea></label>
+            <div class="sx-row">
+              <button type="button" class="sx-btn sx-btn--dark" data-captions>Write captions</button>
+              <span class="sx-note" data-cap-status></span>
+            </div>
+            {[["facebook", "Facebook"], ["linkedin", "LinkedIn"], ["instagram", "Instagram"]].map(([k, label]) => (
+              <div class="sx-cap">
+                <div class="sx-cap-head"><strong>{label}</strong><button type="button" class="sx-btn sx-btn--sm" data-copy={k}>Copy</button></div>
+                <textarea rows="6" data-cap={k}></textarea>
+              </div>
+            ))}
+            <div class="sx-row">
+              <a class="sx-btn" data-share-fb href="#" target="_blank" rel="noopener">Share to Facebook</a>
+              <a class="sx-btn" data-share-li href="#" target="_blank" rel="noopener">Share to LinkedIn</a>
+            </div>
+            <p class="sx-note">Copy the caption first, then paste it into the share window. For Instagram, download the image and copy the caption.</p>
+          </section>
+        </div>
       </div>
-    </div>
+    </section>
+  )}
 
-    <div class="sx-controls">
-      <section class="sx-box">
-        <h2>Words</h2>
-        <label class="sx-field">Small label above the headline <input type="text" data-eyebrow maxlength="40" /></label>
-        <label class="sx-field">Headline <input type="text" data-headline maxlength="90" /></label>
-        <label class="sx-field">Line under it <textarea rows="2" data-sub maxlength="200"></textarea></label>
-        <label class="sx-field">Link (shown on the card and used when sharing) <input type="url" data-link /></label>
-        <label class="sx-accent">Accent colour <input type="color" data-accent /></label>
+  {mode === "video" && (
+    <section id="sx-video" data-market-pattern="/{city}/market-intelligence">
+      <div class="sx-start">
+        <span class="sx-inline">Video type</span>
+        <div class="sx-seg" data-vkind>
+          <button type="button" data-val="market" class="is-on">Market update</button>
+          <button type="button" data-val="listing">New listing</button>
+          <button type="button" data-val="sold">Just sold</button>
+        </div>
+      </div>
+
+      <section class="sx-box" data-vkind-soon hidden>
+        <h2 data-vkind-title>New listing video</h2>
+        <p class="sx-note">This will build a video from one of your own listings, or your office's with the listing agent's OK: the photos, price, beds and baths, plus your branding. It needs hooking up to your listing data first.</p>
       </section>
 
-      <section class="sx-box">
-        <h2>Photo</h2>
-        <div class="sx-row">
-          {start.image && <button type="button" class="sx-btn" data-photo-page>Page photo</button>}
-          <label class="sx-btn">Upload your own<input type="file" accept="image/*" data-photo-file hidden /></label>
-          <button type="button" class="sx-btn" data-photo-none>No photo</button>
-        </div>
-        <div class="sx-row">
-          <input type="text" class="sx-grow" data-ux-q placeholder="Search Unsplash photos" />
-          <button type="button" class="sx-btn" data-ux-search>Search Unsplash</button>
-          <button type="button" class="sx-btn" data-ux-next>Next</button>
-        </div>
-        <span class="sx-note" data-ux-status></span>
-        <div class="sx-thumbs" data-ux-thumbs></div>
-        <p class="sx-note">Use your own photos or Unsplash. Don't use photos from other brokerages' listings.</p>
-      </section>
-
-      <section class="sx-box">
-        <h2>Captions</h2>
-        <label class="sx-field">What's this post about? <textarea rows="3" data-about placeholder="e.g. Ski season's coming. Here's what's for sale near Fernie Alpine Resort right now."></textarea></label>
-        <div class="sx-row">
-          <button type="button" class="sx-btn sx-btn--dark" data-captions>Write captions</button>
-          <span class="sx-note" data-cap-status></span>
-        </div>
-        {[["facebook", "Facebook"], ["linkedin", "LinkedIn"], ["instagram", "Instagram"]].map(([k, label]) => (
-          <div class="sx-cap">
-            <div class="sx-cap-head"><strong>{label}</strong><button type="button" class="sx-btn sx-btn--sm" data-copy={k}>Copy</button></div>
-            <textarea rows="6" data-cap={k}></textarea>
+      <div data-vkind-market>
+      {videoCities.length === 0 ? <p class="sx-note">This site has no towns with pages yet.</p> : (
+        <>
+          <div class="sx-start">
+            <label class="sx-inline">Town <select data-v-city>{videoCities.map((c: string) => <option value={c}>{cityName(c)}</option>)}</select></label>
+            <label class="sx-inline">From <select data-v-from></select></label>
+            <label class="sx-inline">To <select data-v-to></select></label>
+            <span class="sx-row" style="margin:0">
+              <button type="button" class="sx-btn sx-btn--sm" data-range="1">Last month</button>
+              <button type="button" class="sx-btn sx-btn--sm" data-range="3">3 mo</button>
+              <button type="button" class="sx-btn sx-btn--sm" data-range="6">6 mo</button>
+              <button type="button" class="sx-btn sx-btn--sm" data-range="12">12 mo</button>
+            </span>
+            <span class="sx-note" data-v-status></span>
           </div>
-        ))}
-        <div class="sx-row">
-          <a class="sx-btn" data-share-fb href="#" target="_blank" rel="noopener">Share to Facebook</a>
-          <a class="sx-btn" data-share-li href="#" target="_blank" rel="noopener">Share to LinkedIn</a>
-        </div>
-        <p class="sx-note">Copy the caption first, then paste it into the share window. For Instagram, download the image and copy the caption.</p>
-      </section>
-    </div>
-  </div>
+          <div class="sx-grid sx-grid--video">
+            <div class="sx-preview">
+              <p class="sx-nowedit" data-now></p>
+              <canvas width="1080" height="1920" data-v-canvas></canvas>
+              <div class="sx-row">
+                <button type="button" class="sx-btn" data-v-play>Play</button>
+                <button type="button" class="sx-btn sx-btn--dark" data-v-record>Record &amp; download</button>
+                <label class="sx-inline">Pace
+                  <select data-pace>
+                    <option value="2.5" selected>Quick</option>
+                    <option value="3.4">Relaxed</option>
+                  </select>
+                </label>
+              </div>
+              <p class="sx-note">Keep this tab open while it records.</p>
+            </div>
+
+            <div class="sx-controls">
+              <section class="sx-box">
+                <h2>Tiles <span class="sx-note">click one to edit it, drag to reorder</span></h2>
+                <div class="sx-film" data-film></div>
+                <div class="sx-addmenu" data-addmenu hidden></div>
+                <p class="sx-note sx-flash" data-flash></p>
+                <p class="sx-note" data-v-length></p>
+              </section>
+
+              <section class="sx-box">
+                <div class="sx-panelhead">
+                  <h2 data-tile-title>Tile</h2>
+                  <span class="sx-row" style="margin:0">
+                    <label class="sx-inline">Change to <select data-t-type class="sx-sel" style="min-width:150px"></select></label>
+                    <button type="button" class="sx-btn sx-btn--sm" data-t-left>&larr; Earlier</button>
+                    <button type="button" class="sx-btn sx-btn--sm" data-t-right>Later &rarr;</button>
+                    <button type="button" class="sx-btn sx-btn--sm" data-t-remove>Remove tile</button>
+                  </span>
+                </div>
+                <p class="sx-note" data-tile-help></p>
+
+                <div class="sx-vfields">
+                  <label class="sx-field" data-for="title">Big text <input type="text" data-v="titleBig" placeholder="Automatic (town name)" maxlength="40" /></label>
+                  <label class="sx-field" data-for="title">Line under it <input type="text" data-v="titleSmall" placeholder="Automatic (period)" maxlength="60" /></label>
+                  <label class="sx-field" data-for="sales">Homes sold <input type="text" data-v="sales" /></label>
+                  <label class="sx-field" data-for="sales">Same period last year <input type="text" data-v="salesLY" /></label>
+                  <label class="sx-field" data-for="price">Median single-family price <input type="text" data-v="median" /></label>
+                  <label class="sx-field" data-for="price">A year earlier <input type="text" data-v="medianLY" /></label>
+                  <label class="sx-field" data-for="active">Homes for sale <input type="text" data-v="active" /></label>
+                  <label class="sx-field" data-for="active">Days on market <input type="text" data-v="dom" /></label>
+                  <label class="sx-field" data-for="ratio">Sale price as % of asking <input type="text" data-v="ratio" /></label>
+                </div>
+                <label class="sx-field" data-for="verdict">Market read <input type="text" data-v="verdict" maxlength="80" /></label>
+
+                <div data-for="chart">
+                  <div class="sx-field">What to chart</div>
+                  <div class="sx-seg" data-copt="metric">
+                    <button type="button" data-val="sales">Homes sold</button>
+                    <button type="button" data-val="median">Median price</button>
+                    <button type="button" data-val="newListings">New listings</button>
+                    <button type="button" data-val="active">Homes for sale</button>
+                    <button type="button" data-val="dom">Days on market</button>
+                    <button type="button" data-val="flow">Listings vs sales</button>
+                  </div>
+                  <div class="sx-field">Style</div>
+                  <div class="sx-seg" data-copt="style">
+                    <button type="button" data-val="bars">Bars</button>
+                    <button type="button" data-val="line">Line</button>
+                  </div>
+                  <div class="sx-field">Months</div>
+                  <div class="sx-seg" data-copt="span">
+                    <button type="button" data-val="6">6</button>
+                    <button type="button" data-val="12">12</button>
+                    <button type="button" data-val="24">24</button>
+                  </div>
+                  <label class="sx-field">Heading <input type="text" data-copt-title maxlength="50" /></label>
+                </div>
+
+                <div data-for="end">
+                  <label class="sx-field">Says <input type="text" data-v="endText" maxlength="70" /></label>
+                  <div class="sx-row">
+                    <button type="button" class="sx-btn sx-btn--sm" data-link-to="sale">For sale page</button>
+                    <button type="button" class="sx-btn sx-btn--sm" data-link-to="market" hidden={!"/{city}/market-intelligence"}>Market intel page</button>
+                    <button type="button" class="sx-btn sx-btn--sm" data-link-to="home">Homepage</button>
+                  </div>
+                  <input type="text" class="sx-grow sx-full" data-v="endLink" />
+                </div>
+              </section>
+
+              <section class="sx-box" data-picker data-default-image={videoImage} data-default-q={cityName(videoCities[0])}>
+                <h2>Photo</h2>
+                <div class="sx-row">
+                  {videoImage && <button type="button" class="sx-btn" data-p-page>Site photo</button>}
+                  <label class="sx-btn">Upload your own<input type="file" accept="image/*" data-p-file hidden /></label>
+                  <button type="button" class="sx-btn" data-p-none>No photo</button>
+                </div>
+                <div class="sx-row">
+                  <input type="text" class="sx-grow" data-p-q placeholder="Search Unsplash photos" />
+                  <button type="button" class="sx-btn" data-p-search>Search Unsplash</button>
+                  <button type="button" class="sx-btn" data-p-next>Next</button>
+                </div>
+                <span class="sx-note" data-p-status></span>
+                <div class="sx-thumbs" data-p-thumbs></div>
+                <button type="button" class="sx-btn sx-btn--sm" data-p-more hidden style="margin-top:10px">More photos</button>
+                <p class="sx-note" data-p-credit></p>
+              </section>
+
+              <section class="sx-box">
+                <h2>Look and music</h2>
+                <label class="sx-accent">Accent colour <input type="color" data-v-accent value={brand.accent} /></label>
+                <div class="sx-row">
+                  <select data-music class="sx-sel">
+                    <option value="ambient" selected>Warm ambient</option><option value="upbeat">Upbeat</option><option value="lofi">Lo-fi chill</option><option value="piano">Solo piano</option><option value="jazz">Jazz caf&eacute;</option><option value="synthwave">Synthwave</option><option value="tropical">Tropical house</option><option value="corporate">Bright and modern</option><option value="holiday">Holiday</option><option value="cinematic">Cinematic</option>
+                    <option value="file">My own track</option>
+                    <option value="none">No music</option>
+                  </select>
+                  <label class="sx-btn sx-btn--sm">Choose track<input type="file" accept="audio/*" data-music-file hidden /></label>
+                  <label class="sx-inline">Volume <input type="range" min="0" max="1" step="0.05" value="0.6" data-music-vol /></label>
+                </div>
+                <p class="sx-note">The built-in music is generated as the video plays, so there's nothing to license. For your own track, use one you have rights to (YouTube Audio Library and Pixabay Music are free for commercial use).</p>
+              </section>
+            </div>
+          </div>
+        </>
+      )}
+      </div>
+    </section>
+  )}
 </div>
 
 <style>
@@ -481,11 +660,23 @@ if (!start) start = {
   .sx-head h1 { font-family: var(--font-display, Georgia, serif); font-weight: 400; font-size: 2.2rem; margin: 0 0 6px; }
   .sx-head p { color: rgba(24,22,20,0.6); margin: 0 0 18px; max-width: 760px; }
   .sx-warn { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 12px; border-radius: 10px; font-size: 0.88rem; margin: 0 0 16px; }
-  .sx-start { display: flex; gap: 10px; align-items: center; margin-bottom: 22px; flex-wrap: wrap; }
+  .sx-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 340px)); gap: 12px; margin: 0 0 24px; }
+  .sx-mode { display: block; padding: 14px 18px; border-radius: 16px; border: 1px solid rgba(24,22,20,0.12); background: #fff; text-decoration: none; color: inherit; }
+  .sx-mode strong { display: block; font-size: 1rem; }
+  .sx-mode span { display: block; font-size: 0.82rem; color: rgba(24,22,20,0.6); margin-top: 2px; }
+  .sx-mode:hover { border-color: #181614; }
+  .sx-mode.is-on { border-color: #181614; box-shadow: inset 0 0 0 1px #181614; }
+  .sx-modes--big .sx-mode { padding: 30px 24px; }
+  .sx-modes--big .sx-mode strong { font-size: 1.3rem; }
+  @media (max-width: 640px) { .sx-modes { grid-template-columns: 1fr; } }
+  .sx-start { display: flex; gap: 12px; align-items: center; margin-bottom: 22px; flex-wrap: wrap; }
   .sx-start label { font-weight: 600; font-size: 0.9rem; }
-  .sx-start select { min-width: 280px; max-width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(24,22,20,0.22); font: inherit; background: #fff; }
+  .sx-start select, .sx-inline select, .sx-sel { min-width: 160px; max-width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(24,22,20,0.22); font: inherit; font-weight: 400; background: #fff; }
+  #sx-pick { min-width: 280px; }
+  .sx-inline { display: flex; gap: 8px; align-items: center; font-size: 0.85rem; font-weight: 600; }
   .sx-grid { display: grid; grid-template-columns: minmax(300px, 480px) 1fr; gap: 28px; align-items: start; }
-  @media (max-width: 960px) { .sx-grid { grid-template-columns: 1fr; } }
+  .sx-grid--video { grid-template-columns: minmax(260px, 400px) 1fr; }
+  @media (max-width: 960px) { .sx-grid, .sx-grid--video { grid-template-columns: 1fr; } }
   .sx-preview { position: sticky; top: 20px; }
   .sx-preview canvas { width: 100%; height: auto; display: block; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
   .sx-box { background: #fff; border: 1px solid rgba(24,22,20,0.10); border-radius: 16px; padding: 18px 20px; margin-bottom: 16px; }
@@ -493,6 +684,7 @@ if (!start) start = {
   .sx-field { display: block; margin-top: 10px; font-size: 0.82rem; font-weight: 600; }
   .sx-field input, .sx-field textarea, .sx-grow { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(24,22,20,0.22); font: inherit; font-size: 0.92rem; font-weight: 400; background: #fff; }
   .sx-grow { flex: 1 1 160px; width: auto; margin-top: 0; min-width: 0; }
+  .sx-full { display: block; width: 100%; margin-top: 10px; }
   .sx-accent { display: flex; gap: 10px; align-items: center; margin-top: 12px; font-size: 0.82rem; font-weight: 600; }
   .sx-accent input { width: 42px; height: 32px; padding: 0; border: 0; background: none; }
   .sx-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
@@ -509,22 +701,221 @@ if (!start) start = {
   .sx-thumbs :global(.sx-thumb) { aspect-ratio: 1; border: 0; padding: 0; border-radius: 6px; background-size: cover; background-position: center; cursor: pointer; }
   .sx-thumbs :global(.sx-thumb:hover) { outline: 2px solid #9aa09c; }
   .sx-thumbs :global(.sx-thumb.is-on) { outline: 3px solid #181614; outline-offset: 1px; }
+  .sx-vfields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .sx-checks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 14px; font-size: 0.86rem; }
+  .sx-checks label { display: flex; gap: 8px; align-items: center; }
   .sx-cap { margin-top: 14px; }
   .sx-cap-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .sx [hidden] { display: none !important; }
+  .sx-box h2 .sx-note { font-weight: 400; margin-left: 6px; }
+  .sx-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sx-strip :global(.sx-tile) { display: inline-flex; align-items: center; gap: 2px; border: 1px solid rgba(24,22,20,0.18); border-radius: 12px; background: #faf8f4; padding: 3px; }
+  .sx-strip :global(.sx-tile.is-on) { border-color: #181614; background: #fff; box-shadow: inset 0 0 0 1px #181614; }
+  .sx-strip :global(.sx-tile-main) { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; font: inherit; font-size: 0.86rem; font-weight: 600; padding: 6px 10px; cursor: pointer; color: #181614; }
+  .sx-strip :global(.sx-tile-n) { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #181614; color: #fff; font-size: 0.75rem; }
+  .sx-strip :global(.sx-tile-ctl) { border: 0; background: none; cursor: pointer; font-size: 0.95rem; padding: 4px 7px; border-radius: 8px; color: #181614; }
+  .sx-strip :global(.sx-tile-ctl:hover) { background: rgba(24,22,20,0.08); }
+  .sx-strip :global(.sx-tile-ctl:disabled) { opacity: .3; cursor: default; }
+  .sx-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(24,22,20,0.08); }
+  .sx-chips :global(.sx-chip) { border: 1px solid rgba(24,22,20,0.22); background: #fff; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; color: #181614; }
+  .sx-chips :global(.sx-chip:hover) { border-color: #181614; }
+  .sx-chips :global(.sx-chip.is-on) { background: #1f3a5a; border-color: #1f3a5a; color: #fff; }
+  .sx-chips :global(.sx-chip:disabled) { opacity: .4; cursor: default; }
+  .sx-nowedit { font-size: 0.85rem; font-weight: 600; margin: 0 0 8px; color: #181614; }
+  .sx-film { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .sx-film :global(.sx-frame) { position: relative; width: 76px; padding: 0; border: 2px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
+  .sx-film :global(.sx-frame canvas) { display: block; width: 72px; height: 128px; border-radius: 6px; background: #1d2421; }
+  .sx-film :global(.sx-frame.is-on) { border-color: #181614; }
+  .sx-film :global(.sx-frame.is-playing) { border-color: #2f9fd0; }
+  .sx-film :global(.sx-frame.is-over) { border-color: #9aa09c; border-style: dashed; }
+  .sx-film :global(.sx-frame.is-drag) { opacity: .4; }
+  .sx-film :global(.sx-frame-n) { position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: #fff; color: #181614; font-size: 0.7rem; font-weight: 700; display: grid; place-items: center; }
+  .sx-film :global(.sx-frame-x) { position: absolute; top: -8px; right: -8px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #181614; color: #fff; font-size: 0.65rem; cursor: pointer; display: none; place-items: center; }
+  .sx-film :global(.sx-frame:hover .sx-frame-x), .sx-film :global(.sx-frame.is-on .sx-frame-x) { display: grid; }
+  .sx-film :global(.sx-frame-name) { display: block; font-size: 0.72rem; line-height: 1.15; text-align: center; margin-top: 4px; color: rgba(24,22,20,0.75); }
+  .sx-film :global(.sx-frame--add) { width: 76px; height: 132px; border: 2px dashed rgba(24,22,20,0.3); border-radius: 8px; color: rgba(24,22,20,0.7); background: none; font: inherit; font-size: 0.68rem; font-weight: 600; display: grid; place-items: center; text-align: center; line-height: 1.2; cursor: pointer; }
+  .sx-film :global(.sx-frame--add:hover) { border-color: #181614; color: #181614; }
+  .sx-addmenu { margin-top: 10px; background: #fff; border: 1px solid rgba(24,22,20,0.12); border-radius: 12px; padding: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.08); }
+  .sx-addmenu :global(.sx-addmenu-h) { font-size: 0.74rem; font-weight: 700; margin: 4px 8px 6px; color: rgba(24,22,20,0.6); text-transform: uppercase; letter-spacing: .04em; }
+  .sx-addmenu :global(.sx-addopt) { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; color: #181614; }
+  .sx-addmenu :global(.sx-addopt:hover) { background: #f3f0ea; }
+  .sx-addmenu :global(.sx-addopt strong) { display: block; font-size: 0.88rem; }
+  .sx-addmenu :global(.sx-addopt span) { display: block; font-size: 0.78rem; color: rgba(24,22,20,0.6); }
+  .sx-flash { min-height: 1.2em; margin-top: 6px; color: #1f6b3a !important; font-weight: 600; }
+  .sx-panelhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .sx-panelhead h2 { margin: 0; }
+  .sx-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .sx-seg button { border: 1px solid rgba(24,22,20,0.22); background: #fff; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; color: #181614; }
+  .sx-seg button:hover { border-color: #181614; }
+  .sx-seg button.is-on { background: #1f3a5a; border-color: #1f3a5a; color: #fff; }
+  .sx-seg button:disabled { opacity: .4; cursor: default; }
   .sx-cap textarea { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(24,22,20,0.22); font: inherit; font-size: 0.88rem; }
 </style>
 
 <script>
-  const root = document.getElementById("sx");
-  if (root) {
-    const S = JSON.parse(root.dataset.start || "{}");
-    const canvas = root.querySelector("canvas");
+  const FONT = '"Inter", "Helvetica Neue", Arial, sans-serif';
+  const S = JSON.parse(document.getElementById("sx-data")?.dataset.start || "{}");
+
+  const loadImg = (src) => new Promise((res) => {
+    if (!src) return res(null);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => { img._w = img.naturalWidth || 600; img._h = img.naturalHeight || 200; res(img); };
+    img.onerror = () => res(null);
+    img.src = src;
+  });
+  const loadImgAny = async (src) => {
+    if (!src) return null;
+    let img = await loadImg(src);
+    if (!img && /^https?:/.test(src)) img = await loadImg(`/.netlify/images?url=${encodeURIComponent(src)}&w=1200`);
+    return img;
+  };
+  const textOn = (hex) => {
+    const n = parseInt(String(hex).slice(1), 16);
+    const l = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+    return l > 0.6 ? "#141a17" : "#ffffff";
+  };
+  const wrapLines = (ctx, text, maxW, font, maxLines) => {
+    ctx.font = font;
+    const words = String(text || "").split(/\s+/).filter(Boolean);
+    const lines = [];
+    let line = "";
+    for (const w of words) {
+      const t = line ? line + " " + w : w;
+      if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
+    }
+    if (line) lines.push(line);
+    if (lines.length > maxLines) {
+      const cut = lines.slice(0, maxLines);
+      cut[maxLines - 1] = cut[maxLines - 1].replace(/\s*\S*$/, "") + "\u2026";
+      return { lines: cut, over: true };
+    }
+    return { lines, over: false };
+  };
+  const fitFont = (ctx, text, weight, size, min, maxW) => {
+    for (; size > min; size -= 2) { ctx.font = `${weight} ${size}px ${FONT}`; if (ctx.measureText(text).width <= maxW) break; }
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    return size;
+  };
+  const cover = (ctx, img, x, y, w, h, zoom = 1) => {
+    const s = Math.max(w / img._w, h / img._h) * zoom;
+    const dw = img._w * s, dh = img._h * s;
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+  };
+  const contain = (img, maxW, maxH) => { const s = Math.min(maxW / img._w, maxH / img._h); return [img._w * s, img._h * s]; };
+  const mkLink = (text, href) => { const a = document.createElement("a"); a.textContent = text; a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; };
+
+  const brand = { logo: null, head: null };
+  const brandReady = Promise.all([loadImgAny(S.logoUrl), loadImgAny(S.photoUrl)]).then(([l, h]) => { brand.logo = l; brand.head = h; });
+
+  function makePicker(box, onChange) {
+    const q = (s) => box.querySelector(s);
+    const st = { photo: null, credit: null, results: [], i: -1, q: "", page: 1, more: false };
+    const status = q("[data-p-status]"), creditEl = q("[data-p-credit]"), thumbs = q("[data-p-thumbs]"), moreBtn = q("[data-p-more]");
+    const mark = () => thumbs.querySelectorAll(".sx-thumb").forEach((b, idx) => b.classList.toggle("is-on", !!st.credit && idx === st.i));
+    const set = async (src, cr) => {
+      creditEl.textContent = "";
+      if (!src) { st.photo = null; st.credit = null; st.i = -1; mark(); onChange(); return; }
+      status.textContent = "Loading\u2026";
+      const img = await loadImgAny(src);
+      if (!img) { status.textContent = "That photo wouldn't load."; return; }
+      st.photo = img;
+      st.credit = cr || null;
+      if (cr) creditEl.append("Photo by ", mkLink(cr.name, `${cr.profile}?utm_source=bcrealestate&utm_medium=referral`), " on ", mkLink("Unsplash", "https://unsplash.com/?utm_source=bcrealestate&utm_medium=referral"));
+      mark();
+      status.textContent = "";
+      onChange();
+    };
+    const searchUx = async (query, page = 1) => {
+      const r = await fetch(`/api/admin/social-unsplash?q=${encodeURIComponent(query)}&page=${page}`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+      return { results: d.results || [], totalPages: d.totalPages || 1 };
+    };
+    const addThumbs = (list) => {
+      const offset = st.results.length;
+      list.forEach((ph, j) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "sx-thumb";
+        b.style.backgroundImage = `url("${ph.thumb}")`;
+        b.title = ph.name;
+        b.addEventListener("click", () => { st.i = offset + j; set(ph.full, ph); });
+        thumbs.appendChild(b);
+      });
+      st.results = st.results.concat(list);
+      if (moreBtn) moreBtn.hidden = !st.more;
+    };
+    const run = async () => {
+      const input = q("[data-p-q]");
+      const base = box.dataset.defaultQ || "";
+      status.textContent = "Searching\u2026";
+      try {
+        let query = input.value.trim() || base || "british columbia";
+        let d = await searchUx(query);
+        for (const alt of [base && `${base} british columbia`, "british columbia"]) {
+          if (d.results.length || !alt) continue;
+          d = await searchUx(alt);
+          if (d.results.length) { query = alt; input.value = alt; }
+        }
+        st.results = [];
+        thumbs.textContent = "";
+        st.q = query;
+        st.page = 1;
+        st.more = d.totalPages > 1;
+        addThumbs(d.results);
+        if (st.results.length) { st.i = 0; await set(st.results[0].full, st.results[0]); }
+        else status.textContent = "No photos found. Try other words.";
+      } catch (e) {
+        status.textContent = String(e.message || e);
+      }
+    };
+    const loadMore = async () => {
+      if (!st.q || !st.more) return false;
+      status.textContent = "Loading more\u2026";
+      try {
+        const d = await searchUx(st.q, st.page + 1);
+        st.page += 1;
+        st.more = st.page < d.totalPages;
+        addThumbs(d.results);
+        status.textContent = "";
+        return d.results.length > 0;
+      } catch (e) {
+        status.textContent = String(e.message || e);
+        return false;
+      }
+    };
+    q("[data-p-q]").value = box.dataset.defaultQ || "";
+    q("[data-p-search]").addEventListener("click", run);
+    q("[data-p-q]").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+    moreBtn?.addEventListener("click", loadMore);
+    q("[data-p-next]").addEventListener("click", async () => {
+      if (!st.results.length) return run();
+      if (st.i + 1 >= st.results.length) { const got = await loadMore(); if (!got) st.i = -1; }
+      st.i = (st.i + 1) % st.results.length;
+      set(st.results[st.i].full, st.results[st.i]);
+    });
+    q("[data-p-page]")?.addEventListener("click", () => { st.i = -1; set(box.dataset.defaultImage, null); });
+    q("[data-p-none]").addEventListener("click", () => set("", null));
+    q("[data-p-file]").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) { st.i = -1; set(URL.createObjectURL(f), null); }
+      e.target.value = "";
+    });
+    return {
+      st,
+      setQuery: (v) => { box.dataset.defaultQ = v; q("[data-p-q]").value = v; },
+      track: () => { if (st.credit?.download) fetch("/api/admin/social-unsplash", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ download: st.credit.download }) }).catch(() => {}); },
+      init: () => (box.dataset.defaultImage ? set(box.dataset.defaultImage, null) : onChange()),
+    };
+  }
+  /* ---------------- IMAGE POST ---------------- */
+  const post = document.getElementById("sx-post");
+  if (post) {
+    const q = (s) => post.querySelector(s);
+    const canvas = q("[data-post-canvas]");
     const ctx = canvas.getContext("2d");
-    const q = (s) => root.querySelector(s);
-    const FONT = '"Inter", "Helvetica Neue", Arial, sans-serif';
-    let photo = null;
-    let credit = null;
-    const ux = { results: [], i: -1 };
+    let picker = null;
 
     q("[data-eyebrow]").value = S.eyebrow || "";
     q("[data-headline]").value = S.headline || "";
@@ -532,46 +923,6 @@ if (!start) start = {
     q("[data-link]").value = S.url || "";
     q("[data-accent]").value = S.accent || "#e8a33d";
     q("[data-about]").value = S.about || "";
-    q("[data-ux-q]").value = String(S.city || "").replace(/-/g, " ");
-
-    const loadImg = (src) => new Promise((res) => {
-      if (!src) return res(null);
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => res(img);
-      img.onerror = () => res(null);
-      img.src = src;
-    });
-
-    const wrap = (text, maxW, font, maxLines) => {
-      ctx.font = font;
-      const words = String(text).split(/\s+/).filter(Boolean);
-      const lines = [];
-      let line = "";
-      for (const w of words) {
-        const t = line ? line + " " + w : w;
-        if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
-      }
-      if (line) lines.push(line);
-      if (lines.length > maxLines) {
-        const cut = lines.slice(0, maxLines);
-        cut[maxLines - 1] = cut[maxLines - 1].replace(/\s*\S*$/, "") + "\u2026";
-        return { lines: cut, over: true };
-      }
-      return { lines, over: false };
-    };
-
-    const fit = (text, weight, start, min, maxW) => {
-      let size = start;
-      for (; size > min; size -= 2) { ctx.font = `${weight} ${size}px ${FONT}`; if (ctx.measureText(text).width <= maxW) break; }
-      ctx.font = `${weight} ${size}px ${FONT}`;
-    };
-
-    const textOn = (hex) => {
-      const n = parseInt(String(hex).slice(1), 16);
-      const l = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-      return l > 0.6 ? "#141a17" : "#ffffff";
-    };
 
     const linkUrl = () => { try { return new URL(q("[data-link]").value.trim()); } catch { return null; } };
     const displayUrl = () => { const u = linkUrl(); return u ? (u.host + u.pathname).replace(/\/+$/, "") : (S.displayUrl || ""); };
@@ -583,6 +934,7 @@ if (!start) start = {
 
     const draw = () => {
       const W = 1080, H = 1080, pad = 72, footH = 150, areaH = H - footH;
+      const photo = picker ? picker.st.photo : null;
       const accent = q("[data-accent]").value || "#e8a33d";
       const eyebrow = q("[data-eyebrow]").value.trim();
       const headline = q("[data-headline]").value.trim();
@@ -591,11 +943,7 @@ if (!start) start = {
       ctx.clearRect(0, 0, W, H);
       ctx.fillStyle = "#1d2421";
       ctx.fillRect(0, 0, W, H);
-      if (photo) {
-        const s = Math.max(W / photo.width, areaH / photo.height);
-        const w = photo.width * s, h = photo.height * s;
-        ctx.drawImage(photo, (W - w) / 2, (areaH - h) / 2, w, h);
-      }
+      if (photo) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, areaH); ctx.clip(); cover(ctx, photo, 0, 0, W, areaH); ctx.restore(); }
       const g = ctx.createLinearGradient(0, areaH * 0.2, 0, areaH);
       g.addColorStop(0, "rgba(10,14,12,0)");
       g.addColorStop(1, "rgba(10,14,12,0.88)");
@@ -604,14 +952,14 @@ if (!start) start = {
 
       ctx.textBaseline = "alphabetic";
       let y = areaH - pad;
-      const subLines = sub ? wrap(sub, W - pad * 2, `400 34px ${FONT}`, 3).lines : [];
+      const subLines = sub ? wrapLines(ctx, sub, W - pad * 2, `400 34px ${FONT}`, 3).lines : [];
       ctx.fillStyle = "rgba(255,255,255,0.9)";
       ctx.font = `400 34px ${FONT}`;
       for (let i = subLines.length - 1; i >= 0; i--) { ctx.fillText(subLines[i], pad, y); y -= 46; }
       if (subLines.length) y -= 22;
 
       let size = 92, hl = { lines: [] };
-      for (; size >= 56; size -= 4) { hl = wrap(headline, W - pad * 2, `800 ${size}px ${FONT}`, 3); if (!hl.over) break; }
+      for (; size >= 56; size -= 4) { hl = wrapLines(ctx, headline, W - pad * 2, `800 ${size}px ${FONT}`, 3); if (!hl.over) break; }
       const lh = size * 1.08;
       ctx.fillStyle = "#ffffff";
       ctx.font = `800 ${size}px ${FONT}`;
@@ -634,92 +982,27 @@ if (!start) start = {
       ctx.fillRect(0, areaH, W, footH);
       ctx.fillStyle = accent;
       ctx.fillRect(0, areaH, W, 8);
+      const reserve = brand.logo ? 300 : 0;
       const du = displayUrl();
       ctx.fillStyle = "#141a17";
-      fit(du, 800, 40, 22, W - pad * 2);
+      fitFont(ctx, du, 800, 40, 22, W - pad * 2 - reserve);
       ctx.fillText(du, pad, areaH + 72);
+      const line2 = [S.agentLine, S.phone].filter(Boolean).join(" \u00B7 ");
       ctx.fillStyle = "#5b625e";
-      fit(S.agentLine || "", 500, 28, 18, W - pad * 2);
-      ctx.fillText(S.agentLine || "", pad, areaH + 118);
-    };
-
-    const status = q("[data-ux-status]");
-    const creditEl = q("[data-credit]");
-    const thumbs = q("[data-ux-thumbs]");
-    const mkLink = (text, href) => { const a = document.createElement("a"); a.textContent = text; a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; };
-
-    const setPhoto = async (src, cr) => {
-      creditEl.textContent = "";
-      if (!src) { photo = null; credit = null; ux.i = -1; thumbs.querySelectorAll(".sx-thumb").forEach((b) => b.classList.remove("is-on")); draw(); return; }
-      status.textContent = "Loading\u2026";
-      let img = await loadImg(src);
-      if (!img && /^https?:/.test(src)) img = await loadImg(`/.netlify/images?url=${encodeURIComponent(src)}&w=1200`);
-      if (!img) { status.textContent = "That photo wouldn't load."; return; }
-      photo = img;
-      credit = cr || null;
-      if (credit) creditEl.append("Photo by ", mkLink(credit.name, `${credit.profile}?utm_source=bcrealestate&utm_medium=referral`), " on ", mkLink("Unsplash", "https://unsplash.com/?utm_source=bcrealestate&utm_medium=referral"));
-      thumbs.querySelectorAll(".sx-thumb").forEach((b, idx) => b.classList.toggle("is-on", !!credit && idx === ux.i));
-      status.textContent = "";
-      draw();
-    };
-
-    const searchUx = async (query) => {
-      const r = await fetch(`/api/admin/social-unsplash?q=${encodeURIComponent(query)}`);
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
-      return d.results || [];
-    };
-
-    const runSearch = async () => {
-      const input = q("[data-ux-q]");
-      const city = String(S.city || "").replace(/-/g, " ");
-      status.textContent = "Searching\u2026";
-      try {
-        let res = await searchUx(input.value.trim() || city || "british columbia");
-        for (const alt of [city && `${city} british columbia`, "british columbia"]) {
-          if (res.length || !alt) continue;
-          res = await searchUx(alt);
-          if (res.length) input.value = alt;
-        }
-        ux.results = res;
-        ux.i = res.length ? 0 : -1;
-        thumbs.textContent = "";
-        res.forEach((ph, idx) => {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "sx-thumb";
-          b.style.backgroundImage = `url("${ph.thumb}")`;
-          b.title = ph.name;
-          b.addEventListener("click", () => { ux.i = idx; setPhoto(ph.full, ph); });
-          thumbs.appendChild(b);
-        });
-        if (res.length) await setPhoto(res[0].full, res[0]);
-        else status.textContent = "No photos found. Try other words.";
-      } catch (e) {
-        status.textContent = String(e.message || e);
+      fitFont(ctx, line2, 500, 28, 18, W - pad * 2 - reserve);
+      ctx.fillText(line2, pad, areaH + 118);
+      if (brand.logo) {
+        const [lw, lh2] = contain(brand.logo, 260, 96);
+        ctx.drawImage(brand.logo, W - pad - lw, areaH + 8 + (footH - 8 - lh2) / 2, lw, lh2);
       }
     };
 
-    q("[data-ux-search]").addEventListener("click", runSearch);
-    q("[data-ux-q]").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } });
-    q("[data-ux-next]").addEventListener("click", () => {
-      if (!ux.results.length) return runSearch();
-      ux.i = (ux.i + 1) % ux.results.length;
-      setPhoto(ux.results[ux.i].full, ux.results[ux.i]);
-    });
-    q("[data-photo-page]")?.addEventListener("click", () => { ux.i = -1; setPhoto(S.image, null); });
-    q("[data-photo-none]").addEventListener("click", () => setPhoto("", null));
-    q("[data-photo-file]").addEventListener("change", (e) => {
-      const f = e.target.files && e.target.files[0];
-      if (f) { ux.i = -1; setPhoto(URL.createObjectURL(f), null); }
-      e.target.value = "";
-    });
-
+    picker = makePicker(q("[data-picker]"), draw);
     ["[data-eyebrow]", "[data-headline]", "[data-sub]", "[data-accent]"].forEach((s) => q(s).addEventListener("input", draw));
     q("[data-link]").addEventListener("input", () => { draw(); updateShare(); });
 
     q("[data-download]").addEventListener("click", () => {
-      if (credit?.download) fetch("/api/admin/social-unsplash", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ download: credit.download }) }).catch(() => {});
+      picker.track();
       const name = (q("[data-headline]").value || "post").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "post";
       try {
         canvas.toBlob((b) => {
@@ -730,10 +1013,10 @@ if (!start) start = {
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 2000);
         }, "image/png");
-      } catch { status.textContent = "That photo can't be downloaded. Pick another."; }
+      } catch {}
     });
 
-    root.querySelectorAll("[data-copy]").forEach((btn) => btn.addEventListener("click", async () => {
+    post.querySelectorAll("[data-copy]").forEach((btn) => btn.addEventListener("click", async () => {
       const ta = q(`[data-cap="${btn.dataset.copy}"]`);
       try { await navigator.clipboard.writeText(ta.value); btn.textContent = "Copied"; setTimeout(() => (btn.textContent = "Copy"), 1500); } catch {}
     }));
@@ -763,11 +1046,1057 @@ if (!start) start = {
 
     (async () => {
       try { await document.fonts.ready; } catch {}
-      if (S.image) await setPhoto(S.image, null); else draw();
+      await brandReady;
+      await picker.init();
       updateShare();
     })();
   }
-</script>
+
+  /* ---------------- MARKET VIDEO ---------------- */
+  const vr = document.getElementById("sx-video");
+  if (vr) {
+    vr.querySelectorAll("[data-vkind] button").forEach((b) => b.addEventListener("click", () => {
+      vr.querySelectorAll("[data-vkind] button").forEach((x) => x.classList.toggle("is-on", x === b));
+      const k = b.dataset.val;
+      vr.querySelector("[data-vkind-market]").hidden = k !== "market";
+      vr.querySelector("[data-vkind-soon]").hidden = k === "market";
+      vr.querySelector("[data-vkind-title]").textContent = k === "listing" ? "New listing video" : "Just sold video";
+    }));
+  }
+  if (vr && vr.querySelector("[data-v-canvas]")) {
+    const vq = (s) => vr.querySelector(s);
+    const cv = vq("[data-v-canvas]");
+    const vc = cv.getContext("2d");
+    const W = 1080, H = 1920, FADE = 0.5, PAD = 90, MAX = 6;
+    let SL = 2.5;
+    const st = vq("[data-v-status]");
+    const PATTERN = vr.dataset.marketPattern || "";
+    let months = [];
+    let verdict = "";
+    let busy = false;
+    let linkKind = "sale";
+    let musicBuf = null;
+    let picker = null;
+    let uid = 0;
+
+    const money = (n) => n >= 1e6 ? `$${(n / 1e6).toFixed(2).replace(/\.?0+$/, "")}M` : `$${Math.round(n / 1000)}K`;
+    const whole = (n) => String(Math.round(n));
+    const mk = (type, opt = {}) => ({ id: ++uid, type, opt });
+    const ONCE = ["title", "sales", "price", "active", "ratio", "verdict", "end"];
+    const ORDER = ["title", "sales", "price", "active", "ratio", "chart", "verdict", "end"];
+    const TYPES = {
+      title: { name: "Title", help: "Town and period. Leave the boxes blank and they fill in automatically." },
+      sales: { name: "Homes sold", help: "Sales for your period, compared with the same months last year." },
+      price: { name: "Median price", help: "Single-family price for your period, compared with a year earlier." },
+      active: { name: "Homes for sale", help: "Active listings and how long homes are taking to sell." },
+      ratio: { name: "Asking vs sold", help: "Average sale price as a percentage of asking." },
+      chart: { name: "Chart", help: "Pick what to chart, bars or a line, and how many months. Your period's months are highlighted on bar charts." },
+      verdict: { name: "Market read", help: "The same verdict Market Intelligence shows. Reword it if you like." },
+      end: { name: "End card", help: "Your photo, name and phone, plus where to send people." },
+    };
+    const SHORT = {
+      title: "Town and period", sales: "Number sold vs last year", price: "Median price vs last year",
+      active: "Homes for sale and days on market", ratio: "What homes sell for vs asking",
+      chart: "Bars or a line: sales, prices, listings and more. Add as many as you like.",
+      verdict: "Buyers' or sellers' market, in one line", end: "Your photo, phone and link",
+    };
+    const METRICS = {
+      sales: { short: "Sales", head: (n) => `Homes sold, last ${n} months`, fmt: whole },
+      median: { short: "Price", head: () => "Median single-family price", fmt: money },
+      newListings: { short: "New listings", head: (n) => `New listings, last ${n} months`, fmt: whole },
+      active: { short: "For sale", head: () => "Homes for sale", fmt: whole },
+      dom: { short: "Days on market", head: () => "Median days on market", fmt: whole },
+      flow: { short: "Listings vs sales", head: () => "New listings vs sales", fmt: whole },
+    };
+    let tiles = [mk("title"), mk("sales"), mk("chart", { metric: "median", style: "line", span: 12 }), mk("verdict"), mk("end")];
+    let sel = 0;
+    const tileName = (t) => (t.type === "chart" ? `Chart: ${(METRICS[t.opt.metric] || METRICS.sales).short}` : TYPES[t.type].name);
+
+    const F = (k) => vq(`[data-v="${k}"]`);
+    const has = (k) => String(F(k).value).trim() !== "";
+    const num = (k) => Number(String(F(k).value).replace(/[^0-9.\-]/g, "")) || 0;
+    const pct = (a, b) => (b ? Math.round(((a - b) / b) * 100) : null);
+    const md = (m) => new Date(m + "T12:00:00");
+    const monthName = (m) => md(m).toLocaleDateString("en-CA", { month: "long", year: "numeric" });
+    const monthOnly = (m) => md(m).toLocaleDateString("en-CA", { month: "long" });
+    const monthShortYr = (m) => md(m).toLocaleDateString("en-CA", { month: "short", year: "numeric" }).replace(".", "");
+    const letter = (m) => md(m).toLocaleDateString("en-CA", { month: "short" }).charAt(0).toUpperCase();
+    const accent = () => vq("[data-v-accent]").value || "#e8a33d";
+    const cityLabel = () => vq("[data-v-city]").selectedOptions[0]?.textContent || "";
+    const citySlug = () => vq("[data-v-city]").value.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const host = () => { try { return new URL(S.url).host; } catch { return String(S.displayUrl || "bc.realestate").split("/")[0]; } };
+    const change = (p, rest) => p == null ? rest : p === 0 ? `No change \u00B7 ${rest}` : `${p > 0 ? "\u25B2" : "\u25BC"} ${Math.abs(p)}% \u00B7 ${rest}`;
+    const toI = () => Number(vq("[data-v-to]").value) || 0;
+    const fromI = () => Math.max(toI(), Number(vq("[data-v-from]").value) || 0);
+    const periodLabel = () => {
+      const a = months[toI()], b = months[fromI()];
+      if (!a) return "";
+      if (!b || b === a) return monthName(a.month);
+      return md(a.month).getFullYear() === md(b.month).getFullYear() ? `${monthOnly(b.month)} to ${monthName(a.month)}` : `${monthShortYr(b.month)} to ${monthShortYr(a.month)}`;
+    };
+    const ease = (p) => 1 - Math.pow(1 - p, 3);
+    const linkFor = (kind) => {
+      const c = citySlug();
+      if (kind === "market" && PATTERN) return host() + PATTERN.replace("{city}", c);
+      if (kind === "home") return host();
+      return `${host()}/${c}`;
+    };
+    const textFor = (kind) => kind === "market" ? `Get the full ${cityLabel()} market report` : kind === "home" ? "Find your next home" : `See every home for sale in ${cityLabel()}`;
+
+    const slideFor = (tile) => {
+      const m = months[toI()] || {};
+      const isRange = fromI() > toI();
+      const lyText = isRange ? "same months last year" : (m.month ? "last " + monthOnly(m.month) : "last year");
+      switch (tile.type) {
+        case "title": return { kind: "title", big: F("titleBig").value.trim() || cityLabel(), small: F("titleSmall").value.trim() || (m.month ? `${periodLabel()} market update` : "Market update") };
+        case "sales": return { kind: "stat", label: "Homes sold", big: has("sales") ? String(num("sales")) : "\u2014", sub: has("sales") && has("salesLY") ? change(pct(num("sales"), num("salesLY")), `${num("salesLY")} ${lyText}`) : "" };
+        case "price": return { kind: "stat", label: isRange ? "Typical single-family price" : "Median single-family price", big: has("median") ? money(num("median")) : "\u2014", sub: has("median") && has("medianLY") ? change(pct(num("median"), num("medianLY")), `${money(num("medianLY"))} a year earlier`) : "" };
+        case "active": return { kind: "stat", label: "Homes for sale", big: has("active") ? String(num("active")) : "\u2014", sub: has("dom") ? `${num("dom")} ${isRange ? "typical" : "median"} days on market` : "" };
+        case "ratio": return { kind: "stat", label: "Sale price vs asking", big: has("ratio") ? `${num("ratio").toFixed(1)}%` : "\u2014", sub: has("ratio") ? (num("ratio") >= 100 ? "Homes are selling at or over asking" : `Homes sold about ${(100 - num("ratio")).toFixed(1)}% under asking`) : "" };
+        case "chart": {
+          const o = tile.opt, mt = METRICS[o.metric] || METRICS.sales, n = Number(o.span) || 12;
+          const ser = months.slice(toI(), toI() + n).reverse();
+          const label = String(o.title || "").trim() || mt.head(n);
+          if (o.metric === "flow") return { kind: "flow", label, data: ser.filter((x) => x.newListings != null && x.sales != null).map((x) => ({ m: x.month, a: Number(x.newListings), b: Number(x.sales) })) };
+          const data = ser.filter((x) => (o.metric === "median" ? !!x.median : x[o.metric] != null)).map((x) => ({ m: x.month, v: Number(x[o.metric]) }));
+          return { kind: o.style === "line" ? "line" : "bars", label, data, fmt: mt.fmt };
+        }
+        case "verdict": return { kind: "verdict", big: F("verdict").value.trim() || "\u2014" };
+        default: return { kind: "end" };
+      }
+    };
+    const slides = () => tiles.map(slideFor);
+
+    const drawBg = (t, total) => {
+      vc.fillStyle = "#1d2421";
+      vc.fillRect(0, 0, W, H);
+      const ph = picker ? picker.st.photo : null;
+      if (ph) cover(vc, ph, 0, 0, W, H, 1 + 0.1 * (total ? t / total : 0));
+      const g = vc.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, "rgba(10,14,12,0.35)");
+      g.addColorStop(0.5, "rgba(10,14,12,0.62)");
+      g.addColorStop(1, "rgba(10,14,12,0.92)");
+      vc.fillStyle = g;
+      vc.fillRect(0, 0, W, H);
+    };
+    const pill = (text, x, y, size = 46) => {
+      vc.font = `700 ${size}px ${FONT}`;
+      const tw = Math.min(vc.measureText(text).width, W - PAD * 2 - 52);
+      const h = size * 1.95;
+      vc.fillStyle = accent();
+      vc.beginPath();
+      vc.roundRect(x, y - h + 6, tw + 52, h, h / 2);
+      vc.fill();
+      vc.fillStyle = textOn(accent());
+      vc.fillText(text, x + 26, y - h * 0.27, tw);
+    };
+    const label = (text, y) => {
+      vc.fillStyle = "rgba(255,255,255,0.75)";
+      fitFont(vc, text.toUpperCase(), 700, 44, 28, W - PAD * 2);
+      vc.fillText(text.toUpperCase(), PAD, y);
+    };
+    const noData = () => { vc.fillStyle = "rgba(255,255,255,0.8)"; vc.font = `500 48px ${FONT}`; vc.fillText("Not enough data for this town yet.", PAD, 960); };
+    const grid = (x0, x1, yt, yb) => {
+      vc.strokeStyle = "rgba(255,255,255,0.18)";
+      vc.lineWidth = 2;
+      [yt, (yt + yb) / 2, yb].forEach((y) => { vc.beginPath(); vc.moveTo(x0, y); vc.lineTo(x1, y); vc.stroke(); });
+    };
+    const strokeSeries = (pts, p, color) => {
+      const n = pts.length;
+      const prog = ease(p) * (n - 1);
+      const k = Math.floor(prog);
+      vc.strokeStyle = color;
+      vc.lineWidth = 10;
+      vc.lineJoin = "round";
+      vc.lineCap = "round";
+      vc.beginPath();
+      vc.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i <= k; i++) vc.lineTo(pts[i][0], pts[i][1]);
+      if (k < n - 1) { const [ax, ay] = pts[k], [bx, by] = pts[k + 1], f = prog - k; vc.lineTo(ax + (bx - ax) * f, ay + (by - ay) * f); }
+      vc.stroke();
+    };
+    const monthLetters = (d, xAt, y) => {
+      const n = d.length, dense = n > 12;
+      vc.textAlign = "center";
+      vc.fillStyle = "rgba(255,255,255,0.7)";
+      vc.font = `600 ${dense ? 24 : 30}px ${FONT}`;
+      d.forEach((z, i) => { if (!dense || i % 2 === (n - 1) % 2) vc.fillText(letter(z.m), xAt(i), y); });
+      vc.textAlign = "left";
+    };
+
+    const drawBars = (sd, p) => {
+      label(sd.label, 640);
+      const d = sd.data, n = d.length;
+      if (n < 2) return noData();
+      const x0 = PAD, x1 = W - PAD, yb = 1250, hmax = 470, gap = n > 12 ? 6 : 14;
+      const bw = (x1 - x0 - gap * (n - 1)) / n;
+      const max = Math.max(...d.map((z) => z.v), 1);
+      const hi = fromI() - toI() + 1;
+      d.forEach((z, i) => {
+        const h = Math.max(6, (z.v / max) * hmax * ease(p));
+        const x = x0 + i * (bw + gap);
+        vc.fillStyle = i >= n - hi ? accent() : "rgba(255,255,255,0.35)";
+        vc.beginPath();
+        vc.roundRect(x, yb - h, bw, h, Math.min(8, bw / 3));
+        vc.fill();
+        if (i === n - 1 && p > 0.6) { vc.textAlign = "center"; vc.fillStyle = "#fff"; vc.font = `800 60px ${FONT}`; vc.fillText(sd.fmt(z.v), Math.min(x + bw / 2, W - PAD - 60), yb - h - 24); vc.textAlign = "left"; }
+      });
+      monthLetters(d, (i) => x0 + i * (bw + gap) + bw / 2, yb + 48);
+      vc.fillStyle = "rgba(255,255,255,0.7)";
+      vc.font = `400 34px ${FONT}`;
+      vc.fillText(`${monthShortYr(d[0].m)} to ${monthShortYr(d[n - 1].m)}`, PAD, yb + 120);
+    };
+
+    const drawLine = (sd, p) => {
+      label(sd.label, 640);
+      const d = sd.data, n = d.length;
+      if (n < 2) return noData();
+      const x0 = PAD + 10, x1 = W - PAD - 10, yt = 760, yb = 1220;
+      const vals = d.map((z) => z.v);
+      let lo = Math.min(...vals), hi = Math.max(...vals);
+      const padv = (hi - lo) * 0.15 || hi * 0.05 || 1;
+      lo -= padv; hi += padv;
+      const xAt = (i) => x0 + (i / (n - 1)) * (x1 - x0);
+      const pts = d.map((z, i) => [xAt(i), yb - ((z.v - lo) / (hi - lo)) * (yb - yt)]);
+      grid(x0, x1, yt, yb);
+      strokeSeries(pts, p, accent());
+      vc.fillStyle = "#fff";
+      vc.beginPath(); vc.arc(pts[0][0], pts[0][1], 12, 0, Math.PI * 2); vc.fill();
+      vc.font = `600 40px ${FONT}`;
+      vc.fillText(sd.fmt(d[0].v), PAD, yb + 80);
+      vc.fillStyle = "rgba(255,255,255,0.7)";
+      vc.font = `400 32px ${FONT}`;
+      vc.fillText(monthShortYr(d[0].m), PAD, yb + 126);
+      if (p > 0.95) {
+        const [ex, ey] = pts[n - 1];
+        vc.fillStyle = accent();
+        vc.beginPath(); vc.arc(ex, ey, 16, 0, Math.PI * 2); vc.fill();
+        vc.textAlign = "right";
+        vc.fillStyle = "#fff";
+        vc.font = `800 64px ${FONT}`;
+        vc.fillText(sd.fmt(d[n - 1].v), W - PAD, yb + 90);
+        vc.fillStyle = "rgba(255,255,255,0.7)";
+        vc.font = `400 32px ${FONT}`;
+        vc.fillText(monthShortYr(d[n - 1].m), W - PAD, yb + 136);
+        vc.textAlign = "left";
+      }
+    };
+
+    const drawFlow = (sd, p) => {
+      label(sd.label, 640);
+      const d = sd.data, n = d.length;
+      if (n < 2) return noData();
+      const x0 = PAD + 10, x1 = W - PAD - 10, yt = 820, yb = 1220;
+      vc.font = `600 34px ${FONT}`;
+      vc.fillStyle = "#fff";
+      vc.fillRect(PAD, 712, 44, 10);
+      vc.fillText("New listings", PAD + 58, 728);
+      const lx = PAD + 58 + vc.measureText("New listings").width + 50;
+      vc.fillStyle = accent();
+      vc.fillRect(lx, 712, 44, 10);
+      vc.fillStyle = "#fff";
+      vc.fillText("Sales", lx + 58, 728);
+      const max = Math.max(...d.map((z) => Math.max(z.a, z.b)), 1) * 1.1;
+      const xAt = (i) => x0 + (i / (n - 1)) * (x1 - x0);
+      grid(x0, x1, yt, yb);
+      strokeSeries(d.map((z, i) => [xAt(i), yb - (z.a / max) * (yb - yt)]), p, "rgba(255,255,255,0.92)");
+      strokeSeries(d.map((z, i) => [xAt(i), yb - (z.b / max) * (yb - yt)]), p, accent());
+      monthLetters(d, xAt, yb + 56);
+      if (p > 0.95) {
+        vc.textAlign = "right";
+        vc.font = `800 56px ${FONT}`;
+        vc.fillStyle = "#fff";
+        vc.fillText(`${d[n - 1].a} listed`, W - PAD, yb + 140);
+        vc.fillStyle = accent();
+        vc.fillText(`${d[n - 1].b} sold`, W - PAD, yb + 206);
+        vc.textAlign = "left";
+        vc.fillStyle = "rgba(255,255,255,0.7)";
+        vc.font = `400 32px ${FONT}`;
+        vc.fillText(monthName(d[n - 1].m), PAD, yb + 140);
+      }
+    };
+
+    const drawEnd = (maxW) => {
+      const hd = brand.head;
+      const nm = S.agentName || "";
+      if (hd || nm) {
+        let tx = PAD;
+        if (hd) {
+          const d = 230, cx = PAD + d / 2, cy = 560;
+          vc.save();
+          vc.beginPath(); vc.arc(cx, cy, d / 2, 0, Math.PI * 2); vc.clip();
+          const s = Math.max(d / hd._w, d / hd._h);
+          const w = hd._w * s, h = hd._h * s;
+          vc.drawImage(hd, cx - w / 2, cy - d / 2 - (h - d) * 0.15, w, h);
+          vc.restore();
+          vc.strokeStyle = accent(); vc.lineWidth = 8;
+          vc.beginPath(); vc.arc(cx, cy, d / 2, 0, Math.PI * 2); vc.stroke();
+          tx = PAD + d + 40;
+        }
+        if (nm) { vc.fillStyle = "#fff"; fitFont(vc, nm, 800, 60, 36, W - PAD - tx); vc.fillText(nm, tx, 550); }
+        if (S.phone) { vc.fillStyle = "rgba(255,255,255,0.85)"; fitFont(vc, S.phone, 500, 46, 30, W - PAD - tx); vc.fillText(S.phone, tx, 620); }
+      }
+      const lines = wrapLines(vc, F("endText").value.trim() || textFor(linkKind), maxW, `800 96px ${FONT}`, 3).lines;
+      vc.fillStyle = "#fff";
+      vc.font = `800 96px ${FONT}`;
+      lines.forEach((l, i) => vc.fillText(l, PAD, 800 + i * 110));
+      pill(F("endLink").value.trim() || linkFor(linkKind), PAD, 800 + lines.length * 110 + 100, 38);
+      vc.fillStyle = "rgba(255,255,255,0.7)";
+      vc.font = `400 30px ${FONT}`;
+      vc.fillText("Source: MLS\u00AE data. Deemed reliable but not guaranteed.", PAD, 800 + lines.length * 110 + 210);
+      if (fromI() > toI()) vc.fillText("Typical = sales-weighted average of monthly medians.", PAD, 800 + lines.length * 110 + 252);
+    };
+
+    const drawSlide = (sd, alpha, p) => {
+      if (!sd || alpha <= 0) return;
+      vc.save();
+      vc.globalAlpha = alpha;
+      vc.translate(0, (1 - alpha) * 40);
+      vc.textBaseline = "alphabetic";
+      const maxW = W - PAD * 2;
+      if (sd.kind === "title") {
+        pill("MARKET UPDATE", PAD, 820);
+        vc.fillStyle = "#fff";
+        const size = fitFont(vc, sd.big, 800, 170, 90, maxW);
+        vc.fillText(sd.big, PAD, 820 + size + 30);
+        vc.fillStyle = "rgba(255,255,255,0.9)";
+        fitFont(vc, sd.small, 400, 54, 34, maxW);
+        vc.fillText(sd.small, PAD, 820 + size + 120);
+      } else if (sd.kind === "stat") {
+        label(sd.label, 760);
+        vc.fillStyle = "#fff";
+        fitFont(vc, sd.big, 800, 260, 120, maxW);
+        vc.fillText(sd.big, PAD, 1010);
+        if (sd.sub) { vc.fillStyle = "rgba(255,255,255,0.9)"; fitFont(vc, sd.sub, 500, 54, 34, maxW); vc.fillText(sd.sub, PAD, 1110); }
+      } else if (sd.kind === "bars") drawBars(sd, p);
+      else if (sd.kind === "line") drawLine(sd, p);
+      else if (sd.kind === "flow") drawFlow(sd, p);
+      else if (sd.kind === "verdict") {
+        pill("WHAT IT MEANS", PAD, 720);
+        vc.fillStyle = "#fff";
+        wrapLines(vc, sd.big, maxW, `800 104px ${FONT}`, 5).lines.forEach((l, i) => { vc.font = `800 104px ${FONT}`; vc.fillText(l, PAD, 880 + i * 118); });
+      } else if (sd.kind === "end") drawEnd(maxW);
+      vc.restore();
+    };
+
+    const drawFooter = () => {
+      const fl = [S.agentLine, S.phone].filter(Boolean).join(" \u00B7 ");
+      vc.fillStyle = "rgba(255,255,255,0.88)";
+      fitFont(vc, fl, 500, 38, 24, W - PAD * 2);
+      vc.fillText(fl, PAD, H - 120);
+      vc.fillStyle = accent();
+      vc.fillRect(0, H - 14, W, 14);
+      if (brand.logo) {
+        const [lw, lh] = contain(brand.logo, 560, 190);
+        vc.save();
+        vc.filter = "brightness(0) invert(1)";
+        vc.globalAlpha = 0.95;
+        vc.drawImage(brand.logo, PAD, 110, lw, lh);
+        vc.restore();
+      }
+    };
+
+    const drawAt = (t, list) => {
+      const total = list.length * SL;
+      const idx = Math.min(list.length - 1, Math.floor(t / SL));
+      const local = t - idx * SL;
+      drawBg(t, total);
+      const a = idx === 0 ? 1 : Math.min(1, local / FADE);
+      if (a < 1) drawSlide(list[idx - 1], 1 - a, 1);
+      drawSlide(list[idx], a, Math.min(1, local / 1.2));
+      drawFooter();
+    };
+    const drawStatic = () => {
+      const list = slides();
+      sel = Math.max(0, Math.min(sel, list.length - 1));
+      drawBg(0, 1);
+      drawSlide(list[sel], 1, 1);
+      drawFooter();
+    };
+    const redraw = () => { if (!busy) { drawStatic(); paintThumbs(); } };
+
+    /* tiles UI */
+    const film = vq("[data-film]"), addMenu = vq("[data-addmenu]"), flashEl = vq("[data-flash]");
+    let thumbs = [];
+    let flashT = 0;
+    let thumbQueued = false;
+    const flash = (msg) => { flashEl.textContent = msg; clearTimeout(flashT); flashT = setTimeout(() => (flashEl.textContent = ""), 4000); };
+    function markPlaying(i) { film.querySelectorAll(".sx-frame:not(.sx-frame--add)").forEach((f, k) => f.classList.toggle("is-playing", k === i)); }
+    function paintThumbs() {
+      if (thumbQueued) return;
+      thumbQueued = true;
+      requestAnimationFrame(() => {
+        thumbQueued = false;
+        if (busy) return;
+        slides().forEach((sd, i) => {
+          drawBg(0, 1); drawSlide(sd, 1, 1); drawFooter();
+          const tc = thumbs[i];
+          if (tc) { const x = tc.getContext("2d"); x.clearRect(0, 0, tc.width, tc.height); x.drawImage(cv, 0, 0, tc.width, tc.height); }
+        });
+        drawStatic();
+      });
+    }
+    const renderLength = () => {
+      const s = tiles.length * SL;
+      vq("[data-v-length]").textContent = `${tiles.length} of ${MAX} tiles \u00B7 ${s.toFixed(1)} seconds` + (s <= 15 ? " \u00B7 short enough for Reels ads" : " \u00B7 fine as a Reel, but Reels ads cut off at 15 seconds");
+    };
+    const move = (from, to) => {
+      if (to < 0 || to >= tiles.length || from === to) return;
+      const [x] = tiles.splice(from, 1);
+      tiles.splice(to, 0, x);
+      sel = to;
+      renderAll();
+      flash(`Moved ${tileName(x)} to position ${to + 1}.`);
+    };
+    const removeAt = (i) => {
+      if (tiles.length <= 1) return;
+      const [x] = tiles.splice(i, 1);
+      sel = Math.max(0, Math.min(i, tiles.length - 1));
+      renderAll();
+      flash(`Removed ${tileName(x)}.`);
+    };
+    const addType = (type) => {
+      if (tiles.length >= MAX || (ONCE.includes(type) && tiles.some((t) => t.type === type))) return;
+      const tile = type === "chart" ? mk("chart", { metric: "sales", style: "bars", span: 12 }) : mk(type);
+      let at = Math.min(sel + 1, tiles.length);
+      const endAt = tiles.findIndex((t) => t.type === "end");
+      if (type === "end") at = tiles.length;
+      else if (endAt >= 0 && at > endAt) at = endAt;
+      tiles.splice(at, 0, tile);
+      sel = at;
+      addMenu.hidden = true;
+      renderAll();
+      flash(`Added ${tileName(tile)} as tile ${at + 1}. Edit it below.`);
+    };
+    const renderAddMenu = () => {
+      addMenu.textContent = "";
+      const h = document.createElement("p");
+      h.className = "sx-addmenu-h";
+      h.textContent = `Add a tile \u00B7 ${MAX - tiles.length} left`;
+      addMenu.appendChild(h);
+      ORDER.filter((t) => !(ONCE.includes(t) && tiles.some((x) => x.type === t))).forEach((t) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "sx-addopt";
+        const s = document.createElement("strong");
+        s.textContent = TYPES[t].name;
+        const d = document.createElement("span");
+        d.textContent = SHORT[t];
+        b.append(s, d);
+        b.addEventListener("click", () => addType(t));
+        addMenu.appendChild(b);
+      });
+    };
+    const renderFilm = () => {
+      film.textContent = "";
+      thumbs = [];
+      tiles.forEach((t, i) => {
+        const card = document.createElement("div");
+        card.className = "sx-frame" + (i === sel ? " is-on" : "");
+        card.draggable = true;
+        card.title = `${tileName(t)}. Click to edit, drag to reorder.`;
+        const cnv = document.createElement("canvas");
+        cnv.width = 144; cnv.height = 256;
+        const n = document.createElement("span");
+        n.className = "sx-frame-n";
+        n.textContent = String(i + 1);
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "sx-frame-x";
+        x.title = "Remove this tile";
+        x.textContent = "\u2715";
+        x.hidden = tiles.length <= 1;
+        x.addEventListener("click", (e) => { e.stopPropagation(); removeAt(i); });
+        const name = document.createElement("span");
+        name.className = "sx-frame-name";
+        name.textContent = tileName(t);
+        card.append(cnv, n, x, name);
+        card.addEventListener("click", () => { sel = i; addMenu.hidden = true; renderAll(); });
+        card.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", String(i)); card.classList.add("is-drag"); });
+        card.addEventListener("dragend", () => card.classList.remove("is-drag"));
+        card.addEventListener("dragover", (e) => { e.preventDefault(); card.classList.add("is-over"); });
+        card.addEventListener("dragleave", () => card.classList.remove("is-over"));
+        card.addEventListener("drop", (e) => { e.preventDefault(); card.classList.remove("is-over"); const from = Number(e.dataTransfer.getData("text/plain")); if (!Number.isNaN(from)) move(from, i); });
+        film.appendChild(card);
+        thumbs.push(cnv);
+      });
+      if (tiles.length < MAX) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "sx-frame sx-frame--add";
+        add.textContent = "+ Add tile";
+        add.addEventListener("click", () => { addMenu.hidden = !addMenu.hidden; if (!addMenu.hidden) renderAddMenu(); });
+        film.appendChild(add);
+      } else addMenu.hidden = true;
+    };
+    const renderPanel = () => {
+      const t = tiles[sel];
+      vq("[data-tile-title]").textContent = `Editing tile ${sel + 1}: ${tileName(t)}`;
+      vq("[data-tile-help]").textContent = TYPES[t.type].help;
+      vq("[data-now]").textContent = `Showing tile ${sel + 1} of ${tiles.length}: ${tileName(t)}. Press Play to see the whole video.`;
+      vr.querySelectorAll("[data-for]").forEach((el) => { el.hidden = el.dataset.for !== t.type; });
+      vq("[data-t-left]").disabled = sel === 0;
+      vq("[data-t-right]").disabled = sel === tiles.length - 1;
+      vq("[data-t-remove]").disabled = tiles.length <= 1;
+      const ts = vq("[data-t-type]");
+      ts.textContent = "";
+      ORDER.forEach((ty) => {
+        const used = ONCE.includes(ty) && tiles.some((x, k) => x.type === ty && k !== sel);
+        const o = document.createElement("option");
+        o.value = ty;
+        o.textContent = TYPES[ty].name + (used ? " (already used)" : "");
+        o.disabled = used;
+        o.selected = ty === t.type;
+        ts.appendChild(o);
+      });
+      if (t.type === "chart") {
+        vr.querySelectorAll("[data-copt]").forEach((seg) => {
+          const key = seg.dataset.copt;
+          seg.querySelectorAll("button").forEach((b) => {
+            b.classList.toggle("is-on", String(t.opt[key]) === b.dataset.val);
+            if (key === "style") b.disabled = t.opt.metric === "flow";
+          });
+        });
+        const ti = vq("[data-copt-title]");
+        ti.value = t.opt.title || "";
+        ti.placeholder = (METRICS[t.opt.metric] || METRICS.sales).head(Number(t.opt.span) || 12) + " (automatic)";
+      }
+    };
+    const renderAll = () => { renderFilm(); if (!addMenu.hidden) renderAddMenu(); renderPanel(); renderLength(); redraw(); };
+    vq("[data-t-left]").addEventListener("click", () => move(sel, sel - 1));
+    vq("[data-t-right]").addEventListener("click", () => move(sel, sel + 1));
+    vq("[data-t-remove]").addEventListener("click", () => removeAt(sel));
+    vq("[data-t-type]").addEventListener("change", (e) => {
+      const ty = e.target.value;
+      const old = tiles[sel];
+      if (!old || ty === old.type) return;
+      tiles[sel] = ty === "chart" ? mk("chart", { metric: "sales", style: "bars", span: 12 }) : mk(ty);
+      renderAll();
+      flash(`Tile ${sel + 1} is now ${tileName(tiles[sel])}.`);
+    });
+    vr.querySelectorAll("[data-copt] button").forEach((b) => b.addEventListener("click", () => {
+      const t = tiles[sel];
+      if (!t || t.type !== "chart") return;
+      const key = b.closest("[data-copt]").dataset.copt;
+      t.opt[key] = key === "span" ? Number(b.dataset.val) : b.dataset.val;
+      renderAll();
+    }));
+    vq("[data-copt-title]").addEventListener("input", (e) => { const t = tiles[sel]; if (t && t.type === "chart") { t.opt.title = e.target.value; redraw(); } });
+
+    /* music */
+    const musicMode = () => vq("[data-music]").value;
+    const vol = () => Number(vq("[data-music-vol]").value || 0.6);
+    const hasMusic = () => (musicMode() !== "none" && musicMode() !== "file") || (musicMode() === "file" && !!musicBuf);
+    vq("[data-music-file]").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const ac = new AudioContext();
+        musicBuf = await ac.decodeAudioData(await f.arrayBuffer());
+        ac.close();
+        vq("[data-music]").value = "file";
+        st.textContent = `Track: ${f.name}`;
+      } catch { st.textContent = "Couldn't read that audio file. Try an MP3."; }
+      e.target.value = "";
+    });
+    const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+    const BEATS = { ambient: 60 / 72, upbeat: 0.6, lofi: 60 / 82, piano: 60 / 68, tropical: 60 / 104, cinematic: 60 / 64, jazz: 60 / 112, synthwave: 0.6, corporate: 60 / 110, holiday: 0.6 };
+    const PROG = {
+      ambient: [[48, 52, 55, 59, 62], [45, 48, 52, 55, 59], [41, 45, 48, 52, 55], [43, 47, 50, 55, 57]],
+      upbeat: [[50, 54, 57, 62], [45, 49, 52, 57], [47, 50, 54, 59], [43, 47, 50, 55]],
+      lofi: [[50, 53, 57, 60, 64], [43, 47, 50, 53, 57], [48, 52, 55, 59, 62], [45, 48, 52, 55, 60]],
+      piano: [[41, 48, 52, 57, 60], [40, 48, 52, 55, 60], [38, 45, 50, 53, 57], [43, 50, 55, 60, 62]],
+      jazz: [[43, 50, 53, 57, 58], [36, 46, 52, 55, 57], [41, 48, 52, 57, 60], [38, 48, 54, 57, 60]],
+      synthwave: [[45, 52, 57, 60, 64], [41, 48, 53, 57, 60], [48, 55, 60, 64, 67], [43, 50, 55, 59, 62]],
+      tropical: [[45, 52, 57, 60, 64], [41, 48, 53, 57, 60], [48, 52, 55, 60, 64], [43, 50, 55, 59, 62]],
+      corporate: [[48, 55, 60, 64, 67], [43, 50, 55, 59, 62], [45, 52, 57, 60, 64], [41, 48, 53, 57, 65]],
+      holiday: [[48, 52, 55, 60, 64], [45, 52, 57, 60, 64], [41, 48, 53, 57, 60], [43, 50, 55, 59, 62]],
+      cinematic: [[50, 53, 57, 62], [46, 50, 53, 58], [41, 45, 48, 53], [48, 52, 55, 60]],
+    };
+    const makeReverb = (ac, seconds, decay) => {
+      const rate = ac.sampleRate, len = Math.floor(rate * seconds);
+      const buf = ac.createBuffer(2, len, rate);
+      for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); }
+      const conv = ac.createConvolver();
+      conv.buffer = buf;
+      return conv;
+    };
+    const noiseBuf = (ac) => {
+      const len = ac.sampleRate;
+      const b = ac.createBuffer(1, len, ac.sampleRate);
+      const d = b.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      return b;
+    };
+    const musicEngine = (ac, out, t0, total, style) => {
+      const comp = ac.createDynamicsCompressor();
+      comp.threshold.value = -18; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.25;
+      comp.connect(out);
+      const tone = ac.createBiquadFilter();
+      tone.type = "lowpass";
+      tone.frequency.value = ({ lofi: 3200, cinematic: 6000, piano: 7000, jazz: 6500 })[style] || 9000;
+      tone.connect(comp);
+      const verb = makeReverb(ac, ({ ambient: 3.5, cinematic: 4, piano: 2.8 })[style] || 2, ({ ambient: 2, cinematic: 1.8, piano: 2.5 })[style] || 3);
+      const wet = ac.createGain();
+      wet.gain.value = ({ ambient: 0.45, lofi: 0.25, cinematic: 0.5, tropical: 0.2, piano: 0.35, jazz: 0.25, synthwave: 0.3, holiday: 0.3 })[style] || 0.18;
+      verb.connect(wet); wet.connect(tone);
+      const dry = ac.createGain();
+      dry.connect(tone);
+      const send = (node, amt) => { const g = ac.createGain(); g.gain.value = amt; node.connect(g); g.connect(verb); };
+      const noise = noiseBuf(ac);
+      const prog = PROG[style] || PROG.ambient;
+      const beat = BEATS[style] || 0.75; const N = Math.max(2, Math.round(SL / beat)); const BAR = N * beat; const bars = Math.max(1, Math.ceil(total / BAR - 0.15));
+      const b = beat;
+      const end = t0 + total;
+
+      const pad = (notes, t, dur, vol) => {
+        const f = ac.createBiquadFilter();
+        f.type = "lowpass"; f.Q.value = 0.7;
+        f.frequency.setValueAtTime(500, t);
+        f.frequency.linearRampToValueAtTime(style === "ambient" ? 2200 : 1400, t + dur * 0.6);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(vol, t + Math.min(0.8, dur * 0.3));
+        g.gain.setValueAtTime(vol, t + dur * 0.7);
+        g.gain.linearRampToValueAtTime(0, t + dur + 0.6);
+        f.connect(g); g.connect(dry); send(g, 0.9);
+        notes.forEach((n) => [-7, 7].forEach((det) => {
+          const o = ac.createOscillator();
+          o.type = "sawtooth"; o.frequency.value = midi(n); o.detune.value = det;
+          o.connect(f); o.start(t); o.stop(t + dur + 0.7);
+        }));
+      };
+      const pluck = (n, t, vol, pan, decay, type) => {
+        const o = ac.createOscillator(); o.type = type || "triangle"; o.frequency.value = midi(n);
+        const o2 = ac.createOscillator(); o2.type = "sine"; o2.frequency.value = midi(n) * 2;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+        const g2 = ac.createGain(); g2.gain.value = 0.3;
+        const p = ac.createStereoPanner(); p.pan.value = pan || 0;
+        o.connect(g); o2.connect(g2); g2.connect(g); g.connect(p); p.connect(dry); send(p, 0.5);
+        o.start(t); o2.start(t); o.stop(t + decay + 0.05); o2.stop(t + decay + 0.05);
+      };
+      const keys = (notes, t, vol, dur) => notes.forEach((n, i) => {
+        const tt = t + i * 0.018;
+        const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = midi(n + 12);
+        const o2 = ac.createOscillator(); o2.type = "sine"; o2.frequency.value = midi(n + 12) * 3;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, tt);
+        g.gain.exponentialRampToValueAtTime(vol, tt + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, tt + dur);
+        const g2 = ac.createGain();
+        g2.gain.setValueAtTime(0.25, tt);
+        g2.gain.exponentialRampToValueAtTime(0.001, tt + 0.4);
+        o.connect(g); o2.connect(g2); g2.connect(g); g.connect(dry); send(g, 0.4);
+        o.start(tt); o2.start(tt); o.stop(tt + dur + 0.05); o2.stop(tt + dur + 0.05);
+      });
+      const bass = (n, t, dur, vol) => {
+        const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = midi(n - 12);
+        const o2 = ac.createOscillator(); o2.type = "triangle"; o2.frequency.value = midi(n - 12);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+        g.gain.setValueAtTime(vol, t + dur * 0.6);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        const g2 = ac.createGain(); g2.gain.value = 0.35;
+        o.connect(g); o2.connect(g2); g2.connect(g); g.connect(dry);
+        o.start(t); o2.start(t); o.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+      };
+      const kick = (t, vol) => {
+        const o = ac.createOscillator(); o.type = "sine";
+        o.frequency.setValueAtTime(130, t);
+        o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(vol, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+        o.connect(g); g.connect(dry); o.start(t); o.stop(t + 0.4);
+      };
+      const noiseHit = (t, type, freq, vol, dec, verbAmt) => {
+        const s = ac.createBufferSource(); s.buffer = noise;
+        const f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(vol, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dec);
+        s.connect(f); f.connect(g); g.connect(dry);
+        if (verbAmt) send(g, verbAmt);
+        s.start(t, Math.random() * 0.5); s.stop(t + dec + 0.02);
+      };
+      const snare = (t, vol) => {
+        noiseHit(t, "bandpass", 1900, vol, 0.18, 0.3);
+        const o = ac.createOscillator(); o.type = "triangle"; o.frequency.value = 190;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(vol * 0.6, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+        o.connect(g); g.connect(dry); o.start(t); o.stop(t + 0.14);
+      };
+      const hat = (t, vol) => noiseHit(t, "highpass", 7500, vol, 0.05, 0);
+      const piano = (n, t, vol, dur) => {
+        [1, 2, 3].forEach((h, j) => {
+          const o = ac.createOscillator(); o.type = j ? "sine" : "triangle"; o.frequency.value = midi(n) * h;
+          const g = ac.createGain();
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(vol * [1, 0.35, 0.12][j], t + 0.006);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + dur * [1, 0.6, 0.35][j]);
+          o.connect(g); g.connect(dry); send(g, 0.5); o.start(t); o.stop(t + dur + 0.05);
+        });
+      };
+      const guitar = (n, t, vol, dur) => {
+        const o = ac.createOscillator(); o.type = "sawtooth"; o.frequency.value = midi(n);
+        const f = ac.createBiquadFilter(); f.type = "lowpass";
+        f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(500, t + dur * 0.7);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(f); f.connect(g); g.connect(dry); send(g, 0.25); o.start(t); o.stop(t + dur + 0.05);
+      };
+      const strum = (notes, t, vol, dur, up) => (up ? [...notes].reverse() : notes).forEach((n, i) => guitar(n, t + i * 0.022, vol, dur));
+      const marimba = (n, t, vol, pan) => {
+        const p = ac.createStereoPanner(); p.pan.value = pan || 0; p.connect(dry); send(p, 0.35);
+        [[1, 1, 0.5], [4, 0.25, 0.08]].forEach(([h, v, d]) => {
+          const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = midi(n) * h;
+          const g = ac.createGain();
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol * v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+          o.connect(g); g.connect(p); o.start(t); o.stop(t + d + 0.05);
+        });
+      };
+      const clap = (t, vol) => [0, 0.011, 0.023].forEach((d) => noiseHit(t + d, "bandpass", 1300, vol, 0.09, 0.2));
+      const shaker = (t, vol) => noiseHit(t, "highpass", 5200, vol, 0.07, 0);
+      const boom = (t, vol) => {
+        const o = ac.createOscillator(); o.type = "sine";
+        o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(36, t + 1.2);
+        const g = ac.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+        o.connect(g); g.connect(dry); send(g, 0.6); o.start(t); o.stop(t + 1.9);
+        noiseHit(t, "lowpass", 400, vol * 0.4, 0.5, 0.5);
+      };
+      const bell = (n, t, vol) => {
+        [[1, 1, 1.4], [2.76, 0.35, 0.7], [5.4, 0.15, 0.35]].forEach(([h, v, d]) => {
+          const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = midi(n) * h;
+          const g = ac.createGain();
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol * v, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+          o.connect(g); g.connect(dry); send(g, 0.5); o.start(t); o.stop(t + d + 0.05);
+        });
+      };
+      const jingle = (t, vol) => [0, 0.018, 0.035].forEach((d, j) => noiseHit(t + d, "highpass", 9000, vol * (1 - j * 0.25), 0.06, 0.15));
+      const swell = (notes, t, dur, vol) => {
+        const f = ac.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1800;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + dur * 0.6); g.gain.linearRampToValueAtTime(0, t + dur + 0.8);
+        f.connect(g); g.connect(dry); send(g, 1);
+        notes.forEach((n) => [-9, 0, 9].forEach((det) => {
+          const o = ac.createOscillator(); o.type = "sawtooth"; o.frequency.value = midi(n); o.detune.value = det;
+          const lfo = ac.createOscillator(); lfo.frequency.value = 5;
+          const lg = ac.createGain(); lg.gain.value = 4;
+          lfo.connect(lg); lg.connect(o.detune); o.connect(f);
+          o.start(t); lfo.start(t); o.stop(t + dur + 0.9); lfo.stop(t + dur + 0.9);
+        }));
+      };
+
+      if (style === "lofi") {
+        const s = ac.createBufferSource(); s.buffer = noise; s.loop = true;
+        const f = ac.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 2500; f.Q.value = 0.6;
+        const g = ac.createGain(); g.gain.value = 0.018;
+        s.connect(f); f.connect(g); g.connect(dry); s.start(t0); s.stop(end);
+        for (let t = t0; t < end; t += 0.15 + Math.random() * 0.6) noiseHit(t, "highpass", 3000, 0.03 + Math.random() * 0.03, 0.01, 0);
+      }
+
+      for (let i = 0; i < bars; i++) {
+        const t = t0 + i * BAR;
+        if (t >= end - 0.05) break;
+        const last = i === bars - 1;
+        const ch = last ? prog[0] : prog[i % prog.length];
+        const root = ch[0];
+        if (style === "cinematic") {
+          swell(ch, t, BAR, 0.028);
+          bass(root, t, BAR, 0.2);
+          if (i > 0 || last) boom(t, last ? 0.9 : 0.55);
+          for (let k = 0; k < N; k++) noiseHit(t + k * b, "highpass", 6000, 0.025, 0.03, 0);
+          piano(ch[ch.length - 1] + 12, t, 0.05, BAR * 1.2);
+        } else if (style === "jazz") {
+          const sw = b * 0.16;
+          if (last) { keys(ch, t, 0.05, 3); bass(root, t, 2.5, 0.22); }
+          else {
+            keys(ch.slice(1), t, 0.045, b * 1.6);
+            keys(ch.slice(1), t + 1.5 * b + sw, 0.03, b * 0.8);
+            for (let k = 0; k < N; k++) bass(root + [0, 4, 7, 9][k % 4], t + k * b, b * 0.9, 0.2);
+            if (i > 0) {
+              for (let k = 0; k < N * 2; k++) { if (k % 2 === 0 || k % 4 === 3) noiseHit(t + k * (b / 2) + (k % 2 ? sw : 0), "highpass", 8000, k % 2 ? 0.03 : 0.05, 0.25, 0.1); }
+              for (let k = 1; k < N; k += 2) noiseHit(t + k * b, "bandpass", 2500, 0.08, 0.15, 0.2);
+            }
+          }
+        } else if (style === "synthwave") {
+          const intro = i === 0 && bars > 2;
+          pad(ch, t, BAR, 0.02);
+          const tones = ch.slice(1);
+          for (let k = 0; k < N * 2; k++) {
+            if (last && k > 0) break;
+            const tt = t + k * (b / 2);
+            pluck(tones[k % tones.length] + 12, tt, 0.045, k % 2 ? 0.5 : -0.5, 0.3, "sawtooth");
+            bass(root, tt, (b / 2) * 0.85, intro ? 0.12 : 0.2);
+            if (!intro && k % 4 === 0) kick(tt, 0.85);
+            if (!intro && k % 4 === 2) { snare(tt, 0.32); noiseHit(tt, "bandpass", 1500, 0.2, 0.3, 0.9); }
+          }
+          if (last) { pad(ch, t, 2.5, 0.03); kick(t, 0.9); }        } else if (style === "tropical") {
+          const intro = i === 0 && bars > 2;
+          pad(ch, t, BAR, 0.012);
+          const tones = ch.slice(1).map((n) => n + 12);
+          for (let k = 0; k < N * 2; k++) {
+            if (last && k > 2) break;
+            const tt = t + k * (b / 2);
+            const pos = k % 8;
+            if ([0, 3, 6].includes(pos)) { marimba(tones[Math.floor(k / 3) % tones.length], tt, 0.11, pos === 3 ? 0.35 : -0.25); bass(root, tt, b * 0.7, 0.2); }
+            if (pos === 5 || pos === 7) marimba(tones[(pos + i) % tones.length] + 12, tt, 0.05, 0.4);
+            if (!intro && k % 2 === 0) kick(tt, 0.6);
+            if (!intro && (pos === 2 || pos === 6)) clap(tt, 0.13);
+            if (!intro && k % 2 === 1) shaker(tt, 0.04);
+          }
+          if (last) marimba(tones[0] + 12, t + 1.5 * b, 0.1, 0);
+        } else if (style === "piano") {
+          pad(ch, t, BAR, 0.012);
+          piano(root - 12, t, 0.09, BAR * 1.3);
+          piano(ch[1], t, 0.05, BAR);
+          if (!last) {
+            const rh = ch.slice(2).map((n) => n + 12);
+            for (let k = 1; k < N * 2; k++) piano(rh[(k - 1) % rh.length] + (k % 4 === 3 ? 12 : 0), t + k * (b / 2), 0.04, b * 2);
+          } else ch.forEach((n, j) => piano(n + 12, t + j * 0.06, 0.05, 3));
+        } else if (style === "corporate") {
+          const intro = i === 0 && bars > 2;
+          pad(ch, t, BAR, 0.012);
+          for (let k = 0; k < N * 2; k++) {
+            if (last && k > 0) break;
+            const tt = t + k * (b / 2);
+            const pos = k % 8;
+            if (k % 2 === 0) piano(ch[1 + ((k / 2) % (ch.length - 1))] + 12, tt, 0.04, b * 1.5);
+            if (pos === 0 || pos === 3 || pos === 6) bass(root, tt, b * 0.8, 0.18);
+            if (!intro && (pos === 0 || pos === 4)) kick(tt, 0.7);
+            if (!intro && (pos === 2 || pos === 6)) clap(tt, 0.14);
+            if (!intro) hat(tt, k % 2 ? 0.04 : 0.025);
+            if (pos === 0) bell(ch[ch.length - 1] + 12, tt, 0.05);
+          }
+          if (last) { ch.forEach((n, j) => piano(n + 12, t + j * 0.03, 0.045, 2.5)); bell(ch[0] + 24, t, 0.06); kick(t, 0.7); }
+        } else if (style === "holiday") {
+          pad(ch, t, BAR, 0.014);
+          const tones = ch.slice(1).map((n) => n + 12);
+          const mel = [0, 1, 2, 1, 3, 2, 1, 0];
+          for (let k = 0; k < N * 2; k++) {
+            if (last && k > 0) break;
+            const tt = t + k * (b / 2);
+            if (k % 2 === 0) bell(tones[mel[(k / 2) % 8] % tones.length] + 12, tt, 0.06);
+            jingle(tt, k % 2 ? 0.05 : 0.08);
+            if (k % 4 === 0) pluck(root, tt, 0.12, 0, 0.35, "triangle");
+            if (k % 4 === 2) pluck(root + 7, tt, 0.1, 0, 0.35, "triangle");
+          }
+          if (last) { ch.forEach((n, j) => bell(n + 24, t + j * 0.08, 0.05)); jingle(t, 0.1); }        } else if (style === "upbeat") {
+          pad(ch, t, BAR, 0.018);
+          const intro = i === 0 && bars > 2;
+          for (let k = 0; k < N * 2; k++) {
+            if (last && k > 3) break;
+            const tt = t + k * (b / 2);
+            if (!intro) hat(tt, k % 2 ? 0.07 : 0.045);
+            if (!intro && (k % 8 === 0 || k % 8 === 4 || k % 8 === 5)) kick(tt, 0.85);
+            if (!intro && (k % 8 === 2 || k % 8 === 6)) snare(tt, 0.3);
+            bass(root, tt, (b / 2) * 0.9, intro ? 0.12 : 0.2);
+            if (k % 2 === 1) ch.forEach((n, j) => pluck(n + 12, tt + j * 0.004, 0.045, j % 2 ? 0.3 : -0.3, 0.25, "triangle"));
+          }
+          if (last) { kick(t + 2 * b, 0.9); ch.forEach((n, j) => pluck(n + 12, t + 2 * b + j * 0.01, 0.06, j % 2 ? 0.3 : -0.3, 1.8, "triangle")); bass(root, t + 2 * b, b * 2, 0.22); }
+        } else if (style === "lofi") {
+          const sw = b * 0.12;
+          keys(ch, t, 0.05, BAR * 0.95);
+          bass(root, t, b * 1.5, 0.22);
+          if (!last) {
+            keys(ch.slice(1), t + 2.5 * b + sw, 0.03, b * 1.2);
+            bass(root + 7, t + 2 * b, b * 1.2, 0.18);
+            if (i > 0) {
+              kick(t, 0.75); kick(t + 2.5 * b + sw, 0.5);
+              snare(t + b, 0.22); if (N > 3) snare(t + 3 * b, 0.22);
+              for (let k = 0; k < N * 2; k++) hat(t + k * (b / 2) + (k % 2 ? sw : 0), k % 2 ? 0.035 : 0.05);
+            }
+          }
+        } else {
+          pad(ch, t, BAR, 0.035);
+          bass(root, t, BAR * 0.95, 0.22);
+          if (!last) {
+            const arp = [0, 2, 1, 3, 2, 4, 3, 1];
+            for (let k = 0; k < N * 2; k++) pluck(ch[arp[k % 8] % ch.length] + 12, t + k * (b / 2), 0.06, k % 2 ? 0.45 : -0.45, 0.9, "triangle");
+          } else pluck(ch[0] + 24, t, 0.07, 0, 2.5, "triangle");
+        }
+      }
+    };
+    const startMusic = (total, wantStream) => {
+      if (!hasMusic()) return { stream: null, stop: () => {} };
+      const ac = new AudioContext();
+      const master = ac.createGain();
+      const now = ac.currentTime + 0.05;
+      master.gain.setValueAtTime(0, now);
+      master.gain.linearRampToValueAtTime(vol(), now + 1);
+      master.gain.setValueAtTime(vol(), now + Math.max(1, total - 1.5));
+      master.gain.linearRampToValueAtTime(0, now + total);
+      master.connect(ac.destination);
+      let dest = null;
+      if (wantStream) { dest = ac.createMediaStreamDestination(); master.connect(dest); }
+      if (musicMode() === "file") {
+        const src = ac.createBufferSource();
+        src.buffer = musicBuf;
+        src.loop = true;
+        src.connect(master);
+        src.start(now);
+        src.stop(now + total + 0.1);
+      } else musicEngine(ac, master, now, total, musicMode());
+      return { stream: dest ? dest.stream : null, stop: () => setTimeout(() => ac.close().catch(() => {}), 400) };
+    };
+
+    const play = (wantStream) => {
+      const list = slides();
+      const total = list.length * SL;
+      const music = startMusic(total, wantStream);
+      const done = new Promise((res) => {
+        const t0 = performance.now();
+        const tick = () => {
+          const t = (performance.now() - t0) / 1000;
+          drawAt(Math.min(t, total - 0.001), list);
+          markPlaying(Math.min(list.length - 1, Math.floor(t / SL)));
+          if (t < total) requestAnimationFrame(tick); else res();
+        };
+        requestAnimationFrame(tick);
+      }).then(() => { music.stop(); markPlaying(-1); });
+      return { done, audio: music.stream };
+    };
+
+    const setBusy = (b) => { busy = b; vq("[data-v-play]").disabled = b; vq("[data-v-record]").disabled = b; };
+
+    vq("[data-v-play]").addEventListener("click", async () => {
+      if (busy) return;
+      setBusy(true);
+      await play(false).done;
+      setBusy(false);
+      drawStatic();
+    });
+
+    vq("[data-v-record]").addEventListener("click", async () => {
+      if (busy) return;
+      const withAudio = hasMusic();
+      const types = withAudio
+        ? ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm"]
+        : ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+      const type = window.MediaRecorder && types.find((t) => MediaRecorder.isTypeSupported(t));
+      if (!type) { st.textContent = "This browser can't record video. Try Chrome."; return; }
+      setBusy(true);
+      st.textContent = "Recording\u2026 keep this tab open.";
+      try {
+        picker.track();
+        drawAt(0, slides());
+        const video = cv.captureStream(30);
+        const run = play(withAudio);
+        const tracks = [...video.getVideoTracks(), ...(run.audio ? run.audio.getAudioTracks() : [])];
+        const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: type, videoBitsPerSecond: 8000000, audioBitsPerSecond: 160000 });
+        const chunks = [];
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        const stopped = new Promise((r) => (rec.onstop = r));
+        rec.start(250);
+        await run.done;
+        await new Promise((r) => setTimeout(r, 300));
+        rec.stop();
+        await stopped;
+        const ext = type.includes("mp4") ? "mp4" : "webm";
+        const blob = new Blob(chunks, { type: type.split(";")[0] });
+        const m = months[toI()];
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${citySlug()}-${m ? m.month.slice(0, 7) : "market"}-update.${ext}`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        st.textContent = ext === "mp4" ? "Saved." : "Saved as WebM. Facebook accepts it, but Chrome gives you MP4.";
+      } catch (e) {
+        st.textContent = "Recording failed: " + String(e.message || e);
+      } finally {
+        setBusy(false);
+        drawStatic();
+      }
+    });
+
+    /* data */
+    const setEnd = (kind) => { linkKind = kind; F("endLink").value = linkFor(kind); F("endText").value = textFor(kind); redraw(); };
+    const fillRange = () => {
+      const a = toI();
+      let b = Number(vq("[data-v-from]").value) || 0;
+      if (b < a) { vq("[data-v-from]").value = String(a); b = a; }
+      const rows = months.slice(a, b + 1);
+      if (!rows.length) return;
+      const set = (k, v) => { F(k).value = v == null || Number.isNaN(v) ? "" : String(v); };
+      const sum = (k) => (rows.every((x) => x[k] == null) ? null : rows.reduce((s, x) => s + Number(x[k] || 0), 0));
+      const wavg = (k, wk, dec = 0) => {
+        const w = rows.filter((x) => x[k] && x[wk]);
+        const tw = w.reduce((s, x) => s + Number(x[wk]), 0);
+        if (!tw) return rows.find((x) => x[k])?.[k] ?? null;
+        const f = Math.pow(10, dec);
+        return Math.round((w.reduce((s, x) => s + Number(x[k]) * Number(x[wk]), 0) / tw) * f) / f;
+      };
+      const one = rows.length === 1;
+      set("sales", sum("sales"));
+      set("salesLY", sum("salesLY"));
+      set("median", one ? rows[0].median : wavg("median", "sales"));
+      set("medianLY", one ? rows[0].medianLY : wavg("medianLY", "salesLY"));
+      set("active", rows[0].active);
+      set("dom", one ? rows[0].dom : wavg("dom", "sales"));
+      set("ratio", one ? rows[0].ratio : wavg("ratio", "sales", 1));
+      set("verdict", a === 0 ? verdict : "");
+      renderAll();
+    };
+    const loadCity = async () => {
+      st.textContent = "Loading numbers\u2026";
+      setEnd(linkKind);
+      if (picker) picker.setQuery(cityLabel());
+      try {
+        const r = await fetch(`/api/admin/social-market?city=${encodeURIComponent(vq("[data-v-city]").value)}`);
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+        months = d.months || [];
+        verdict = d.verdict || "";
+        const fromSel = vq("[data-v-from]"), toSel = vq("[data-v-to]");
+        fromSel.textContent = "";
+        toSel.textContent = "";
+        months.slice(0, 12).forEach((m, i) => {
+          [fromSel, toSel].forEach((s) => { const o = document.createElement("option"); o.value = String(i); o.textContent = monthName(m.month); s.appendChild(o); });
+        });
+        if (months.length) { toSel.value = "0"; fromSel.value = "0"; fillRange(); st.textContent = ""; }
+        else { ["sales", "salesLY", "median", "medianLY", "active", "dom", "ratio", "verdict"].forEach((k) => (F(k).value = "")); renderAll(); st.textContent = "No finished months for this town yet. You can type numbers in."; }
+      } catch (e) {
+        st.textContent = String(e.message || e);
+      }
+    };
+
+    picker = makePicker(vq("[data-picker]"), redraw);
+    vq("[data-v-city]").addEventListener("change", loadCity);
+    vq("[data-v-from]").addEventListener("change", fillRange);
+    vq("[data-v-to]").addEventListener("change", () => { if ((Number(vq("[data-v-from]").value) || 0) < toI()) vq("[data-v-from]").value = vq("[data-v-to]").value; fillRange(); });
+    vr.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => {
+      const n = Math.min(Number(b.dataset.range), months.length);
+      if (!n) return;
+      vq("[data-v-to]").value = "0";
+      vq("[data-v-from]").value = String(n - 1);
+      fillRange();
+    }));
+    const BEAT = BEATS;
+    const syncPace = () => {
+      const base = Number(vq("[data-pace]").value) || 2.5;
+      const beat = BEAT[vq("[data-music]").value];
+      SL = beat ? Math.max(2, Math.round(base / beat)) * beat : base;
+      renderLength();
+    };
+    vq("[data-pace]").addEventListener("change", syncPace);
+    vq("[data-music]").addEventListener("change", syncPace);
+    syncPace();
+    vr.querySelectorAll("[data-link-to]").forEach((b) => b.addEventListener("click", () => setEnd(b.dataset.linkTo)));
+    vr.querySelectorAll("[data-v], [data-v-accent]").forEach((el) => el.addEventListener("input", redraw));
+
+    renderAll();
+    (async () => {
+      try { await document.fonts.ready; } catch {}
+      await brandReady;
+      await picker.init();
+      await loadCity();
+    })();
+  }</script>
 </main></div>
 </body>
 </html>
