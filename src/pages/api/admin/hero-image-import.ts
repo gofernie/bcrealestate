@@ -168,9 +168,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     const isPlatformAdmin =
       platformAdminUserIds.has(user.id);
 
-    const canManageSite = isPlatformAdmin
-      ? site.admin_scope === "platform"
-      : site.agent_id === user.id;
+    const canManageSite = isPlatformAdmin || site.agent_id === user.id;
 
     if (!canManageSite) {
       return json({ ok: false, error: "You cannot import images for this site." }, 403);

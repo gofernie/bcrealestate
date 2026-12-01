@@ -13,7 +13,7 @@ export const GET: APIRoute = async ({ url, cookies }) => {
   if (!k) return json({ error: "No Unsplash key found in .env" }, 500);
   const query = (url.searchParams.get("q") || "").trim().slice(0, 100);
   if (!query) return json({ results: [] });
-  const r = await fetch(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=30&content_filter=high&page=${Math.max(1, Math.min(50, Number(url.searchParams.get("page")) || 1))}`, {
+  const r = await fetch(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=30&content_filter=high${["landscape", "portrait", "squarish"].includes(String(url.searchParams.get("o"))) ? `&orientation=${url.searchParams.get("o")}` : ""}&page=${Math.max(1, Math.min(50, Number(url.searchParams.get("page")) || 1))}`, {
     headers: { Authorization: `Client-ID ${k}`, "Accept-Version": "v1" },
   });
   const d: any = await r.json().catch(() => ({}));
@@ -22,6 +22,7 @@ export const GET: APIRoute = async ({ url, cookies }) => {
     id: p.id,
     thumb: p.urls.thumb || p.urls.small,
     full: `${p.urls.raw}&w=1200&h=1200&fit=crop&q=80`,
+    raw: p.urls.raw,
     name: p.user?.name || "Unsplash",
     profile: p.user?.links?.html || "https://unsplash.com",
     download: p.links?.download_location || "",
