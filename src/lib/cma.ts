@@ -169,7 +169,7 @@ function subjectFromRow(r: any): Subject {
     mls: str(r.mls_number) || null, address: cleanAddr(r.address) || null, type: r.normalized_type, family: familyOf(r.normalized_type),
     area: str(r.normalized_area || r.area) || null, sqft: num(r.sqft), beds: num(r.beds), baths: num(r.baths), year: num(r.year_built),
     lot: lotOf(r), lat: num(r.lat) ? Number(r.lat) : null, lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null,
-    waterfront: r.waterfront == null ? null : truthy(r.waterfront), listPrice: num(r.price), status: str(r.status) || null, image: imgUrl(r.image_url, "medium"), baths: num(r.baths),
+    waterfront: r.waterfront == null ? null : truthy(r.waterfront), listPrice: num(r.price), status: str(r.status) || null, image: imgUrl(r.image_url, "medium"),
   };
 }
 
@@ -473,7 +473,8 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
       if (days >= 0 && days <= 730) {
         const then = index ? Number(index.at(String(o.date).slice(0, 7))) : NaN;
         const tf = index && Number.isFinite(then) && then > 0 ? clamp(index.now / then, 0.8, 1.25) : 1;
-        const blend = days <= 365 ? 0.5 : 0.5 - 0.25 * (days - 365) / 365;
+        // cma-own-sale-v2: own sale is a light nudge, not half the answer (was 50%)
+        const blend = days <= 365 ? 0.15 : 0.15 - 0.1 * (days - 365) / 365;
         ownSale = { price: Number(o.price), date: String(o.date).slice(0, 10), months: Math.round(days / 30.4), timeFactor: Math.round(tf * 1000) / 1000, adjusted: Math.round(Number(o.price) * tf), blend: Math.round(blend * 100) / 100 };
       }
     }

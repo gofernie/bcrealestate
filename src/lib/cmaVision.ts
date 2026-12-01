@@ -28,7 +28,7 @@ Judge only what you can see or what the description states. Ignore staging, furn
 
 Return ONLY JSON:
 {"overall": "dated" | "average" | "updated" | "renovated",
- "suggested_pct": integer from -20 to 10 (fixer/teardown -15 to -20, dated -5 to -10, average 0, updated +3 to +6, fully renovated +7 to +10),
+ "suggested_pct": integer from -25 to 15 (stripped/teardown/major renovation needed -20 to -25, fixer -12 to -20, dated -5 to -10, average 0, updated +3 to +7, fully renovated +8 to +12, like-new high-end recent renovation +13 to +15),
  "confidence": "low" | "medium" | "high",
  "areas": [{"area": "Kitchen" | "Bathrooms" | "Flooring" | "Windows/exterior" | "Overall finish", "rating": "dated" | "average" | "updated", "note": "under 14 words, what you saw"}],
  "summary": "one sentence an agent can read to a seller"}`;
@@ -46,7 +46,7 @@ Return ONLY JSON:
   const text = (o.content || []).map((c: any) => c.text || "").join("");
   let out: any;
   try { out = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { return { error: "Couldn't read the photo assessment." }; }
-  out.suggested_pct = Math.max(-20, Math.min(10, Math.round(Number(out.suggested_pct) || 0)));
+  out.suggested_pct = Math.max(-25, Math.min(15, Math.round(Number(out.suggested_pct) || 0)));
   out.photos = picks.length;
   VISION_CACHE.set(mls, out);
   return out;

@@ -193,9 +193,9 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
     .condslide input[type=range] { width: 100%; padding: 0; border: 0; accent-color: #2f6f73; position: relative; z-index: 1; background: transparent; }
     .condbox.up input[type=range] { accent-color: #1f8a55; }
     .condbox.down input[type=range] { accent-color: #c0392b; }
-    .condslide .mid { position: absolute; left: 66.667%; top: 32px; width: 3px; height: 18px; margin-left: -1.5px; background: #9aa5a5; border-radius: 2px; }
+    .condslide .mid { position: absolute; left: 62.5%; top: 32px; width: 3px; height: 18px; margin-left: -1.5px; background: #9aa5a5; border-radius: 2px; }
     .condslide .ticks { position: relative; }
-    .condslide .ticks .avg { position: absolute; left: 66.667%; transform: translateX(-50%); top: -2px; }
+    .condslide .ticks .avg { position: absolute; left: 62.5%; transform: translateX(-50%); top: -2px; }
     .ticks .avg { font: inherit; font-size: 12px; font-weight: 700; background: none; color: #2f6f73; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
     .ticks .avg:hover { background: #e6efee; }
     .condhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
@@ -448,18 +448,38 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
       }
       return c;
     }
+    // cma-own-mode-v1: Off / Light (default) / Strong for the home's own past sale
+    var ownMode = (function () { try { return localStorage.getItem("cmaOwnMode") || "light"; } catch (e) { return "light"; } })();
+    function ownWeight() {
+      var os = data.ownSale;
+      if (!os || ownMode === "off") return 0;
+      var base = os.blend || 0;
+      return ownMode === "strong" ? Math.min(0.6, base * (0.35 / 0.15)) : base;
+    }
+    function ownSwitch() {
+      var os = data.ownSale;
+      if (!os) return "";
+      var lightPct = Math.round((os.blend || 0) * 100), strongPct = Math.round(Math.min(0.6, (os.blend || 0) * (0.35 / 0.15)) * 100);
+      var b = function (m, label) {
+        var on = ownMode === m;
+        return '<button type="button" data-own="' + m + '" style="padding:5px 12px;border-radius:999px;border:1px solid ' + (on ? "#2f6f73" : "#c9c3b5") + ";background:" + (on ? "#2f6f73" : "#fff") + ";color:" + (on ? "#fff" : "#1f2a2a") + ';font:inherit;font-size:12px;font-weight:700;cursor:pointer">' + label + "</button>";
+      };
+      return '<div class="meta" style="margin:8px 0 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span style="font-weight:700;color:#1f2a2a">Use this home\'s past sale:</span>' +
+        b("off", "Off") + b("light", "Light \u00B7 default") + b("strong", "Strong") +
+        '<span style="flex-basis:100%;color:#6b7676;font-size:12px">Default is Light: ' + lightPct + "% for this sale (" + (os.months === 1 ? "1 month" : os.months + " months") + " ago; 15% within a year, fading to 5% at 2 years). Strong: " + strongPct + "%. Off: comps only.</span></div>";
+    }
     function summary() {
       var lw = liveWeights();
       var on = data.comps.filter(function (c) { return !off[c.mls]; }).map(function (c) { return { v: c.adjusted, w: lw[c.mls] }; });
       if (!on.length) { curConf = data.confidence; return null; }
       var f = 1 + cond / 100;
       var compsOnly = trimmedMean(on); // cma-trimmed-v1
-      curConf = liveConf(compsOnly);
+      curConf = liveConf(compsOnly * f); // compare after condition, so a correctly-set fixer agrees with its own sale
       // cma-confidence-v1: range = likely × backtested band for this confidence level
       var band = (curConf && curConf.band) || [0.85, 1.15];
       var core = (curConf && curConf.core) || [0.94, 1.07];
       // cma-own-sale-v1: blend in the home's own recent sale (time-adjusted); condition only moves the comps part
-      var os = data.ownSale, a = os ? os.blend : 0;
+      var os = ownMode === "off" ? null : data.ownSale, a = os ? ownWeight() : 0;
       var base0 = os ? compsOnly * (1 - a) + os.adjusted * a : compsOnly;
       var likely = os ? compsOnly * f * (1 - a) + os.adjusted * a : compsOnly * f, lo = likely * core[0], hi = likely * core[1], wlo = likely * band[0], whi = likely * band[1];
       var r = function (v) { return Math.round(v / 1000) * 1000; };
@@ -547,7 +567,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
     function condBlock(sm) {
       return '<div class="condbox' + condCls() + '"><div class="condhead"><strong>Condition adjustment</strong><span class="condval" id="cl">' + condText() + '</span></div>' +
         '<p class="condcall"><span class="condcall-i">!</span><span><strong>The comps can\'t see condition.</strong> MLS data doesn\'t know about updates, renos or wear. Set this to what you saw at the home; it moves the whole value range.</span></p>' +
-        '<div class="no-print condslide"><span class="condbub" id="condbub"></span><span class="mid" aria-hidden="true"></span><input type="range" id="cond" min="-20" max="10" step="1" value="' + cond + '" list="cond-ticks" title="Double-click to reset to average" /><datalist id="cond-ticks"><option value="0"></option></datalist><div class="ticks"><span>Fixer / project −20%</span><button type="button" class="avg" id="cond-reset">Average</button><span>Updated +10%</span></div></div>' +
+        '<div class="no-print condslide"><span class="condbub" id="condbub"></span><span class="mid" aria-hidden="true"></span><input type="range" id="cond" min="-25" max="15" step="1" value="' + cond + '" list="cond-ticks" title="Double-click to reset to average" /><datalist id="cond-ticks"><option value="0"></option></datalist><div class="ticks"><span>Fixer / project −25%</span><button type="button" class="avg" id="cond-reset">Average</button><span>Updated +15%</span></div></div>' +
         '<p class="condnote" id="cn">' + condNote(sm) + '</p>' + photoReadBlock() + '</div>';
     }
 
@@ -596,7 +616,8 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
           withTips('<div class="likely"><span>Likely</span>', "x") + '<strong>' + (sm ? money(sm.likely) : "—") + "</strong></div>" +
           withTips('<div><span>High</span>', "x") + '<strong>' + (sm ? k(sm.hi) : "—") + "</strong></div></div>" +
           '<p class="wide" id="wide">' + wideText(sm) + "</p>" +
-          (data.ownSale ? '<p class="meta" style="margin:6px 0 0;padding:8px 10px;background:#eef5f4;border-radius:6px;color:#1f2a2a">Includes this home\'s own sale: <strong>' + money(data.ownSale.price) + "</strong> " + prettyDate(data.ownSale.date) + " → <strong>" + money(data.ownSale.adjusted) + "</strong> today by the index (" + (data.ownSale.timeFactor >= 1 ? "+" : "") + Math.round((data.ownSale.timeFactor - 1) * 1000) / 10 + "%), weighted " + Math.round(data.ownSale.blend * 100) + "% of Likely. The rest comes from the comps" + (sm && sm.compsOnly ? " (" + money(sm.compsOnly) + " on their own)" : "") + ".</p>" : "") + '<div id="lg">' + listGap(sm) + "</div>" +
+          (data.ownSale && ownMode !== "off" ? '<p class="meta" style="margin:6px 0 0;padding:8px 10px;background:#eef5f4;border-radius:6px;color:#1f2a2a">Includes this home\'s own sale: <strong>' + money(data.ownSale.price) + "</strong> " + prettyDate(data.ownSale.date) + " → <strong>" + money(data.ownSale.adjusted) + "</strong> today by the index (" + (data.ownSale.timeFactor >= 1 ? "+" : "") + Math.round((data.ownSale.timeFactor - 1) * 1000) / 10 + "%), weighted " + Math.round(ownWeight() * 100) + "% of Likely. The rest comes from the comps" + (sm && sm.compsOnly ? " (" + money(sm.compsOnly) + " on their own)" : "") + ".</p>" : "") + '<div id="lg">' + listGap(sm) + "</div>" +
+          ownSwitch() +
           condBlock(sm) +
           projectBlock() + confBlock() +
           '<p class="meta">' + (sm ? sm.n : 0) + " of " + data.comps.length + " comps ticked · " + esc(data.criteria) +
@@ -668,6 +689,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
       out.querySelectorAll("[data-act]").forEach(function (bt) { bt.onclick = function () { var a = data.actives.find(function (x) { return String(x.mls) === bt.getAttribute("data-act"); }); openActive(a); }; });
       out.querySelectorAll("[data-ph]").forEach(function (bt) { bt.onclick = function () { var c = data.comps.find(function (x) { return x.mls === bt.getAttribute("data-ph"); }); openPhotos(c); }; });
       out.querySelectorAll("[data-c]").forEach(function (cb) { cb.onchange = function () { off[cb.getAttribute("data-c")] = !cb.checked; render(); }; });
+      out.querySelectorAll("[data-own]").forEach(function (b) { b.onclick = function () { ownMode = b.getAttribute("data-own"); try { localStorage.setItem("cmaOwnMode", ownMode); } catch (e) {} render(); }; });
       var sl = document.getElementById("cond");
       var setCond = function (v) { cond = v; if (Number(sl.value) !== cond) sl.value = cond; var bx = document.querySelector(".condbox"); bx.classList.toggle("up", cond > 0); bx.classList.toggle("down", cond < 0); };
       if (sl) { sl.ondblclick = function () { setCond(0); sl.oninput(); }; var rb = document.getElementById("cond-reset"); if (rb) rb.onclick = function () { setCond(0); sl.oninput(); }; }
