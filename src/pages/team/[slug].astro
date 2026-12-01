@@ -1,10 +1,11 @@
 ---
-// team-pages-v1
+// team-pages-v2: member profile - sticky photo + contact column, bio beside it, then listings and sales
 import Layout from "../../layouts/Layout.astro";
 import SiteNav from "../../components/SiteNav.astro";
 import { getAgentForSite } from "../../lib/getAgentForSite";
-import { getRequestSite, getTeamMember, isTeamSite, getMemberListings } from "../../lib/team";
+import { getRequestSite, getTeamMember, isTeamSite, getMemberListings, getMemberSales } from "../../lib/team";
 import TeamListings from "../../components/TeamListings.astro";
+import TeamSales from "../../components/TeamSales.astro";
 
 export const prerender = false;
 
@@ -12,46 +13,57 @@ const { site, qs } = await getRequestSite(Astro);
 const m = site ? getTeamMember(site, String(Astro.params.slug || "")) : null;
 if (!site || !isTeamSite(site) || !m) return Astro.rewrite("/404");
 
-const agent = await getAgentForSite(site);
+const agent: any = await getAgentForSite(site);
 const teamName = String(agent?.name || site?.site_name || "");
 const city = String(site?.primary_city || site?.city || "nanaimo");
 const accent = site?.accent_color || "#2f6f73";
 const first = m.name.split(/\s+/)[0];
+const roleLine = [m.title, m.role === "lead" ? "Team lead" : ""].filter(Boolean).join(" \u00B7 ");
 const { byMember } = await getMemberListings(site, [m]);
 const memberListings = byMember[m.slug] || [];
+const memberSales = await getMemberSales([m], 6);
 ---
 <Layout title={`${m.name} | ${teamName}`} accentColor={accent} city={city} site={site}>
   <SiteNav site={site} city={city} />
-  <main class="member">
-    <a class="member__back" href={`/team/${qs}`}>&larr; The team</a>
-    <div class="member__head">
-      {m.photo ? <img src={m.photo} alt={m.name} decoding="async" /> : <span class="member__initials">{m.initials}</span>}
-      <div>
-        <p class="member__eyebrow">{teamName}</p>
-        <h1>{m.name}</h1>
-        <p class="member__title">{m.title}{m.role === "lead" ? " \u00B7 Team lead" : ""}</p>
-        <div class="member__actions">
-          {m.phone && <a class="member__btn" href={`tel:${m.phone.replace(/[^\d+]/g, "")}`}>Call {m.phone}</a>}
-          <a class="member__btn member__btn--ghost" href="#message" data-open-message>Message {first}</a>
+  <main class="mp">
+    <a class="mp__back" href={`/team/${qs}`}>&larr; {teamName || "The team"}</a>
+
+    <div class="mp__hero">
+      <aside class="mp__side">
+        {m.photo
+          ? <img class="mp__photo" src={m.photo} alt={m.name} decoding="async" />
+          : <span class="mp__photo mp__initials">{m.initials}</span>}
+        <div class="mp__actions">
+          {m.phone && <a class="mp__btn" href={`tel:${m.phone.replace(/[^\d+]/g, "")}`}>Call {m.phone}</a>}
+          <a class="mp__btn mp__btn--ghost" href="#message" data-open-message>Message {first}</a>
         </div>
+      </aside>
+
+      <div class="mp__main">
+        <p class="mp__eyebrow" style="font-size:.85rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent, #2f6f73);margin:0 0 8px;">{teamName}</p>
+        <h1 class="mp__name" style="font-family:'Instrument Serif',serif;font-weight:400;font-size:clamp(2.6rem,5vw,4rem);line-height:1.02;margin:0 0 10px;text-wrap:balance;">{m.name}</h1>
+        {roleLine && <p class="mp__role">{roleLine}</p>}
+        {m.bio && <div class="mp__bio">{m.bio}</div>}
       </div>
     </div>
-    {m.bio && <p class="member__bio">{m.bio}</p>}
+
     {memberListings.length > 0 && <TeamListings listings={memberListings} title={`${first}'s listings`} qs={qs} primaryCity={city} />}
-    <form class="member__form" id="message" data-member-form data-site-id={String(site.id)} data-member={m.name}>
+    {memberSales.length > 0 && <TeamSales sales={memberSales} title={`Sold by ${first}`} />}
+
+    <form class="mp__form" id="message" data-member-form data-site-id={String(site.id)} data-member={m.name}>
       <h2>Send {first} a message</h2>
-      <div class="member__fields">
+      <div class="mp__fields">
         <label><span>Name</span><input name="name" autocomplete="name" required /></label>
         <label><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
         <label><span>Phone <em>optional</em></span><input name="phone" type="tel" autocomplete="tel" /></label>
       </div>
       <label><span>Message</span><textarea name="question" rows="4" required placeholder="Ask about a home, an area, or your search."></textarea></label>
-      <div class="member__form-actions"><button type="submit">Send message</button><span role="status" aria-live="polite"></span></div>
+      <div class="mp__form-actions"><button type="submit">Send message</button><span role="status" aria-live="polite"></span></div>
     </form>
   </main>
 </Layout>
 <script>
-  // message-btn-v1: "Message" button scrolls to the form and focuses it
+  // message-btn-v1: "Message" scrolls to the form and focuses it
   document.querySelectorAll("[data-open-message]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       const form = document.getElementById("message");
@@ -61,8 +73,8 @@ const memberListings = byMember[m.slug] || [];
       setTimeout(() => (form.querySelector("input[name='name']") as HTMLInputElement | null)?.focus({ preventScroll: true }), 450);
     });
   });
-</script>
-<script>
+
+  // member message -> /api/intent-lead (routed to this member, team inbox cc'd)
   document.querySelectorAll("[data-member-form]").forEach((form) => {
     if (!(form instanceof HTMLFormElement)) return;
     form.addEventListener("submit", async (e) => {
@@ -101,32 +113,41 @@ const memberListings = byMember[m.slug] || [];
   });
 </script>
 <style>
-  .member { max-width: 900px; margin: 0 auto; padding: 36px 24px 72px; }
-  .member__back { display: inline-block; margin-bottom: 22px; color: var(--muted, #475467); font-size: .88rem; font-weight: 700; text-decoration: none; }
-  .member__back:hover { color: var(--accent, #2f6f73); }
-  .member__head { display: grid; grid-template-columns: 220px 1fr; gap: 30px; align-items: center; }
-  .member__head img, .member__initials { width: 220px; aspect-ratio: 4 / 5; border-radius: 14px; object-fit: cover; object-position: center 20%; background: color-mix(in srgb, var(--accent, #2f6f73) 12%, #fff); }
-  .member__initials { display: grid; place-items: center; background: color-mix(in srgb, var(--accent, #2f6f73) 14%, #fff); color: var(--accent, #2f6f73); font-size: 2.6rem; font-weight: 800; }
-  .member__eyebrow { margin: 0 0 8px; color: var(--accent, #2f6f73); font-size: .72rem; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
-  .member h1 { margin: 0; font-family: var(--f-display, Georgia, serif); font-size: clamp(1.8rem, 3.4vw, 2.6rem); line-height: 1.05; color: var(--ink, #101828); }
-  .member__title { margin: 8px 0 0; color: var(--muted, #475467); font-weight: 600; }
-  .member__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-  .member__btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 7px; background: var(--accent, #2f6f73); color: #fff; font-weight: 800; font-size: .9rem; text-decoration: none; }
-  .member__btn--ghost { background: #fff; color: var(--ink, #101828); border: 1px solid var(--line-warm, #d0d5dd); }
-  .member__bio { margin: 30px 0 0; max-width: 68ch; font-size: 1.02rem; line-height: 1.7; color: #2b3438; white-space: pre-line; }
-  .member__form { display: grid; gap: 12px; margin-top: 36px; padding: 22px; border: 1px solid var(--line-warm, #e3e6e8); border-radius: 14px; background: color-mix(in srgb, var(--accent, #2f6f73) 5%, #fff); }
-  .member__form h2 { margin: 0 0 4px; font-size: 1.15rem; color: var(--ink, #101828); }
-  .member__fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .member__form label { display: grid; gap: 5px; }
-  .member__form label > span { color: var(--muted, #475467); font-size: .82rem; }
-  .member__form em { font-style: normal; opacity: .7; }
-  .member__form input, .member__form textarea { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid #d0d5dd; border-radius: 7px; background: #fff; font: inherit; }
-  .member__form-actions { display: flex; align-items: center; gap: 12px; }
-  .member__form-actions button { padding: 10px 18px; border: 0; border-radius: 7px; background: var(--accent, #2f6f73); color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
-  .member__form-actions [role="status"] { color: var(--muted, #475467); font-size: .86rem; }
-  @media (max-width: 700px) {
-    .member__head { grid-template-columns: 1fr; }
-    .member__head img, .member__initials { width: 160px; }
-    .member__fields { grid-template-columns: 1fr; }
+  .mp { max-width: 1448px; margin: 0 auto; padding: 36px 24px 72px; }
+  .mp__back { display: inline-block; margin-bottom: 28px; color: var(--muted, #475467); font-size: .9rem; font-weight: 700; text-decoration: none; }
+  .mp__back:hover { color: var(--accent, #2f6f73); }
+
+  .mp__hero { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 56px; align-items: start; }
+  .mp__side { position: sticky; top: 110px; display: grid; gap: 14px; }
+  .mp__photo { display: block; width: 100%; aspect-ratio: 4 / 5; border-radius: 6px; object-fit: cover; object-position: center 20%; background: color-mix(in srgb, var(--accent, #2f6f73) 12%, #fff); }
+  .mp__initials { display: grid; place-items: center; color: var(--accent, #2f6f73); font-size: 3.2rem; font-weight: 800; }
+  .mp__actions { display: grid; gap: 10px; }
+  .mp__btn { display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 18px; border-radius: 6px; background: var(--accent, #2f6f73); color: #fff; font-weight: 800; font-size: .95rem; text-decoration: none; }
+  .mp__btn--ghost { border: 1px solid var(--line-warm, #d0d5dd); background: #fff; color: var(--ink, #101828); }
+
+  .mp__main { max-width: 720px; padding-top: 6px; }
+  .mp__role { margin: 0 0 28px; color: var(--muted, #475467); font-size: 1.02rem; font-weight: 600; }
+  .mp__bio { white-space: pre-line; font-size: 1.05rem; line-height: 1.8; color: #4b5550; }
+
+  .mp__form { display: grid; gap: 12px; max-width: 900px; margin-top: 56px; padding: 24px; border: 1px solid var(--line-warm, #e3e6e8); border-radius: 6px; background: color-mix(in srgb, var(--accent, #2f6f73) 5%, #fff); }
+  .mp__form h2 { margin: 0 0 4px; color: var(--ink, #101828); font-size: 1.15rem; }
+  .mp__fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .mp__form label { display: grid; gap: 5px; }
+  .mp__form label > span { color: var(--muted, #475467); font-size: .82rem; }
+  .mp__form em { font-style: normal; opacity: .7; }
+  .mp__form input, .mp__form textarea { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid #d0d5dd; border-radius: 6px; background: #fff; font: inherit; }
+  .mp__form-actions { display: flex; align-items: center; gap: 12px; }
+  .mp__form-actions button { padding: 10px 18px; border: 0; border-radius: 6px; background: var(--accent, #2f6f73); color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+  .mp__form-actions [role="status"] { color: var(--muted, #475467); font-size: .86rem; }
+
+  @media (max-width: 860px) {
+    .mp__hero { grid-template-columns: 1fr; gap: 24px; }
+    .mp__side { position: static; grid-template-columns: 160px minmax(0, 1fr); align-items: end; }
+    .mp__actions { align-self: end; }
+    .mp__fields { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 480px) {
+    .mp__side { grid-template-columns: 1fr; }
+    .mp__photo { max-width: 260px; }
   }
 </style>

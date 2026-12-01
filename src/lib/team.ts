@@ -52,6 +52,7 @@ export async function getMemberListings(site: any, members: TeamMember[]) {
   const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
   const markets = Array.isArray(site?.secondary_markets) ? site.secondary_markets.map((m: any) => tagCity(typeof m === "string" ? m : m?.city)) : [];
   const cities = new Set([tagCity(site?.primary_city || site?.city), ...markets].filter(Boolean));
+  members = await withAgentIds(sb, members);
   const byMember: Record<string, any[]> = {};
 
   await Promise.all(members.map(async (m) => {
@@ -71,4 +72,33 @@ export async function getMemberListings(site: any, members: TeamMember[]) {
   }
   all.sort((a, b) => new Date(b.listed_at || 0).getTime() - new Date(a.listed_at || 0).getTime());
   return { byMember, all };
+}
+// team-sales-v1: recent sales where a member was a listing agent (no prices - those stay out of public pages)
+export async function getMemberSales(members: TeamMember[], limit = 6) {
+  members = await withAgentIds(createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY), members);
+  const ids = [...new Set(members.map((m) => String(m.mls_agent_id || "").trim()).filter(Boolean))];
+  if (!ids.length) return [];
+  const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+  const { data, error } = await sb.from("sold_listings")
+    .select("mls_number, address, city, normalized_area, raw_area, normalized_type, beds, baths, sqft, sold_date, image_url")
+    .overlaps("agent_ids", ids)
+    .order("sold_date", { ascending: false })
+    .limit(limit);
+  if (error) { console.error("Team sales query failed:", error.message); return []; }
+  return data || [];
+}
+// agent-id-fallback-v1: the MLS agent ID wins; if it's missing, look it up from the agent's email in the listing data
+export async function agentIdFromEmail(sb: any, email: string) {
+  const e = String(email || "").trim().toLowerCase();
+  if (!e) return "";
+  const { data } = await sb.from("listing_rows").select("raw").contains("raw", { agents: [{ email: e }] }).limit(1);
+  const a = ((data?.[0]?.raw?.agents) || []).find((x: any) => String(x?.email || "").trim().toLowerCase() === e);
+  return String(a?.boardAgentId || "").trim();
+}
+async function withAgentIds(sb: any, members: TeamMember[]) {
+  return Promise.all(members.map(async (m) => {
+    if (String(m.mls_agent_id || "").trim() || !m.email) return m;
+    const id = await agentIdFromEmail(sb, m.email).catch(() => "");
+    return id ? { ...m, mls_agent_id: id } : m;
+  }));
 }
