@@ -85,18 +85,25 @@ async function cmaSalesFor(address: any): Promise<any[]> {
 }
 /** Smoothed median $/sqft for a sub-type: the latest month, plus any months asked for (YYYY-MM). */
 async function cmaIndex(subType: string, months: string[]) {
+  // cma-index-v2: sales-weighted trailing average so a thin month can't swing "today by index"
   const sb = db();
-  const recent = iso(new Date(Date.now() - 200 * DAY)).slice(0, 7) + "-01";
-  const [{ data: now }, { data: at }] = await Promise.all([
-    sb.from("cma_market_index").select("month, median_ppsf").eq("property_sub_type", subType).gte("month", recent).gte("sample_size", 20).order("month", { ascending: false }).limit(1),
-    months.length ? sb.from("cma_market_index").select("month, median_ppsf, sample_size").eq("property_sub_type", subType).in("month", [...new Set(months)].map((m) => m + "-01")) : Promise.resolve({ data: [] as any[] }),
-  ]);
-  const n0: any = now?.[0]; if (!n0 || !num(n0.median_ppsf)) return null;
-  const map = new Map<string, number>();
-  for (const r of (at || []) as any[]) if (num(r.median_ppsf) && Number(r.sample_size) >= 5) map.set(String(r.month).slice(0, 7), Number(r.median_ppsf));
-  return { now: Number(n0.median_ppsf), asOf: String(n0.month).slice(0, 7), at: (m: string) => map.get(m) ?? null };
-}
-/** Attach the full sale history (with today's index value of each sale) and fill gaps from cma_sales. */
+  const span = /detached/i.test(subType) ? 3 : 12;
+  const want = [...new Set(months)].filter(Boolean).sort();
+  const startM = want.length ? want[0] : iso(new Date(Date.now() - 400 * DAY)).slice(0, 7);
+  const sd = new Date(startM + "-01T00:00:00Z"); sd.setUTCMonth(sd.getUTCMonth() - span - 1);
+  const rows = await pageAll((a2, b2) => sb.from("cma_market_index").select("month, median_ppsf, sample_size").eq("property_sub_type", subType).gte("month", iso(sd).slice(0, 7) + "-01").order("month").range(a2, b2));
+  const pts = rows.map((r: any) => ({ m: String(r.month).slice(0, 7), v: Number(r.median_ppsf), n: Number(r.sample_size) || 0 })).filter((p: any) => p.v > 0 && p.n >= 1);
+  if (!pts.length) return null;
+  const mi = (m: string) => { const [y, mo] = m.split("-").map(Number); return y * 12 + mo - 1; };
+  const trail = (m: string) => { const c = mi(m); let sum = 0, w = 0; for (const p of pts) { const d = c - mi(p.m); if (d >= 0 && d < span) { sum += p.v * p.n; w += p.n; } } return w >= (span === 3 ? 10 : 15) ? sum / w : null; };
+  const thisMonth = iso(new Date()).slice(0, 7);
+  const done = pts.filter((p: any) => p.m < thisMonth);
+  if (!done.length) return null;
+  const asOf = done[done.length - 1].m, now = trail(asOf);
+  if (!now) return null;
+  const first = pts[0].m;
+  return { now, asOf, at: (m: string) => (m < first ? null : trail(m)) };
+}/** Attach the full sale history (with today's index value of each sale) and fill gaps from cma_sales. */
 async function addHistory(city: string, s: Subject | null): Promise<Subject | null> {
   if (!s || !s.address || !hasCmaSales(city)) return s;
   try {
@@ -274,7 +281,8 @@ async function loadIndex(city: string, family: Family) {
     if (pts.length < 6) continue;
     // 3-month centred average so one odd month doesn't swing an adjustment
     const sm = new Map<string, number>();
-    pts.forEach((p, i) => { const w = pts.slice(Math.max(0, i - 1), i + 2); sm.set(p.m, w.reduce((s, x) => s + x.v, 0) / w.length); });
+    const W = family === "condo" || family === "townhouse" ? 3 : 1; // cma-index-v2
+    pts.forEach((p, i) => { const w = pts.slice(Math.max(0, i - W), i + W + 1); sm.set(p.m, w.reduce((s, x) => s + x.v, 0) / w.length); });
     const last = pts.slice(-3).reduce((s, x) => s + x.v, 0) / Math.min(3, pts.length);
     const first = pts[0].m;
     return {
@@ -405,7 +413,15 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
   }
   // asOf (backtests): only sales before that date count, and recency is measured from it
   const asOfMs = opts.asOf ? new Date(opts.asOf + "T12:00:00Z").getTime() : 0;
-  const comps0 = (ctx.comps0 as any[]).filter((c) => c.mls !== str(s.mls) && (!opts.asOf || c.soldDate < opts.asOf))
+    // cma-selfcomp-v1: never use the home itself as a comp, even when its sale is under a different MLS number
+  const homeKey = (a: any) => {
+    const t = str(a).toLowerCase().replace(/#/g, " ").replace(/,/g, " ").split(/\s+/).filter(Boolean);
+    const nums: string[] = []; let name = "";
+    for (const w of t) { if (/^\d+[a-z]?$/.test(w) && !name) nums.push(w); else if (/^[a-z]/.test(w)) { name = w; break; } }
+    return nums.length && name ? nums.join("-") + "|" + name : "";
+  };
+  const selfKey = homeKey(s.address);
+  const sameHome = (c: any) => !!selfKey && homeKey(c.address) === selfKey;const comps0 = (ctx.comps0 as any[]).filter((c) => c.mls !== str(s.mls) && !sameHome(c) && (!opts.asOf || c.soldDate < opts.asOf))
     .map((c) => opts.asOf ? { ...c, days: Math.round((asOfMs - new Date(c.soldDate + "T12:00:00Z").getTime()) / DAY) } : c);
 
   // 5. Filter, widening until there are at least 5 comps
@@ -427,7 +443,45 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
     if (picked.length >= 5) break;
   }
   step = Math.min(step, STEPS.length - 1);
-
+  // cma-layout-v1: townhouse/condo comps prefer the same layout (one-level/patio vs multi-level vs upper unit) and the same complex
+  let lay: Map<string, any> | null = null;
+  let sRow: any = null;
+  if (fam !== "land" && hasCmaSales(city)) { // cma-view-v1: all types get view matching; layout stays townhouse/condo only
+    try {
+      const ids = [...new Set([str(s.mls), ...picked.map((c: any) => str(c.mls))].filter(Boolean))];
+      const { data: lr } = await sb.from("cma_sales").select("mls_no, building_style, levels_in_unit, garage_spaces, unit_number, complex_name, view").in("mls_no", ids);
+      lay = new Map((lr || []).map((r: any) => [str(r.mls_no), r]));
+      sRow = lay.get(str(s.mls)) || (s.address ? (await cmaSalesFor(s.address))[0] : null) || null;
+    } catch { lay = null; sRow = null; }
+  }
+  const layoutOf = (r: any) => {
+    if (!r) return null;
+    const st = str(r.building_style).toLowerCase();
+    const lv = Number(r.levels_in_unit) || 0, gar = Number(r.garage_spaces) || 0;
+    const unit = str(r.unit_number).replace(/\D/g, "");
+    if (/patio|rancher|bungalow/.test(st)) return "single";
+    if (lv >= 2) return "multi";
+    if (lv === 1 && gar === 0) return "upper"; // cma-layout-v2: one level, no garage = stacked / apartment-style
+    if (lv === 1) return "single";
+    return null;
+  };
+  const LAYOUT_LABEL: Record<string, string> = { single: "One-level / patio", multi: "Multi-level", upper: "One-level, no garage (stacked)" };
+  const sLay = lay && (fam === "townhouse" || fam === "condo") ? layoutOf(sRow) : null;
+  const sComplex = sRow ? str(sRow.complex_name).toLowerCase() : "";
+  if (lay && sLay) {
+    const have = new Set(picked.map((c: any) => str(c.mls)));
+    const cand = comps0.filter((c: any) => !have.has(str(c.mls)) && c.days <= 365 && c.family === fam && (!s.sqft || !c.sqft || Math.abs(c.sqft / s.sqft - 1) <= 0.3)
+      && (!(s.lat && s.lng && c.lat && c.lng) || km(s.lat, s.lng, c.lat, c.lng) <= 10));
+    if (cand.length) {
+      try {
+        const { data: lr2 } = await sb.from("cma_sales").select("mls_no, building_style, levels_in_unit, garage_spaces, unit_number, complex_name, view").in("mls_no", cand.map((c: any) => str(c.mls)).slice(0, 400));
+        for (const r of lr2 || []) lay.set(str(r.mls_no), r);
+        const d = (c: any) => (s.lat && s.lng && c.lat && c.lng ? km(s.lat, s.lng, c.lat, c.lng) : 99);
+        const extra = cand.filter((c: any) => layoutOf(lay!.get(str(c.mls))) === sLay).sort((x: any, y: any) => d(x) - d(y)).slice(0, 8).map((c: any) => ({ ...c, layoutExtra: true }));
+        picked = picked.concat(extra);
+      } catch {}
+    }
+  }
   // 6. Adjust and weight each comp
   const cap = (v: number, p: number) => clamp(v, -0.15 * p, 0.15 * p);
   const comps = picked.map((c) => {
@@ -435,19 +489,27 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
     adj.push({ label: c.timeFactor === 1 ? "Time (no index change)" : `Time: ${index?.ticker} index since ${c.soldDate.slice(0, 7)} (${c.timeFactor >= 1 ? "+" : ""}${((c.timeFactor - 1) * 100).toFixed(1)}%)`, amount: c.timePrice - c.soldPrice });
     if (fam !== "land" && s.sqft && c.sqft && s.sqft !== c.sqft) adj.push({ label: `Size: ${Math.round(s.sqft - c.sqft).toLocaleString("en-CA")} sq ft × $${Math.round(rates.sqft)}`, amount: cap((s.sqft - c.sqft) * rates.sqft, c.timePrice) });
     if (useLot && s.lot && c.lot && Math.abs(s.lot - c.lot) > 500) adj.push({ label: `Lot: ${Math.round(s.lot - c.lot).toLocaleString("en-CA")} sq ft × $${rates.lot.toFixed(2)}`, amount: cap((s.lot - c.lot) * rates.lot, c.timePrice) });
-    if (fam !== "land" && s.year && c.year && s.year !== c.year) adj.push({ label: `Age: built ${c.year} vs ${s.year} (${s.year - c.year > 0 ? "+" : ""}${s.year - c.year} yrs × $${Math.round(rates.year).toLocaleString("en-CA")})`, amount: cap((s.year - c.year) * rates.year, c.timePrice) });
+    if (fam !== "land" && s.year && c.year && s.year !== c.year) adj.push({ label: `Age: built ${c.year} vs ${s.year} (${s.year - c.year > 0 ? "+" : ""}${s.year - c.year} yrs × $${Math.round(rates.year).toLocaleString("en-CA")})`, amount: fam === "townhouse" || fam === "condo" ? clamp((s.year - c.year) * rates.year, -0.05 * c.timePrice, 0.05 * c.timePrice) : cap((s.year - c.year) * rates.year, c.timePrice) });
     const adjusted = c.soldPrice + adj.reduce((t, a) => t + a.amount, 0);
     const gross = adj.slice(1).reduce((t, a) => t + Math.abs(a.amount), 0) / c.soldPrice;
     const distKm = s.lat && s.lng && c.lat && c.lng ? km(s.lat, s.lng, c.lat, c.lng) : null;
     const flags: string[] = [];
     let w = Math.exp(-c.days / 120);
-    w *= distKm != null ? 1 / (1 + (distKm / 1.2) ** 2) : sameArea(c) ? 0.7 : 0.35;
+    const sameLay = !!(lay && sLay && layoutOf(lay.get(str(c.mls))) === sLay);
+    if (c.layoutExtra) flags.push("Same layout (searched wider)");
+    w *= distKm != null ? 1 / (1 + (distKm / (sameLay ? 4 : 1.2)) ** 2) : sameArea(c) ? 0.7 : 0.35;
     w *= fam !== "land" && s.sqft && c.sqft ? Math.exp(-Math.abs(Math.log(c.sqft / s.sqft)) / 0.12) : 0.6;
     w *= fam !== "land" ? (s.year && c.year ? Math.exp(-Math.abs(s.year - c.year) / 20) : 0.8) : 1;
     w *= useLot ? (s.lot && c.lot ? Math.exp(-Math.abs(Math.log(c.lot / s.lot)) / 0.6) : 0.85) : 1;
     w *= s.beds && c.beds ? (s.beds === c.beds ? 1 : 0.75) : 0.85;
     if (s.waterfront != null && c.waterfront != null && s.waterfront !== c.waterfront) { w *= 0.3; flags.push(c.waterfront ? "Waterfront (subject isn't)" : "Not waterfront (subject is)"); }
     if (c.family !== fam) { w *= 0.6; flags.push(`Different type (${c.type})`); }
+    if (lay) {
+      const r = lay.get(str(c.mls)), cl = layoutOf(r);
+      if (sLay && cl) { if (cl === sLay) w *= 1.6; else { w *= 0.5; flags.push(`Different layout (${LAYOUT_LABEL[cl]} vs ${LAYOUT_LABEL[sLay]})`); } }
+      if (sComplex && r && str(r.complex_name).toLowerCase() === sComplex) { w *= 1.5; flags.push("Same complex"); }
+      if (sRow && r) { const wv = (x: any) => /ocean|lake|river/i.test(str(x?.view)); const sv = wv(sRow), cv = wv(r); if (sv !== cv) { w *= 0.4; flags.push(cv ? "Water view (subject has none)" : "No water view (subject has one)"); } }
+    }
     if (gross > 0.25) { w *= 0.5; flags.push(`Heavy adjustments (${Math.round(gross * 100)}%)`); }
     w *= Math.exp(-gross / 0.25);
     return { ...c, distKm: distKm == null ? null : Math.round(distKm * 10) / 10, adjustments: adj, adjusted: Math.round(adjusted), gross: Math.round(gross * 1000) / 10, weight: w, flags };
