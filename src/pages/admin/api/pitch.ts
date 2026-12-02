@@ -156,6 +156,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const key = keysFor(email, null)[0];
       await sb.from("crm_people").upsert({ site_id: siteId, person_key: key, display_name: name, email, manual: true, consent_express_on: new Date().toISOString().slice(0, 10), ...(soldMode ? {} : { listing_mls: mls, is_seller: true }), updated_at: new Date().toISOString() }, { onConflict: "site_id,person_key" });
       const crmUrl = `https://${si.domain}/crm-demo?t=${encodeURIComponent(signCrmDemo({ s: siteId, k: key, e: email, u: si.site.agent_id, x: Date.now() + 30 * 864e5 }))}`;
+      // pitch-cma-link-v1: "Open your valuation" opens the CMA inside their own demo admin (same comps unticked);
+      // sold-home pitches keep the report page, since the blind valuation only lives there
+      const valuationUrl = soldMode ? reportUrl : `${crmUrl}&next=cma&mls=${encodeURIComponent(mls)}${skip.size ? `&skip=${encodeURIComponent(Array.from(skip).join(","))}` : ""}`;
 
       // pitch-all-links-v1: every "behind the scenes" feature links into their demo (the admin ones through the CRM demo sign-in)
       const featureLinks: Record<string, string> = {
@@ -178,8 +181,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
       let gap = "";
       if (listPrice) { const g = listPrice / withCond - 1; gap = Math.abs(g) < 0.02 ? `That's right in line with your ${money(listPrice)}.` : g < 0 ? `Your ${money(listPrice)} sits just under that.` : `That puts your ${money(listPrice)} about ${Math.round(g * 100)}% above where the comps land.`; }
       const valueLine = read
-        ? `Comps alone put it around ${k(base)}. Then click "Let AI check the condition" at the top. The AI reviews your listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${gap} Curious whether that matches your read.`
-        : `Comps alone put it around ${k(base)}. Click "Let AI check the condition" at the top and the AI reviews your listing photos and write-up to adjust for condition. ${gap} Curious whether that matches your read.`;
+        ? `Comps alone put it around ${k(base)}. Then click "Read the photos & description" under Condition. The AI reviews your listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${gap} Curious whether that matches your read.`
+        : `Comps alone put it around ${k(base)}. Click "Read the photos & description" under Condition and the AI reviews your listing photos and write-up to adjust for condition. ${gap} Curious whether that matches your read.`;
       const pw = env("DEMO_ACCESS_CODE");
       const soldWhen = sold?.date ? new Date(sold.date + "T12:00:00").toLocaleDateString("en-CA", { month: "long", year: "numeric" }) : "";
       let soldLine = "";
@@ -196,7 +199,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 ${intro}
 
-${reportUrl}
+${valuationUrl}
 
 ${(soldMode ? soldValue : valueLine).replace(/\s+/g, " ").trim()}
 
@@ -221,7 +224,7 @@ ${crmUrl}
 It's all still in beta while I wait on VIREB approval and finish the company setup, so it's private for now (hence the password). That's why your honest take matters so much right now, especially on the numbers.
 
 Chris`;
-      return json({ ok: true, to: email, subject, body, links: featureLinks, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
+      return json({ ok: true, to: email, subject, body, links: featureLinks, valuationUrl, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
     if (b.action === "send" || b.action === "preview") {
@@ -259,7 +262,7 @@ Chris`;
       if (b.links && typeof b.links === "object") for (const [lk, lu] of Object.entries(b.links)) if (typeof lu === "string" && /^https:\/\//.test(lu) && String(lk).length <= 40) fl[String(lk)] = lu;
       const linked = (t: string) => t.replace(/^• ([^:\n]{2,40}):/gm, (m0, l) => (fl[l] ? `• [${l}](${fl[l]}):` : m0));
       text = linked(text);
-      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, (_m, l, u) => { mdLinks.push(`<a href="${u}" style="color:#1f6b60">${l}</a>`); return `\u0001${mdLinks.length - 1}\u0001`; }).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\//.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>").replace(/\u0001(\d+)\u0001/g, (_m, i) => mdLinks[Number(i)] || "")}</div>`;
+      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, (_m, l, u) => { mdLinks.push(`<a href="${u}" style="color:#1f6b60">${l}</a>`); return `\u0001${mdLinks.length - 1}\u0001`; }).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\/|next=cma/.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>").replace(/\u0001(\d+)\u0001/g, (_m, i) => mdLinks[Number(i)] || "")}</div>`;
       const plainText = text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)");
       if (b.action === "preview") return json({ ok: true, html, from });
       const r = await fetch("https://api.resend.com/emails", {

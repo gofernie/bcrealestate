@@ -37,6 +37,11 @@ export const GET: APIRoute = async ({ url, cookies, redirect }) => {
   if (code) cookies.set("demo_access", code, { path: "/", httpOnly: true, sameSite: "lax", secure, maxAge: 2592000 }); // the link stands in for the site password
   // pitch-all-links-v1: the pitch email's feature links land on that screen of their own demo
   const NEXT: Record<string, string> = { sessions: "/admin/intent-sessions", shortlists: "/shortlists", social: "/admin/social" };
+  if (url.searchParams.get("next") === "cma") { // pitch-cma-link-v1
+    const m = String(url.searchParams.get("mls") || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
+    const sk = String(url.searchParams.get("skip") || "").replace(/[^A-Za-z0-9,]/g, "").slice(0, 400);
+    return redirect(`/admin/cma?site_id=${encodeURIComponent(demo.s)}${m ? `&mls=${m}` : ""}${sk ? `&skip=${sk}` : ""}`, 303);
+  }
   const nx = NEXT[String(url.searchParams.get("next") || "")];
   if (nx) return redirect(`${nx}?site_id=${encodeURIComponent(demo.s)}`, 303);
   return redirect(`/admin/person?site_id=${encodeURIComponent(demo.s)}&key=${encodeURIComponent(demo.k)}`, 303);
