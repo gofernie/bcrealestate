@@ -1,0 +1,51 @@
+---
+// section-kit-v1: for a signed-in agent, every chart/section on the market intel page gets a "✦ Make content" button.
+// Click = snapshot the section as an image (html-to-image, loaded only for agents), keep its on-screen text as the facts,
+// and open /admin/section-kit to turn it into an email, square ad or page with the agent's own words.
+---
+<style is:global>
+  .sk-host { position: relative; }
+  .sk-btn { position: absolute; z-index: 20; top: 10px; right: 10px; display: inline-flex; align-items: center; gap: .3em; padding: .4em .75em; border: 0; border-radius: 999px; background: rgba(18,32,43,.9); color: #fff; font: 600 12px/1.1 system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.22); opacity: .85; }
+  .sk-btn:hover { opacity: 1; background: var(--accent, #2f6f73); }
+  .sk-btn[disabled] { opacity: .6; cursor: wait; }
+</style>
+<script>
+  (async () => {
+    if (!/(^|;\s*)sb-[^=]*-auth-token/.test(document.cookie)) return;
+    const qs = new URLSearchParams(location.search);
+    const city = location.pathname.split("/").filter(Boolean)[0] || "";
+    let siteId = "";
+    try {
+      const r = await fetch(`/api/admin/trend-stats?probe=1&city=${encodeURIComponent(city)}&siteDomain=${encodeURIComponent(qs.get("siteDomain") || "")}`, { cache: "no-store" });
+      const j = await r.json(); if (!j.agent) return; siteId = j.siteId || "";
+    } catch { return; }
+    const SEL = ".snapshot-grid, [data-pulse-lead], .market-section, [data-ms]";
+    const titleOf = (el: HTMLElement) => (el.querySelector("h2, h3")?.textContent || el.querySelector(".eyebrow, .ms-eyebrow")?.textContent || "Market snapshot").replace(/\s+/g, " ").trim().slice(0, 90);
+    document.querySelectorAll<HTMLElement>(SEL).forEach((el) => {
+      if (el.closest("[data-market-ticker]") || el.querySelector(":scope > .sk-btn")) return;
+      el.classList.add("sk-host");
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "sk-btn"; b.textContent = "✦ Make content";
+      b.addEventListener("click", async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const w = window.open("about:blank", "_blank");
+        b.disabled = true; b.textContent = "Capturing…";
+        try {
+          // @ts-ignore remote ESM, only loaded for agents
+          const h2i: any = await import(/* @vite-ignore */ "https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/+esm");
+          const blob: Blob = await h2i.toBlob(el, { pixelRatio: 2, backgroundColor: "#ffffff", cacheBust: true, filter: (n: any) => !(n?.classList && n.classList.contains("sk-btn")) });
+          const fd = new FormData(); fd.append("file", new File([blob], "section.png", { type: "image/png" })); fd.append("site_id", siteId);
+          const up = await fetch("/api/admin/social-video-photo", { method: "POST", body: fd }); const uj = await up.json();
+          if (!up.ok || !uj.url) throw new Error(uj.error || "Upload failed");
+          const id = Math.random().toString(36).slice(2, 10);
+          const facts = (el.innerText || "").replace(/✦ Make content|Capturing…/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 3000);
+          localStorage.setItem(`sk:${id}`, JSON.stringify({ img: uj.url, w: el.offsetWidth, h: el.offsetHeight, title: titleOf(el), facts, city, page: location.origin + location.pathname, at: Date.now() }));
+          const u = `/admin/section-kit?id=${id}&site_id=${encodeURIComponent(siteId)}`;
+          if (w) w.location.href = u; else window.open(u, "_blank");
+        } catch (err: any) { if (w) w.close(); alert("Couldn't capture this section: " + (err?.message || err)); }
+        b.disabled = false; b.textContent = "✦ Make content";
+      });
+      el.appendChild(b);
+    });
+  })();
+</script>

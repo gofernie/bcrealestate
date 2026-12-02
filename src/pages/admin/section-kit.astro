@@ -1,0 +1,230 @@
+---
+// section-kit-v1: turn a snapshot of any market-intel section into an email, square ad or draft page, led by the agent's voice.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { getBranding } from "../../lib/socialInfo";
+export const prerender = false;
+
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+Astro.response.headers.set("Cache-Control", "no-store"); Astro.response.headers.set("Netlify-CDN-Cache-Control", "no-store");
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const qs = Astro.url.searchParams;
+const allowed = await allowedSiteIds(sb, me);
+let siteId = String(qs.get("site_id") || "");
+if (!/^[0-9a-f-]{36}$/i.test(siteId) || (allowed && !allowed.includes(siteId))) siteId = allowed?.[0] && allowed[0] !== "00000000-0000-0000-0000-000000000000" ? allowed[0] : "";
+const brand = await getBranding(sb, siteId);
+
+let made: any = null, pageErr = "";
+if (Astro.request.method === "POST" && siteId) {
+  const fd = await Astro.request.formData();
+  const title = String(fd.get("title") || "").trim().slice(0, 120) || "Market note";
+  const city = String(fd.get("city") || "").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 60);
+  const md = String(fd.get("md") || "").slice(0, 20000);
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "market-note";
+  let slug = base;
+  for (let i = 2; i < 50; i++) { const { data: ex } = await sb.from("guide_pages").select("id").eq("site_id", siteId).eq("city", city).eq("slug", slug).limit(1); if (!ex?.length) break; slug = `${base}-${i}`; }
+  const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+  const { data, error } = await sb.from("guide_pages").insert({ site_id: siteId, city, slug, title, status: "draft", template: "custom", eyebrow: `${cityLabel} market note`, seo_title: title.slice(0, 70), meta_description: String(fd.get("desc") || "").slice(0, 160), neighbourhood_copy: md }).select("id, slug, city").single();
+  if (error || !data) pageErr = error?.message || "Could not create the page"; else made = data;
+}
+const madeJson = made ? JSON.stringify({ id: made.id, view: `/${made.city}/guides/${made.slug}${brand.domain ? `?siteDomain=${brand.domain}` : ""}`, edit: `/admin/guide-pages/${made.id}/edit`, promote: `/admin/social?site_id=${siteId}&pick=guide:${made.id}` }) : "";
+const B = JSON.stringify({ name: brand.name || "", agentLine: brand.agentLine || "", domain: brand.domain || "", accent: brand.accent || "#2f6f73", siteId });
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><title>Make content · market section</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style is:global>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f5f7f8; color: #17232c; }
+    .tr { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+    h1 { font-size: 1.45rem; margin: 0 0 .3rem; } .sub { color: #5d6b76; margin: 0 0 1rem; }
+    .snap { width: 100%; border: 1px solid #e3e8eb; border-radius: 12px; background: #fff; display: block; max-height: 420px; object-fit: contain; }
+    .box, .tr-card { background: #fff; border: 1px solid #e3e8eb; border-radius: 14px; padding: 1.1rem 1.25rem 1.25rem; margin-bottom: 1.25rem; }
+    .box h2, .tr-card h2 { margin: 0 0 .5rem; font-size: 1.1rem; } h2 small, label em { font-weight: 400; color: #7a868f; font-style: normal; }
+    label { display: block; font-size: .85rem; font-weight: 600; color: #33414b; margin: .8rem 0 .3rem; }
+    textarea, input[type=text] { width: 100%; box-sizing: border-box; font: inherit; border: 1px solid #d5dde1; border-radius: 9px; padding: .55rem .7rem; resize: vertical; }
+    .tabs { display: flex; gap: .4rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .tabs a { padding: .5rem .9rem; border-radius: 999px; background: #fff; border: 1px solid #dfe5e8; color: #17232c; text-decoration: none; font-weight: 600; }
+    .tabs a.on { background: #17232c; color: #fff; border-color: #17232c; }
+    .tr-card { display: none; } .tr-card.on { display: block; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; align-items: center; }
+    .btn { all: unset; cursor: pointer; background: #17232c; color: #fff; padding: .55rem .95rem; border-radius: 9px; font-weight: 600; }
+    .btn.ghost { background: #fff; color: #17232c; border: 1px solid #cfd8dc; } .btn[disabled] { opacity: .5; pointer-events: none; }
+    .note { font-size: .8rem; color: #6b7682; margin: .6rem 0 0; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .grid textarea[data-body] { min-height: 520px; }
+    .canvas { width: 100%; height: auto; border-radius: 10px; border: 1px solid #e3e8eb; }
+    .mail { border: 1px solid #dfe5e8; border-radius: 12px; overflow: hidden; background: #fff; }
+    .mail-head { background: #f3f6f7; padding: .7rem 1rem; font-size: .85rem; border-bottom: 1px solid #e3e8eb; } .mail-head span { display: inline-block; width: 58px; color: #7a868f; }
+    .mail-body { padding: 1.3rem 1.4rem 1.5rem; font-family: Georgia, serif; font-size: 15px; line-height: 1.6; max-height: 520px; overflow: auto; }
+    .mail-body p { margin: 0 0 1em; } .mail-body img { display: block; width: 100%; border-radius: 8px; border: 1px solid #e3e8eb; margin: .2em 0 1.1em; }
+    .mail-body .cta { display: inline-block; background: var(--acc, #2f6f73); color: #fff; text-decoration: none; padding: .6em 1.1em; border-radius: 8px; font-family: "DM Sans", sans-serif; font-weight: 600; font-size: 14px; }
+    .err { background: #fff4f2; border: 1px solid #f3c7bf; padding: 1rem; border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <AdminSidebar active="social" siteId={siteId} />
+  <main class="tr">
+    <div class="err" data-missing hidden>This snapshot isn't in this browser any more. Go back to the market page and click ✦ Make content again.</div>
+    <div data-app hidden>
+      <h1 data-title>Market section</h1>
+      <p class="sub" data-sub></p>
+      <img class="snap" data-snap alt="Snapshot of the section" />
+      <section class="box" style="margin-top:1.25rem">
+        <h2>Your take <small>(what makes it yours)</small></h2>
+        <label>What have you noticed? <em>e.g. "Sellers are finally pricing to the market."</em></label><textarea data-voice="obs" rows="2"></textarea>
+        <label>Why do you think that is?</label><textarea data-voice="why" rows="2"></textarea>
+        <label>A quick example from your own work <em>(no addresses or client names)</em></label><textarea data-voice="example" rows="2"></textarea>
+        <label>Your advice for buyers or sellers right now</label><textarea data-voice="advice" rows="2"></textarea>
+        <div class="row"><button class="btn" data-polish>✨ Polish my words</button><button class="btn ghost" data-draft>✨ Write the email and post</button><span class="note" data-msg style="margin:0"></span></div>
+      </section>
+      <nav class="tabs">{[["email", "✉ Email"], ["ad", "▢ Square ad"], ["page", "📄 Page"]].map(([k, t], i) => <a href="#" data-tab={k} class={i === 0 ? "on" : ""}>{t}</a>)}</nav>
+      <section class="tr-card on" data-card="email">
+        <label>Subject</label><input type="text" data-subject />
+        <div class="grid">
+          <div><label>Body <small>({"{first_name}"} fills from the contact; [image] is the section snapshot)</small></label><textarea data-body></textarea></div>
+          <div><label>Preview <small>(sample name "Sarah")</small></label><div class="mail"><div class="mail-head"><div><span>From</span> <b data-from></b></div><div><span>Subject</span> <b data-pv-subject></b></div></div><div class="mail-body" data-pv-body></div></div></div>
+        </div>
+        <div class="row"><input type="text" data-save-name style="flex:1;min-width:220px" /><button class="btn" data-save>Save email</button><button class="btn ghost" data-copy="body">Copy body</button></div>
+        <p class="note" data-save-msg>Saves to your CRM Plans as a one-email plan (review before each send).</p>
+      </section>
+      <section class="tr-card" data-card="ad">
+        <div class="grid">
+          <canvas class="canvas" data-ad width="1080" height="1080"></canvas>
+          <div><label>Caption</label><textarea data-caption rows="8"></textarea>
+            <div class="row"><button class="btn" data-copy="caption">Copy caption</button><button class="btn ghost" data-dl>Download PNG</button></div></div>
+        </div>
+      </section>
+      <section class="tr-card" data-card="page">
+        <div data-made hidden><p><strong>Draft created.</strong></p><div class="row"><a class="btn" data-made-edit>Edit page</a><a class="btn ghost" data-made-view target="_blank">Preview</a><a class="btn ghost" data-made-ad>▢ Promote: square ad</a><a class="btn ghost" data-made-vid>▶ Promote: video</a></div></div>
+        <form method="post" data-page-form>
+          <label>Page title</label><input type="text" name="title" data-page-title />
+          <input type="hidden" name="city" data-page-city /><input type="hidden" name="md" data-page-md /><input type="hidden" name="desc" data-page-desc />
+          <p class="note">Creates a <strong>draft</strong> page: your observation, the snapshot image, the key numbers, your why/example/advice, and a link to the live market page.</p>
+          {pageErr && <p class="err">{pageErr}</p>}
+          <div class="row"><button class="btn" type="submit">Create draft page</button></div>
+        </form>
+      </section>
+    </div>
+    <script type="application/json" is:inline id="sk-brand" set:html={B}></script>
+    <script type="application/json" is:inline id="sk-made" set:html={madeJson}></script>
+  </main>
+  <script>
+    const id = new URLSearchParams(location.search).get("id") || "";
+    const B = JSON.parse(document.getElementById("sk-brand")!.textContent || "{}");
+    let S: any = null; try { S = JSON.parse(localStorage.getItem(`sk:${id}`) || "null"); } catch {}
+    const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+    const end = (t: string) => (t && !/[.!?]$/.test(t) ? t + "." : t);
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    if (!S) { $("[data-missing]")!.hidden = false; }
+    else {
+      $("[data-app]")!.hidden = false;
+      const cityLabel = String(S.city || "").replace(/-/g, " ").replace(/\b\w/g, (m: string) => m.toUpperCase());
+      $("[data-title]")!.textContent = S.title; $("[data-sub]")!.textContent = `${cityLabel} market page · snapshot ${new Date(S.at).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" })}`;
+      $<HTMLImageElement>("[data-snap]")!.src = S.img; $("[data-from]")!.textContent = B.name || B.domain;
+      const liveUrl = B.domain ? `https://${B.domain}/${S.city}/market-intelligence` : S.page;
+      const AI: any = { subject: `${cityLabel}: ${S.title}`, lead: "", caption: "", pageTitle: `${cityLabel} market note: ${S.title}` };
+      const V = () => Object.fromEntries([...document.querySelectorAll<HTMLTextAreaElement>("[data-voice]")].map((t) => [t.dataset.voice!, t.value.trim()]));
+      const vkey = `sk-voice:${S.city}`;
+      try { const sv = JSON.parse(localStorage.getItem(vkey) || "null"); if (sv) document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => (t.value = sv[t.dataset.voice!] || "")); } catch {}
+      const bodyEl = $<HTMLTextAreaElement>("[data-body]")!, subjEl = $<HTMLInputElement>("[data-subject]")!;
+      let touched = false; bodyEl.addEventListener("input", () => { touched = true; preview(); }); subjEl.addEventListener("input", () => { touched = true; preview(); });
+      function compose() {
+        const v: any = V();
+        if (!touched) {
+          subjEl.value = AI.subject;
+          const L = ["Hi {first_name},", ""];
+          if (v.obs) L.push(`${end(v.obs)} Here's what the numbers show.`, "");
+          L.push(AI.lead || `A quick look at ${S.title.toLowerCase()} in ${cityLabel}.`, "", "[image]", "");
+          if (v.why) L.push(end(v.why), ""); if (v.example) L.push(end(v.example), ""); if (v.advice) L.push(end(v.advice), "");
+          L.push(`See the live numbers: ${liveUrl}`, "", B.name || "", "", "Statistical estimates from MLS® data, not an appraisal.");
+          bodyEl.value = L.join("\n");
+        }
+        $<HTMLTextAreaElement>("[data-caption]")!.value = AI.caption || [v.obs ? end(v.obs) : "", `${S.title} in ${cityLabel}.`, "Link in bio."].filter(Boolean).join(" ");
+        $<HTMLInputElement>("[data-page-title]")!.value ||= AI.pageTitle;
+        if (!$<HTMLInputElement>("[data-save-name]")!.value) $<HTMLInputElement>("[data-save-name]")!.value = `Market: ${S.title}`;
+        preview(); drawAd();
+      }
+      function preview() {
+        $("[data-pv-subject]")!.textContent = subjEl.value; const pv = $("[data-pv-body]")!; pv.style.setProperty("--acc", B.accent);
+        pv.innerHTML = bodyEl.value.replace(/\{first_name\}/g, "Sarah").split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean).map((b) => {
+          if (b === "[image]") return `<img src="${esc(S.img)}" alt="">`;
+          const cta = b.match(/^(See the live numbers):\s*(https?:\/\/\S+)$/i); if (cta) return `<p><a class="cta" href="${cta[2]}" target="_blank">${cta[1]} →</a></p>`;
+          return `<p>${esc(b).replace(/\n/g, "<br>")}</p>`;
+        }).join("");
+      }
+      // square ad: snapshot fitted into a branded square
+      const adImg = new Image(); adImg.crossOrigin = "anonymous"; adImg.onload = () => drawAd(); adImg.src = S.img;
+      function drawAd() {
+        const cv = $<HTMLCanvasElement>("[data-ad]"); if (!cv) return; const g = cv.getContext("2d")!; const W = 1080, H = 1080;
+        g.fillStyle = "#f5f7f8"; g.fillRect(0, 0, W, H); g.fillStyle = B.accent; g.fillRect(0, 0, W, 14);
+        g.fillStyle = "#5d6b76"; g.font = '700 30px "DM Sans", sans-serif'; g.fillText(`${cityLabel.toUpperCase()} MARKET`, 60, 90);
+        g.fillStyle = "#17232c"; g.font = '800 54px "DM Sans", sans-serif'; g.fillText(S.title.slice(0, 32), 60, 160);
+        if (adImg.complete && adImg.naturalWidth) {
+          const bx = 40, by = 200, bw = W - 80, bh = H - 200 - 130, s = Math.min(bw / adImg.naturalWidth, bh / adImg.naturalHeight);
+          const w = adImg.naturalWidth * s, h = adImg.naturalHeight * s; g.fillStyle = "#fff"; g.fillRect(bx, by, bw, bh);
+          g.drawImage(adImg, bx + (bw - w) / 2, by + (bh - h) / 2, w, h);
+        }
+        g.fillStyle = B.accent; g.fillRect(0, H - 100, W, 100); g.fillStyle = "#fff"; g.font = '700 32px "DM Sans", sans-serif'; g.fillText(B.name || B.domain, 60, H - 40);
+        g.textAlign = "right"; g.font = '500 28px "DM Sans", sans-serif'; g.fillText(B.domain, W - 60, H - 40); g.textAlign = "left";
+      }
+      $("[data-dl]")!.addEventListener("click", () => { try { const a = document.createElement("a"); a.download = `${S.city}-market-square.png`; a.href = $<HTMLCanvasElement>("[data-ad]")!.toDataURL("image/png"); a.click(); } catch { alert("Download blocked by the image host. Screenshot the preview instead."); } });
+      // tabs + copy
+      document.querySelectorAll<HTMLElement>("[data-tab]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === a)); document.querySelectorAll<HTMLElement>("[data-card]").forEach((c) => c.classList.toggle("on", c.dataset.card === a.dataset.tab)); }));
+      document.querySelectorAll<HTMLElement>("[data-copy]").forEach((b) => b.addEventListener("click", async () => { const el = $<HTMLTextAreaElement>(`[data-${b.dataset.copy}]`); if (!el) return; await navigator.clipboard.writeText(el.value); const t = b.textContent; b.textContent = "Copied ✓"; setTimeout(() => (b.textContent = t), 1400); }));
+      // voice: polish + AI draft
+      const msg = $("[data-msg]")!;
+      document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => t.addEventListener("input", () => { try { localStorage.setItem(vkey, JSON.stringify(V())); } catch {} compose(); }));
+      $("[data-polish]")!.addEventListener("click", async (e) => {
+        const b = e.currentTarget as HTMLButtonElement; const v: any = V(); if (!v.obs) { msg.textContent = "Answer the first question first."; return; }
+        b.disabled = true; msg.textContent = "Polishing…";
+        try { const r = await fetch("/api/admin/trend-polish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...v, topic: S.title, city: cityLabel, site_id: B.siteId }) }); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error);
+          document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => (t.value = j[t.dataset.voice!] || "")); try { localStorage.setItem(vkey, JSON.stringify(V())); } catch {} touched = false; compose(); msg.textContent = "Done."; } catch (er: any) { msg.textContent = String(er.message || er); }
+        b.disabled = false;
+      });
+      $("[data-draft]")!.addEventListener("click", async (e) => {
+        const b = e.currentTarget as HTMLButtonElement; b.disabled = true; msg.textContent = "Writing…";
+        try { const r = await fetch("/api/admin/section-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: S.title, facts: S.facts, city: cityLabel, voice: V(), site_id: B.siteId }) }); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error);
+          Object.assign(AI, j); $<HTMLInputElement>("[data-page-title]")!.value = j.pageTitle || $<HTMLInputElement>("[data-page-title]")!.value; touched = false; compose(); msg.textContent = "Drafted from the numbers on screen. Check them before sending."; } catch (er: any) { msg.textContent = String(er.message || er); }
+        b.disabled = false;
+      });
+      // save email as a one-step CRM plan
+      $("[data-save]")!.addEventListener("click", async (e) => {
+        const b = e.currentTarget as HTMLButtonElement, sm = $("[data-save-msg]")!;
+        if (!B.siteId) { sm.textContent = "No site to save to."; return; }
+        b.disabled = true; sm.textContent = "Saving…";
+        try {
+          const body = bodyEl.value.replace(/^\[image\]$/m, `[image: ${S.img}]`);
+          const r = await fetch("/admin/api/plans", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "plan_save", site_id: B.siteId, id: S.planId || "", name: $<HTMLInputElement>("[data-save-name]")!.value || subjEl.value, description: `Made from the ${cityLabel} market page: ${S.title}`, pause_on_reply: true, steps: [{ day_offset: 0, subject: subjEl.value, body, mode: "review" }] }) });
+          const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || `Error ${r.status}`);
+          S.planId = j.id; try { localStorage.setItem(`sk:${id}`, JSON.stringify(S)); } catch {}
+          sm.innerHTML = `Saved ✓ <a href="/admin/plans?site_id=${B.siteId}" target="_blank">Open in Plans</a>`; b.textContent = "Update saved email";
+        } catch (er: any) { sm.textContent = String(er.message || er); }
+        b.disabled = false;
+      });
+      // page: build markdown on submit
+      $("[data-page-form]")!.addEventListener("submit", () => {
+        const v: any = V();
+        const md = [
+          v.obs ? `${end(v.obs)} Here's what the numbers show.` : `A look at ${S.title.toLowerCase()} in ${cityLabel}.`, "",
+          `![${S.title}](${S.img})`, "",
+          AI.lead ? `## What the numbers show\n\n${AI.lead}` : "", "",
+          (v.why || v.example) ? `## What I'm seeing\n\n${[v.why, v.example].filter(Boolean).map(end).join("\n\n")}` : "", "",
+          v.advice ? `## My advice\n\n${end(v.advice)}` : "", "",
+          `> Snapshot from ${new Date(S.at).toLocaleDateString("en-CA", { month: "long", day: "numeric", year: "numeric" })}. Statistical estimates from MLS® data, not an appraisal.`, "",
+          `[See today's live ${cityLabel} market →](/${S.city}/market-intelligence)`,
+        ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
+        $<HTMLInputElement>("[data-page-md]")!.value = md; $<HTMLInputElement>("[data-page-city]")!.value = S.city;
+        $<HTMLInputElement>("[data-page-desc]")!.value = `${S.title} in ${cityLabel}: what the latest numbers show, with a local agent's take.`;
+      });
+      const made = (document.getElementById("sk-made")!.textContent || "").trim();
+      if (made) { const m = JSON.parse(made); $("[data-made]")!.hidden = false; $<HTMLAnchorElement>("[data-made-edit]")!.href = m.edit; $<HTMLAnchorElement>("[data-made-view]")!.href = m.view; $<HTMLAnchorElement>("[data-made-ad]")!.href = m.promote + "&mode=post"; $<HTMLAnchorElement>("[data-made-vid]")!.href = m.promote + "&mode=video"; document.querySelector<HTMLElement>('[data-tab="page"]')!.click(); }
+      (async () => { try { await document.fonts.load('700 40px "DM Sans"'); } catch {} compose(); })();
+    }
+  </script>
+</body>
+</html>

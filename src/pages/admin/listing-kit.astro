@@ -51,7 +51,27 @@ const brokerage = String(L?.listing_brokerage || "").trim();
 const courtesy = relation === "office" && brokerage ? `Listing courtesy of ${brokerage}.` : "";
 
 const subject = err ? "" : `${banner}: ${address}${where ? `, ${where}` : ""}`;
+// listing-chart-v1: market indexes this home belongs to (its type, its area, the whole town) for an optional email chart
+const chartOpts: { ticker: string; label: string }[] = [];
+if (!err) {
+  const cityKeys = Array.from(new Set([city, city.replace(/-/g, " ")]));
+  const { data: comps } = await sb.from("market_indexes").select("ticker, name, city").is("parent_ticker", null).is("prop_type", null).is("area_slug", null).in("city", cityKeys).limit(1);
+  const comp: any = comps?.[0];
+  if (comp) {
+    const { data: kids } = await sb.from("market_indexes").select("ticker, name, area_slug, prop_type").eq("parent_ticker", comp.ticker);
+    const t = String(L?.normalized_type || L?.property_type || "").toLowerCase();
+    const sfx = /mobile|manufactured/.test(t) ? "MOB" : /condo|apartment/.test(t) ? "CON" : /town|row/.test(t) ? "TWN" : /land|lot/.test(t) ? "LND" : /house|single|detached/.test(t) ? "SFH" : "";
+    const typeKid = sfx ? (kids || []).find((k: any) => String(k.ticker).split(".")[1]?.replace(/\d+$/, "") === sfx && !k.area_slug) : null;
+    const areaKey = tag(L?.normalized_area || L?.area || "");
+    const areaKid = areaKey ? (kids || []).find((k: any) => k.area_slug && (tag(k.area_slug) === areaKey || tag(k.name) === areaKey)) : null;
+    const TYPE: Record<string, string> = { SFH: "houses", CON: "condos", TWN: "townhomes", MOB: "mobile homes", LND: "lots and land" };
+    if (typeKid) chartOpts.push({ ticker: typeKid.ticker, label: `${cityLabel} ${TYPE[sfx]}` });
+    if (areaKid) chartOpts.push({ ticker: areaKid.ticker, label: `${areaKid.name} homes` });
+    chartOpts.push({ ticker: comp.ticker, label: `${cityLabel} homes` });
+  }
+}
 const payload = err ? "{}" : JSON.stringify({
+  chartOpts,
   id: String(L.id), mls, office: relation === "office", banner, address, where, price: money(price), facts, photos, url: listingUrl, courtesy,
   accent: brand.accent || "#2f6f73", agent: brand.name || "", agentLine: brand.agentLine || "", domain: brand.domain || "", topic: `${address}, ${where}`,
   email: { intro: `${banner} in ${where || cityLabel}: ${address}.`, facts: [money(price), facts].filter(Boolean).join(" · "), cta: `See the photos and details: ${listingUrl}`, sign: brand.name || "" },
@@ -142,6 +162,19 @@ const videoHref = `/admin/social?site_id=${siteId}&mode=video&listing=${encodeUR
         <section class={`tr-card${make === "email" ? " on" : ""}`} data-card="email">
           <h2>Email</h2>
           <label>Subject</label><input data-subject value={subject} />
+          {chartOpts.length > 0 && (
+            <div class="tr-row" style="margin-top:.9rem">
+              <label style="margin:0;display:flex;gap:.45rem;align-items:center"><input type="checkbox" data-chart-on checked style="width:auto" /> Add a market chart</label>
+              <select data-chart-ticker style="font:inherit;border:1px solid #d5dde1;border-radius:9px;padding:.4rem .55rem">
+                {chartOpts.map((o) => <option value={o.ticker}>{o.label} ({o.ticker})</option>)}
+              </select>
+              <select data-chart-range style="font:inherit;border:1px solid #d5dde1;border-radius:9px;padding:.4rem .55rem">
+                <option value="1">1 year</option><option value="2">2 years</option><option value="5" selected>5 years</option><option value="10">10 years</option>
+              </select>
+              <span class="tr-note" data-chart-msg style="margin:0"></span>
+            </div>
+          )}
+          <canvas data-chart-canvas width="1200" height="630" hidden></canvas>
           <div class="tr-grid">
             <div><label>Body <small>({"{first_name}"} fills from the contact; [photo] is the lead photo)</small></label><textarea data-body></textarea></div>
             <div>
@@ -206,6 +239,49 @@ const videoHref = `/admin/social?site_id=${siteId}&mode=video&listing=${encodeUR
       const key = `listing-voice:${D.id}`;
       try { const s = JSON.parse(localStorage.getItem(key) || "null"); if (s) document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => (t.value = s[t.dataset.voice!] || "")); } catch {}
 
+      // listing-chart-v1: optional market chart in the email
+      const CH: any = { on: !!document.querySelector("[data-chart-on]"), stats: null, line: "" };
+      const moneyK = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${Math.round(v / 1000)}K`);
+      const monL = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-CA", { month: "short", year: "numeric" });
+      function drawChart() {
+        const cv = document.querySelector<HTMLCanvasElement>("[data-chart-canvas]"), st = CH.stats; if (!cv || !st) return;
+        const g = cv.getContext("2d")!, W = cv.width, H = cv.height, up = st.pct >= 0, col = up ? "#1D9E75" : "#C0392B", pad = 60;
+        g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); g.fillStyle = D.accent; g.fillRect(0, 0, W, 10);
+        g.fillStyle = "#5d6b76"; g.font = '600 24px "DM Sans", sans-serif'; g.fillText(`${st.ticker} \u00B7 ${st.series === "sold" ? "SOLD INDEX" : "ASKING INDEX"}`, pad, 70);
+        g.fillStyle = "#17232c"; g.font = '700 40px "DM Sans", sans-serif'; g.fillText(CH.label, pad, 120);
+        g.textAlign = "right"; g.fillStyle = col; g.font = '800 76px "DM Sans", sans-serif'; g.fillText(`${up ? "+" : "\u2212"}${Math.abs(st.pct).toFixed(0)}%`, W - pad, 120);
+        g.fillStyle = "#5d6b76"; g.font = '500 24px "DM Sans", sans-serif'; g.fillText(`${monL(st.from)} ${moneyK(st.start)}  \u2192  ${monL(st.to)} ${moneyK(st.end)}`, W - pad, 158); g.textAlign = "left";
+        const P = st.points, ts = P.map((p: any) => Date.parse(p.d)), vs = P.map((p: any) => p.v);
+        const t0 = Math.min(...ts), t1 = Math.max(...ts), lo = Math.min(...vs), hi = Math.max(...vs), sp = (hi - lo) || hi * 0.05, top = 190, bot = H - 70;
+        const X = (t: number) => pad + ((t - t0) / ((t1 - t0) || 1)) * (W - 2 * pad), Y = (v: number) => bot - ((v - (lo - sp * 0.08)) / (sp * 1.16)) * (bot - top);
+        g.strokeStyle = "#e6ebee"; g.lineWidth = 2; for (let i = 0; i <= 3; i++) { const y = top + (i / 3) * (bot - top); g.beginPath(); g.moveTo(pad, y); g.lineTo(W - pad, y); g.stroke(); }
+        const gr = g.createLinearGradient(0, top, 0, bot); gr.addColorStop(0, col + "33"); gr.addColorStop(1, col + "00");
+        g.beginPath(); P.forEach((p: any, i: number) => (i ? g.lineTo(X(ts[i]), Y(p.v)) : g.moveTo(X(ts[i]), Y(p.v)))); g.lineTo(X(t1), bot); g.lineTo(X(t0), bot); g.closePath(); g.fillStyle = gr; g.fill();
+        g.beginPath(); P.forEach((p: any, i: number) => (i ? g.lineTo(X(ts[i]), Y(p.v)) : g.moveTo(X(ts[i]), Y(p.v)))); g.strokeStyle = col; g.lineWidth = 4; g.lineJoin = "round"; g.stroke();
+        for (const i of [0, P.length - 1]) { g.beginPath(); g.arc(X(ts[i]), Y(P[i].v), 8, 0, 7); g.fillStyle = col; g.fill(); g.lineWidth = 4; g.strokeStyle = "#fff"; g.stroke(); }
+        g.fillStyle = "#6b7682"; g.font = '500 18px "DM Sans", sans-serif'; g.fillText(`${D.domain} \u00B7 statistical index, not an appraisal`, pad, H - 24);
+      }
+      async function loadChart() {
+        const tk = document.querySelector<HTMLSelectElement>("[data-chart-ticker]"), rg = document.querySelector<HTMLSelectElement>("[data-chart-range]"), msg = document.querySelector<HTMLElement>("[data-chart-msg]");
+        if (!tk || !rg) return;
+        const yrs = Number(rg.value) || 5, to = new Date(), from = new Date(to.getTime() - yrs * 365.25 * 86400000);
+        CH.label = (D.chartOpts.find((o: any) => o.ticker === tk.value) || {}).label || tk.value;
+        if (msg) msg.textContent = "Loading chart\u2026";
+        try {
+          const r = await fetch(`/api/admin/trend-stats?ticker=${encodeURIComponent(tk.value)}&from=${from.toISOString().slice(0, 10)}&to=${to.toISOString().slice(0, 10)}`);
+          const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || "No data");
+          CH.stats = j;
+          CH.line = `${CH.label.charAt(0).toUpperCase() + CH.label.slice(1)} are ${j.pct >= 0 ? "up" : "down"} ${Math.abs(j.pct).toFixed(0)}% since ${monL(j.from)} (${j.series === "sold" ? "confirmed sales" : "asking prices"}).`;
+          if (msg) msg.textContent = "";
+          try { await document.fonts.load('700 40px "DM Sans"'); } catch {}
+          drawChart();
+        } catch (e: any) { CH.stats = null; if (msg) msg.textContent = `No chart: ${e.message || e}`; }
+        touched = false; compose();
+      }
+      document.querySelector("[data-chart-on]")?.addEventListener("change", (e: any) => { CH.on = e.target.checked; touched = false; compose(); });
+      document.querySelector("[data-chart-ticker]")?.addEventListener("change", loadChart);
+      document.querySelector("[data-chart-range]")?.addEventListener("change", loadChart);
+
       // email
       const bodyEl = $<HTMLTextAreaElement>("[data-body]"), subjEl = $<HTMLInputElement>("[data-subject]");
       let touched = false; bodyEl?.addEventListener("input", () => { touched = true; preview(); }); subjEl?.addEventListener("input", preview);
@@ -215,6 +291,7 @@ const videoHref = `/admin/social?site_id=${siteId}&mode=video&listing=${encodeUR
           const lines = ["Hi {first_name},", "", v.obs ? `${end(v.obs)}` : e.intro, ""];
           if (v.obs) lines.push(e.intro, "");
           lines.push("[photo]", "", e.facts, "");
+          if (CH.on && CH.stats) lines.push(CH.line, "", "[chart]", "");
           if (v.why) lines.push(end(v.why), "");
           if (v.example) lines.push(end(v.example), "");
           if (v.advice) lines.push(end(v.advice), "");
@@ -235,6 +312,7 @@ const videoHref = `/admin/social?site_id=${siteId}&mode=video&listing=${encodeUR
         pvB.style.setProperty("--acc", D.accent);
         pvB.innerHTML = bodyEl.value.replace(/\{first_name\}/g, "Sarah").split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean).map((b) => {
           if (b === "[photo]") return D.photos[0] ? `<img src="${esc(D.photos[0])}" alt="">` : "";
+          if (b === "[chart]") { const c = $<HTMLCanvasElement>("[data-chart-canvas]"); try { return c && CH.stats ? `<img src="${c.toDataURL("image/png")}" alt="Market chart">` : ""; } catch { return ""; } }
           const cta = b.match(/^(See the photos and details|See [^:]{3,60}):\s*(https?:\/\/\S+)$/i);
           if (cta) return `<p><a class="cta" href="${cta[2]}" target="_blank" rel="noopener">${esc(cta[1])} →</a></p>`;
           if (/^Listing courtesy of/i.test(b)) return `<p class="foot">${esc(b)}</p>`;
@@ -305,7 +383,18 @@ const videoHref = `/admin/social?site_id=${siteId}&mode=video&listing=${encodeUR
         if (!subj || !body) { msg!.textContent = "Needs a subject and a body."; return; }
         btn.disabled = true; msg!.textContent = "Saving…";
         try {
-          body = await body.replace(/^\[photo\]$/m, D.photos[0] ? `[image: ${D.photos[0]}]` : "");
+          body = body.replace(/^\[photo\]$/m, D.photos[0] ? `[image: ${D.photos[0]}]` : "");
+          if (/^\[chart\]$/m.test(body)) {
+            const cv2 = document.querySelector<HTMLCanvasElement>("[data-chart-canvas]");
+            const blob: Blob | null = await new Promise((res) => (cv2 ? cv2.toBlob(res, "image/png") : res(null)));
+            if (!blob) body = body.replace(/^\[chart\]$/m, "");
+            else {
+              const fd = new FormData(); fd.append("file", new File([blob], "chart.png", { type: "image/png" })); fd.append("site_id", siteId);
+              const up = await fetch("/api/admin/social-video-photo", { method: "POST", body: fd }); const uj = await up.json();
+              if (!up.ok || !uj.url) throw new Error(uj.error || "Chart upload failed");
+              body = body.replace(/^\[chart\]$/m, `[image: ${uj.url}]`);
+            }
+          }
           let prev: any = null; try { prev = JSON.parse(localStorage.getItem(idKey) || "null"); } catch {}
           const name = (nameEl?.value || "").trim() || subj;
           const r = await fetch("/admin/api/plans", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "plan_save", site_id: siteId, id: prev?.id || "", name, description: `Made from MLS® ${D.mls}`, pause_on_reply: true, steps: [{ day_offset: 0, subject: subj, body, mode: "review" }] }) });
@@ -321,6 +410,7 @@ const videoHref = `/admin/social?site_id=${siteId}&mode=video&listing=${encodeUR
       });
     })();
       compose();
+      loadChart();
       (async () => { try { await document.fonts.load('700 40px "DM Sans"'); } catch {} drawAd(); })();
     }
   </script>
