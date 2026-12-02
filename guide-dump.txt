@@ -1,0 +1,275 @@
+﻿=== builder markup (questions render)
+244: <fieldset id="agb" data-city={page?.city || ""} data-agent={__siteName} style="border:1px solid #d9e2dc;border-radius:10px;padding:1rem 1.1rem;margin:0 0 1.4rem;background:#f7faf8;">
+245:   <legend style="font-weight:700;padding:0 .4rem;">Agent guide builder</legend>
+246:   <p style="margin:.2rem 0 .9rem;font-size:.88rem;color:#555;line-height:1.45;">Guides are what can rank on Google. Write what only you know: real experience, opinions, local detail. The AI only tidies your words into a guide. It adds nothing of its own. Tip: use the mic on your phone keyboard and just talk.</p>
+247:   <label>Topic</label>
+248:   <div style="display:flex;gap:.5rem;align-items:center;">
+249:     <select name="topic" id="agb-topic" style="flex:1;">
+250:       {__agbTopics.map(([v, l]) => <option value={v} selected={(page?.topic || "") === v}>{l}</option>)}
+251:     </select>
+252:     <select id="agb-town" title="Town" style="flex:0 0 150px;">{__agbPlaces.map((t) => <option value={t.slug}>{t.label}</option>)}</select>
+253: <select id="agb-hood" title="Neighbourhood (optional)" style="flex:0 0 190px;"><option value="">Whole town</option></select>
+254: <script type="application/json" id="agb-places-data" set:html={JSON.stringify(__agbPlaces)}></script>
+255: <button type="button" id="agb-use-topic">Use as title</button>
+256:   </div>
+257:   {__agbQuestions.map(([k, q, hint]) => (
+258:     <>
+259:       <label style="margin-top:.8rem;">{q}</label>
+260:       <textarea name={"ans_" + k} rows="3" class="agb-ans" placeholder={hint}>{(page?.agent_answers && page.agent_answers[k]) || ""}</textarea>
+261:     </>
+262:   ))}
+263:   <details style="margin-top:1rem;" open={__agbExtra.some(([k]) => page?.agent_answers && page.agent_answers[k])}>
+264:     <summary style="cursor:pointer;font-weight:600;">More questions (optional)</summary>
+265:     {__agbExtra.map(([k, q, hint]) => (
+266:       <>
+267:         <label style="margin-top:.8rem;">{q}</label>
+268:         <textarea name={"ans_" + k} rows="3" class="agb-ans" placeholder={hint}>{(page?.agent_answers && page.agent_answers[k]) || ""}</textarea>
+269:       </>
+270:     ))}
+271:   </details>
+272:   <div style="margin-top:1.1rem;padding-top:.9rem;border-top:1px dashed #cfd9d3;">
+273:     <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;">
+274:       <button type="button" id="agb-fu-btn">Suggest follow-up questions</button>
+275:       <span id="agb-fu-status" style="font-size:.85rem;color:#777;">The AI reads your answers and asks for more detail.</span>
+276:     </div>
+277:     <div id="agb-fu-list">
+278:       {((page?.agent_answers && Array.isArray(page.agent_answers.followups)) ? page.agent_answers.followups : []).map((f, i) => (
+279:         <div class="agb-fu">
+280:           <label style="margin-top:.8rem;">{f.q}</label>
+281:           <input type="hidden" name={"fu_q_" + i} value={f.q} />
+282:           <textarea name={"fu_a_" + i} rows="3" class="agb-ans" placeholder="Skip it if it doesn't apply.">{f.a || ""}</textarea>
+283:         </div>
+284:       ))}
+285:     </div>
+286:   </div>
+287:   <div style="margin-top:1.1rem;padding-top:.9rem;border-top:1px dashed #cfd9d3;">
+288:     <label>Your photos <span style="font-weight:400;color:#888">(your own photos only - we resize and compress them for you)</span></label>
+289:     <div style="display:flex;gap:1.2rem;align-items:flex-start;flex-wrap:wrap;margin-top:.4rem;">
+290:       <div style="flex:0 0 220px;">
+291:         <div style="font-size:.85rem;font-weight:600;margin-bottom:.35rem;">Hero photo</div>
+292:         <img id="agb-hero-prev" src={page?.hero_image_url || ""} alt="" style={`width:220px;height:124px;object-fit:cover;border-radius:8px;background:#e6ece8;display:${page?.hero_image_url ? "block" : "none"};`} />
+293:         <label style="display:inline-block;margin:.5rem 0 0;padding:.4rem .9rem;border:1px solid #2f6f73;border-radius:999px;color:#2f6f73;background:#fff;cursor:pointer;font-weight:600;font-size:.85rem;">Upload hero photo<input type="file" accept="image/*" id="agb-hero-file" style="display:none;" /></label>
+294:       </div>
+295:       <div style="flex:1;min-width:260px;">
+296:         <div style="font-size:.85rem;font-weight:600;margin-bottom:.35rem;">Photos in the guide</div>
+297:         <div id="agb-photo-list"></div>
+298:         <label style="display:inline-block;margin:.3rem 0 0;padding:.4rem .9rem;border:1px solid #2f6f73;border-radius:999px;color:#2f6f73;background:#fff;cursor:pointer;font-weight:600;font-size:.85rem;">+ Add photos<input type="file" accept="image/*" multiple id="agb-photo-files" style="display:none;" /></label>
+299:       </div>
+300:     </div>
+301:     <div id="agb-photo-status" style="font-size:.85rem;color:#777;margin-top:.5rem;"></div>
+302:     <input type="hidden" name="photos_json" id="agb-photos-json" value={JSON.stringify(Array.isArray(page?.photos) ? page.photos : [])} />
+303:   </div>
+304:   <label style="margin-top:1.1rem;">Related for-sale page <span style="font-weight:400;color:#888">(adds a "See ... for sale" button at the end)</span></label>
+305:   <select name="related_intent_slug" id="agb-related">
+=== builder script (answers collect + draft click)
+343:   (function(){var d=[];try{d=JSON.parse(document.getElementById("agb-places-data").textContent||"[]");}catch(e){}var ts=document.getElementById("agb-town"),hs=document.getElementById("agb-hood");if(!ts||!hs)return;function fill(){var t=d.find(function(x){return x.slug===ts.value;});hs.innerHTML='<option value="">Whole town</option>';(t&&t.hoods||[]).forEach(function(n){var o=document.createElement("option");o.value=n;o.textContent=n;hs.appendChild(o);});hs.style.display=(t&&t.hoods&&t.hoods.length)?"":"none";}ts.addEventListener("change",fill);fill();document.getElementById("agb-use-topic").addEventListener("click",function(){setTimeout(function(){var t=document.querySelector('[name="title"]');if(!t)return;var v=hs.value||(ts.options[ts.selectedIndex]||{}).text||"";if(!v)return;t.value=t.value.replace(/\[place\]/g,v).replace(/\[Place\]/g,v);t.dispatchEvent(new Event("input",{bubbles:true}));},0);});})();
+344: document.getElementById("agb-use-topic").addEventListener("click", function () {
+345:     var s = document.getElementById("agb-topic"), o = s.options[s.selectedIndex], t = form.querySelector('[name="title"]');
+346:     if (o && o.value && t) { t.value = o.text; t.focus(); st.textContent = "Now replace the [brackets] in the title."; }
+347:   });
+348:   fuBtn.addEventListener("click", async function () {
+349:     var a = collect(); if (!hasAny(a)) { fuSt.textContent = "Answer a few questions first."; return; }
+350:     var t = form.querySelector('[name="title"]');
+351:     fuBtn.disabled = true; fuSt.textContent = "Thinking of good follow-ups...";
+352:     try {
+353:       var r = await fetch("/admin/api/guide-followups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: t ? t.value : "", city: box.dataset.city || "", answers: a }) });
+354:       var d = await r.json(); if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+355:       var have = {}; rows().forEach(function (row) { have[row.querySelector('input[type="hidden"]').value] = 1; });
+356:       d.questions.forEach(function (q) { if (!have[q]) addFu(q); });
+357:       fuSt.textContent = "Answer the ones you can and skip the rest. Click again for more.";
+358:     } catch (e) { fuSt.textContent = "Failed: " + e.message; }
+359:     fuBtn.disabled = false;
+360:   });
+361:   btn.addEventListener("click", async function () {
+362:     var id = (location.pathname.match(/guide-pages\/([^/]+)/) || [])[1] || "";
+363:     var a = collect();
+364:     if (!hasAny(a)) { st.textContent = "Answer at least one question first."; return; }
+365:     var t = form.querySelector('[name="title"]');
+366:     if (t && /\[.+\]/.test(t.value)) { st.textContent = "Replace the [brackets] in the title first."; return; }
+367:     btn.disabled = true; st.textContent = "Starting...";
+368:     try {
+369:       var notesEl = document.getElementById("guide-gen-notes");
+370:       var r = await fetch("/admin/api/generate-guide", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: id, title: t ? t.value : "", notes: notesEl ? notesEl.value : "", agent_answers: a, topic: document.getElementById("agb-topic").value, related_intent_slug: document.getElementById("agb-related").value, photos: (function () { try { return JSON.parse(document.getElementById("agb-photos-json").value || "[]"); } catch (e) { return []; } })() }) });
+371:       var d = await r.json(); if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+372:       st.textContent = "Writing your guide. Use 'Insert generated draft' below the body copy when it's ready.";
+373:       if (window.__guideGenCheck) window.__guideGenCheck();
+374:     } catch (e) { st.textContent = "Failed: " + e.message; }
+375:     btn.disabled = false;
+376:   });
+377: })();
+378: </script>
+379: <script is:inline>
+380: (function () {
+381:   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+382:   if (!SR || !document.getElementById("agb")) return;
+383:   var active = null, MIC = "\uD83C\uDFA4 Talk", STOP = "\u25A0 Stop";
+384:   function idle(b) { b.textContent = MIC; b.style.background = "#fff"; b.style.color = "#2f6f73"; b.style.borderColor = "#2f6f73"; }
+385:   function attach(ta) {
+386:     if (!ta || ta.dataset.mic) return; ta.dataset.mic = "1";
+387:     var b = document.createElement("button"); b.type = "button";
+388:     b.style.cssText = "display:inline-block;margin:.35rem 0 0;padding:.3rem .85rem;font-size:.85rem;border-radius:999px;border:1px solid #2f6f73;cursor:pointer;";
+389:     idle(b); ta.insertAdjacentElement("afterend", b);
+390:     b.addEventListener("click", function () {
+391:       if (active && active.ta === ta) { active.rec.stop(); return; }
+392:       if (active) active.rec.stop();
+393:       var rec = new SR(); rec.lang = "en-CA"; rec.continuous = true; rec.interimResults = true;
+394:       var base = ta.value.trim() ? ta.value.trim() + " " : "", done = "";
+395:       rec.onresult = function (e) {
+396:         var interim = "";
+397:         for (var i = e.resultIndex; i < e.results.length; i++) { var r = e.results[i]; if (r.isFinal) done += r[0].transcript.trim() + " "; else interim += r[0].transcript; }
+398:         ta.value = base + done + interim; ta.dispatchEvent(new Event("input", { bubbles: true }));
+399:       };
+400:       rec.onerror = function (e) { var m = { "not-allowed": "Mic blocked - allow it in the address bar", "service-not-allowed": "Speech service blocked", "audio-capture": "No microphone found", "network": "Speech service unreachable", "no-speech": "Didn't hear anything - try again" }; b.textContent = m[e.error] || ("Mic error: " + e.error); b.style.background = "#fff"; b.style.color = "#b3412f"; b.style.borderColor = "#b3412f"; console.warn("speech error", e.error); };
+401:       rec.onend = function () { ta.value = (base + done).trim(); ta.dispatchEvent(new Event("input", { bubbles: true })); if (b.textContent === STOP) idle(b); setTimeout(function () { if (b.textContent !== STOP) idle(b); }, 4000); active = null; };
+402:       try { rec.start(); } catch (err) { return; }
+403:       active = { ta: ta, rec: rec };
+404:       b.textContent = STOP; b.style.background = "#b3412f"; b.style.color = "#fff"; b.style.borderColor = "#b3412f";
+405:     });
+406:   }
+407:   window.__agbMic = attach;
+408:   Array.prototype.slice.call(document.querySelectorAll("#agb .agb-ans")).forEach(attach);
+409: })();
+410: </script>
+411: <script is:inline>
+412: (function () {
+413:   var box = document.getElementById("agb"); if (!box) return;
+414:   var form = box.closest("form");
+415:   var id = (location.pathname.match(/guide-pages\/([^/]+)/) || [])[1] || "";
+416:   var hid = document.getElementById("agb-photos-json"), list = document.getElementById("agb-photo-list"), st = document.getElementById("agb-photo-status");
+417:   var photos = []; try { photos = JSON.parse(hid.value || "[]"); } catch (e) {}
+418:   function sync() { hid.value = JSON.stringify(photos); }
+419:   function render() {
+=== guideGenerator.ts
+1: // Shared guide writer: used by the admin endpoint (localhost) and the Netlify background function (live).
+2: import { createClient } from "@supabase/supabase-js";
+3: import { createHash } from "node:crypto";
+4: 
+5: export type GuideEnv = { ANTHROPIC_API_KEY?: string; GUIDE_MODEL?: string; PUBLIC_SUPABASE_URL?: string; SUPABASE_SERVICE_ROLE_KEY?: string };
+6: 
+7: export function guideJobToken(env: GuideEnv) {
+8:   return createHash("sha256").update("guide-job:" + String(env.SUPABASE_SERVICE_ROLE_KEY || "")).digest("hex");
+9: }
+10: export function guideDb(env: GuideEnv) {
+11:   return createClient(String(env.PUBLIC_SUPABASE_URL), String(env.SUPABASE_SERVICE_ROLE_KEY));
+12: }
+13: 
+14: async function callClaude(key: string, payload: any) {
+15:   const r = await fetch("https://api.anthropic.com/v1/messages", {
+16:     method: "POST",
+17:     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+18:     body: JSON.stringify(payload),
+19:   });
+20:   const o: any = await r.json().catch(() => ({}));
+21:   if (!r.ok) throw new Error(o?.error?.message || "AI " + r.status);
+22:   return o;
+23: }
+24: 
+25: export async function writeGuide(env: GuideEnv, title: string, city: string, notes = "") {
+26:   const key = env.ANTHROPIC_API_KEY;
+27:   if (!key) throw new Error("No ANTHROPIC_API_KEY");
+28:   if (!title.trim()) throw new Error("Add a title first");
+29:   const citySlug = String(city || "fernie").toLowerCase();
+30:   const cityName = citySlug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+31:   const today = new Date().toLocaleDateString("en-CA", { month: "long", year: "numeric" });
+32:   const prompt = [
+33:     `You write buyer guides for a real estate website covering ${cityName}, British Columbia. Today is ${today}.`,
+34:     `Write the body of a guide titled "${title}". Output Markdown only: no preamble, no notes to me, no H1 (the title renders separately). Do all your research first, then write the whole guide in one go.`,
+35:     `Structure: start with "## The short answer" (two short paragraphs). Then 4 to 6 "##" sections with what a buyer needs to know, using pipe tables when comparing figures, **bold lead-ins** for key warnings, and a numbered "## Before you write an offer" checklist. Then "## Frequently asked questions" with 4 to 6 entries, each a **bold question** on its own line with the answer on the next line. Then a short "## Ready to start looking?" section linking to [the listings above](#type-listings). Then one italic line: general information, not legal, tax or mortgage advice; confirm before relying on it; "Last reviewed ${today}." End with "## Sources": a bulleted list of [Title](URL) links to the sources you actually used.`,
+36:     `Use web search to verify every current rule, program, threshold, fee and date. Prefer official government, city and regulator sources. Never invent figures; leave out anything you can't verify.`,
+37:     `Write plain, direct Canadian English in the second person, with short sentences. Be specific to ${cityName} wherever you can. Keep it under about 2,500 words.`,
+38:     `Only use this Markdown: ## and ### headings, paragraphs, "- " and "1. " lists, pipe tables, **bold**, *italic*, [links](url).`,
+39:     notes ? `Author notes, follow these:\n${notes}` : "",
+40:   ].filter(Boolean).join("\n\n");
+41: 
+42:   const model = env.GUIDE_MODEL || "claude-sonnet-5-5";
+43:   const tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 8 }];
+44:   let messages: any[] = [{ role: "user", content: prompt }];
+45:   const texts: string[] = [];
+46:   let stop = "";
+47:   for (let turn = 0; turn < 5; turn++) {
+48:     let out: any;
+49:     try {
+50:       out = await callClaude(key, { model, max_tokens: 16000, tools, messages });
+51:     } catch (e: any) {
+52:       if (turn === 0 && /web_search|tool/i.test(String(e?.message))) out = await callClaude(key, { model, max_tokens: 16000, messages });
+53:       else throw e;
+54:     }
+55:     for (const b of out?.content || []) if (b.type === "text") texts.push(b.text);
+56:     stop = out?.stop_reason || "";
+57:     if (stop !== "pause_turn") break;
+58:     messages = [...messages, { role: "assistant", content: out.content }];
+59:   }
+60:   let md = texts.join("");
+61:   const start = md.indexOf("## ");
+62:   if (start > 0) md = md.slice(start);
+63:   md = md.trim();
+64:   const truncated = stop === "max_tokens" || stop === "pause_turn" || !/##\s*Sources/i.test(md);
+65:   return { md, truncated };
+66: }
+67: 
+68: const AGENT_PROMPTS: [string, string][] = [
+69:   ["love", "What I love about it"],
+70:   ["who", "Who it suits, and who should look elsewhere"],
+71:   ["local", "Local spots worth knowing"],
+72:   ["story", "A client story"],
+73:   ["miss", "What buyers usually miss"],
+74:   ["friend", "What I'd tell a friend moving here"],
+75:   ["winter", "What it's like in winter or the off-season"],
+76:   ["money", "What your money gets you here"],
+77:   ["saturday", "A typical Saturday"],
+78:   ["surprised", "What surprised me or my clients"],
+79:   ["downsides", "The downsides nobody mentions"],
+80:   ["pockets", "Favourite streets and pockets"],
+81:   ["around", "Getting around: commute, groceries, schools"],
+82: ];
+83: 
+84: export async function writeAgentGuide(env: GuideEnv, title: string, city: string, answers: Record<string, any>, related?: { href: string; label: string } | null, notes = "", photos: any[] = []) {
+85:   const key = env.ANTHROPIC_API_KEY;
+86:   if (!key) throw new Error("No ANTHROPIC_API_KEY");
+87:   if (!title.trim()) throw new Error("Add a title first");
+88:   const cityName = String(city || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+89:   const filled = AGENT_PROMPTS.filter(([k]) => String(answers?.[k] || "").trim());
+90:   const fus = Array.isArray(answers?.followups) ? answers.followups.filter((f: any) => String(f?.q || "").trim() && String(f?.a || "").trim()) : [];
+91:   if (!filled.length && !fus.length) throw new Error("Answer at least one question first");
+92:   const qa = [...filled.map(([k, label]) => `### ${label}\n${String(answers[k]).trim()}`), ...fus.map((f: any) => `### ${String(f.q).trim()}\n${String(f.a).trim()}`)].join("\n\n");
+93:   const prompt = [
+94:     `You are helping a local real estate agent in ${cityName}, British Columbia turn their own answers into a guide for their website, titled "${title}".`,
+95:     `Write in the first person, as the agent. Keep their voice, opinions and phrasing; fix grammar, tighten and organise. Output Markdown only: no preamble, no notes, no H1 (the title renders separately).`,
+96:     `Use ONLY what is in the agent's answers below. Do not add facts, places, prices, statistics, schools, businesses or claims that are not in the answers, and do not research anything. Include every point the agent made; do not drop any of their content. The answers may be dictated: remove filler words, repeated points (say each thing once, in the section where it fits best) and dictation slips (for example "period" or "end of sentence" spoken aloud), and skip any fragment you cannot make sense of rather than guessing. If the answers are thin, write a shorter guide rather than padding it.`,
+97:     `Structure: an opening paragraph with no heading, then "##" sections that group related answers naturally, each with a short heading in the agent's voice. Follow-up answers belong with the topic they expand on. Use **bold** sparingly. Keep it under about 1,200 words.`,
+98:     related ? `End with this line on its own: [${related.label} \u2192](${related.href})` : "",
+99:     `Only use this Markdown: ## and ### headings, paragraphs, "- " and "1. " lists, **bold**, *italic*, [links](url).`,
+100:     notes ? `Author notes, follow these:\n${notes}` : "",
+101:     photos.length ? `Place each of these photos exactly once, on its own line, right after the paragraph it best fits, using this exact form: ![caption](url). Use the caption exactly as given. Do not add any other images.\n${photos.map((p: any) => `- ![${String(p.caption || p.alt || title).replace(/[\[\]]/g, "")}](${p.url})`).join("\n")}` : "",
+102:     `The agent's answers:\n\n${qa}`,
+103:   ].filter(Boolean).join("\n\n");
+104:   const model = env.GUIDE_MODEL || "claude-sonnet-5-5";
+105:   const out: any = await callClaude(key, { model, max_tokens: 4000, messages: [{ role: "user", content: prompt }] });
+106:   let md = (out?.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+107:   const start = md.indexOf("## "); const firstPara = md.search(/\S/);
+108:   if (start > 0 && firstPara < 0) md = md.slice(start);
+109:   for (const p of photos) if (p?.url && !md.includes(p.url)) md += `\n\n![${String(p.caption || p.alt || title).replace(/[\[\]]/g, "")}](${p.url})`;
+110:   if (related && !md.includes(related.href)) md += `\n\n[${related.label} \u2192](${related.href})`;
+111:   return { md, truncated: out?.stop_reason === "max_tokens" };
+112: }
+113: export async function runGuideJob(env: GuideEnv, id: string, notes = "", titleOverride = "") {
+114:   const db = guideDb(env);
+115:   try {
+116:     const { data } = await db.from("guide_pages").select("*").eq("id", id).maybeSingle();
+117:     if (!data) throw new Error("Guide not found");
+118:     const __answers = data.agent_answers && typeof data.agent_answers === "object" ? data.agent_answers : null;
+119:     const __hasAnswers = !!__answers && Object.values(__answers).some((v: any) => String(v || "").trim());
+120:     let __related: { href: string; label: string } | null = null;
+121:     if (__hasAnswers && data.related_intent_slug) {
+122:       const { data: ip } = await db.from("intent_pages").select("slug,card_title,nav_label,hero_heading").eq("slug", data.related_intent_slug).eq("site_id", data.site_id).limit(1).maybeSingle();
+123:       if (ip) __related = { href: `/${data.city}/${ip.slug}`, label: `See ${String(ip.card_title || ip.nav_label || ip.hero_heading || "homes").trim()} for sale` };
+124:     }
+125:     const { md, truncated } = __hasAnswers
+126:       ? await writeAgentGuide(env, titleOverride || data.title || "", data.city || "", __answers, __related, notes, Array.isArray(data.photos) ? data.photos.filter((p: any) => p && p.url) : [])
+127:       : await writeGuide(env, titleOverride || data.title || "", data.city || data.city_slug || "", notes);
+128:     if (!md) throw new Error("The draft came back empty");
+129:     await db.from("guide_pages").update({ ai_status: "done", ai_draft: md, ai_error: truncated ? "May be cut off" : null }).eq("id", id);
+130:   } catch (e: any) {
+131:     await db.from("guide_pages").update({ ai_status: "failed", ai_error: String(e?.message || e).slice(0, 500) }).eq("id", id);
+132:   }
+133: }

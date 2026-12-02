@@ -28,7 +28,7 @@ const PLATFORM_ONLY = [
 ];
 // Screens about one site, and the query param that names it.
 const SITE_SCOPED: [RegExp, string][] = [
-  [/^\/admin\/(people|person|leads|intent-sessions|digests|watches|buyers|create-shortlist)\/?$/, "site_id"], /* crm-v1 */
+  [/^\/admin\/(people|person|leads|intent-sessions|watches|buyers|create-shortlist)\/?$/, "site_id"], /* crm-v1 */
   [/^\/admin\/intent-pages\/new\/?$/, "site_id"],
   [/^\/admin\/intent-pages\/?$/, "site_id"],
   [/^\/admin\/guides\/?$/, "site"],
@@ -164,14 +164,6 @@ export async function checkApiAccess(request: Request, url: URL, access: AdminAc
     const { data } = await sb.from("intent_sessions").select("site_id").eq("session_id", sessionId).maybeSingle();
     if (!data?.site_id) return { allowed: false, reason: "Unknown session" };
     addSite(data.site_id);
-  }
-  if (/^\/api\/admin\/digests\/?$/.test(p)) {
-    const cfg = s(body?.configId || (body?.action === "save-config" ? body?.id : ""));
-    if (cfg) { found = true; const { data } = await sb.from("digest_configs").select("site_id").eq("id", cfg).maybeSingle(); if (!data?.site_id) return { allowed: false, reason: "Unknown digest" }; addSite(data.site_id); }
-    const sub = s(body?.subscriberId);
-    if (sub) { found = true; const { data } = await sb.from("digest_subscribers").select("config_id").eq("id", sub).maybeSingle(); const { data: c } = data?.config_id ? await sb.from("digest_configs").select("site_id").eq("id", data.config_id).maybeSingle() : { data: null }; if (!c?.site_id) return { allowed: false, reason: "Unknown subscriber" }; addSite(c.site_id); }
-    const run = s(body?.runId);
-    if (run) { found = true; const { data } = await sb.from("digest_runs").select("config_id").eq("id", run).maybeSingle(); const { data: c } = data?.config_id ? await sb.from("digest_configs").select("site_id").eq("id", data.config_id).maybeSingle() : { data: null }; if (!c?.site_id) return { allowed: false, reason: "Unknown run" }; addSite(c.site_id); }
   }
   for (const v of siteIds) if (!own.has(v)) return { allowed: false, reason: "Not your site" };
 

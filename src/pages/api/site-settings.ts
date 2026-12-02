@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
+import { purgeCache } from "@netlify/functions";
 
 export const prerender = false;
 
@@ -292,6 +293,13 @@ export const POST: APIRoute = async ({ request }) => {
       .eq("id", siteId);
 
     if (error) return json({ ok: false, error: error.message }, 500);
+    // settings-purge-v1: cached pages on this site's domain keep the old colour/copy until purged
+    try {
+      const { data: dr } = await supabase.from("sites").select("domain").eq("id", siteId).maybeSingle();
+      const d = String(dr?.domain || "").trim().toLowerCase().replace(/^www\./, "");
+      const tag = "host-" + d.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      if (d && d !== "bc.realestate" && !import.meta.env.DEV) await purgeCache({ tags: [tag] });
+    } catch (e) { console.error("settings cache purge failed", e); }
     const { data: site, error: siteLookupError } = await supabase
       .from("sites")
       .select("agent_id")

@@ -1,0 +1,212 @@
+﻿   1: ---
+   2: // crm-v1: People — one record per buyer, with a Today list
+   3: import AdminTopNav from "../../components/AdminTopNav.astro";
+   4: import CrmStyles from "../../components/crm/CrmStyles.astro";
+   5: import { loadPeople, STAGES, stageLabel, fmtPhone, sbAdmin, todayStr, ago, fuText } from "../../lib/crm";
+   6: export const prerender = false;
+   7: 
+   8: const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+   9: const access: any = (Astro.locals as any).adminAccess || null;
+  10: let siteId = String(Astro.url.searchParams.get("site_id") || "").trim();
+  11: if (!UUID.test(siteId)) {
+  12:   const host = String(Astro.request.headers.get("x-forwarded-host") || Astro.request.headers.get("host") || "").split(",")[0].trim().toLowerCase().replace(/^www\./, "").split(":")[0].replace(/\.localhost$/, ".bc.realestate");
+  13:   if (host && !["localhost", "127.0.0.1", "bc.realestate"].includes(host)) {
+  14:     const { data } = await sbAdmin().from("sites").select("id").eq("domain", host).maybeSingle();
+  15:     siteId = String(data?.id || "");
+  16:   }
+  17: }
+  18: if (!UUID.test(siteId)) siteId = String(access?.currentSiteId || "");
+  19: if (access && !access.isPlatformAdmin && !(access.siteIds || []).includes(siteId)) siteId = access.siteIds?.[0] || "";
+  20: 
+  21: const { site, people } = UUID.test(siteId) ? await loadPeople(siteId) : { site: null, people: [] as any[] };
+  22: const today = todayStr();
+  23: const href = (p: any) => `/admin/person?site_id=${encodeURIComponent(siteId)}&key=${encodeURIComponent(p.key)}`;
+  24: const contact = (p: any) => p.emails[0] || (p.phones[0] ? fmtPhone(p.phones[0]) : "");
+  25: 
+  26: const day3 = Date.now() - 3 * 864e5, day14 = Date.now() - 14 * 864e5;
+  27: const openT = UUID.test(siteId) ? ((await sbAdmin().from("crm_tasks").select("person_key, title, due_on").eq("site_id", siteId).is("done_at", null)).data || []) : [];
+  28: const tmap = new Map();
+  29: for (const x of openT) { if (!tmap.has(x.person_key)) tmap.set(x.person_key, []); tmap.get(x.person_key).push(x); }
+  30: const tasksOf = (p: any) => p.keys.flatMap((k: string) => tmap.get(k) || []).sort((a: any, b: any) => String(a.due_on || "9999").localeCompare(String(b.due_on || "9999")));
+  31: const dueOf = (p: any) => tasksOf(p).filter((x: any) => x.due_on && x.due_on <= today);
+  32: const due = people.filter((p) => dueOf(p).length).sort((a, b) => String(dueOf(a)[0].due_on).localeCompare(String(dueOf(b)[0].due_on)));
+  33: const hot = people.filter((p) => !["closed", "past", "notnow"].includes(p.stage) && p.lastActivity > day3 && p.lastActivity > p.lastAgentTouch && (p.counts.loves + p.counts.likes + p.counts.enquiries) > 0 && !due.includes(p))
+  34:   .sort((a, b) => b.recentLoves - a.recentLoves || b.lastActivity - a.lastActivity);
+  35: const fresh = people.filter((p) => !p.manual && p.stage === "new" && !p.lastAgentTouch && p.firstSeen > day14 && !due.includes(p) && !hot.includes(p));
+  36: const sellers = people.filter((p) => p.listingMls && Date.now() - (p.lastAgentTouch || 0) > 7 * 864e5).sort((a, b) => (a.lastAgentTouch || 0) - (b.lastAgentTouch || 0));
+  37: const stageCount = (s: string) => people.filter((p) => p.stage === s).length;
+  38: const fc: any = {
+  39:   buyers: people.filter((p) => p.isBuyer).length, sellers: people.filter((p) => p.isSeller).length, tasks: people.filter((p) => tasksOf(p).length).length,
+  40:   overdue: people.filter((p) => { const t0 = tasksOf(p)[0]; return t0?.due_on && t0.due_on < today; }).length,
+  41:   loved: people.filter((p) => p.counts.loves).length,
+  42:   uncontacted: people.filter((p) => !p.lastAgentTouch).length,
+  43:   watching: people.filter((p) => p.counts.watches).length,
+  44:   shortlists: people.filter((p) => p.counts.shortlists).length,
+  45: };
+  46: const FILTERS = [["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has tasks"], ["overdue", "Overdue"], ["loved", "Loved homes"], ["uncontacted", "Not contacted"], ["watching", "Watching"], ["shortlists", "Shortlists"]];
+  47: ---
+  48: <html lang="en">
+  49: <head>
+  50:   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  51:   <title>People · Locus Admin</title>
+  52:   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  53:   <CrmStyles />
+  54: </head>
+  55: <body>
+  56:   <AdminTopNav siteId={siteId} />
+  57:   <main class="crm">
+  58:     <h1>People</h1>
+  59:     <p class="sub">Everyone who's enquired, saved a search, got a shortlist or is watching a home, merged into one record each.</p>
+  60: 
+  61:     {!site && <p>Choose a site first.</p>}
+  62:     {site && (
+  63:       <>
+  64:         <h2>Today</h2>
+  65:         <section class="today">
+  66:           <div class="crm-card">
+  67:             <h3>Tasks due {!!(due.length) && <span class="n">{due.length}</span>}</h3>
+  68:             <p class="hint">Due today or overdue.</p>
+  69:             {due.slice(0, 8).map((p) => { const t0 = dueOf(p)[0]; const more = tasksOf(p).length - 1; return <a class="t" href={href(p)}><strong>{p.name}</strong><span class={today > t0.due_on ? "overdue" : ""}>{fuText(t0.due_on)} · {t0.title}{more > 0 ? ` · +${more} more` : ""}</span></a>; })}
+  70:             {due.length > 8 && <div class="empty">+{due.length - 8} more people with tasks due</div>}
+  71:             {!due.length && <div class="empty">Nothing due.</div>}
+  72:           </div>
+  73:           <div class="crm-card">
+  74:             <h3>Active since you last reached out {!!(hot.length) && <span class="n">{hot.length}</span>}</h3>
+  75:             <p class="hint">Loved, liked or asked about homes in the last 3 days.</p>
+  76:             {hot.slice(0, 8).map((p) => <a class="t" href={href(p)}><strong>{p.name}</strong><span>{p.lastWhat} · {ago(p.lastActivity)}{p.recentLoves ? ` · ♥ ${p.recentLoves} this week` : ""}</span></a>)}
+  77:             {!hot.length && <div class="empty">No new buyer activity.</div>}
+  78:           </div>
+  79:           <div class="crm-card">
+  80:             <h3>New, not contacted {!!(fresh.length) && <span class="n">{fresh.length}</span>}</h3>
+  81:             <p class="hint">First seen in the last 2 weeks, no email or note yet.</p>
+  82:             {fresh.slice(0, 8).map((p) => <a class="t" href={href(p)}><strong>{p.name}</strong><span>{p.lastWhat || "New"} · {ago(p.firstSeen)}</span></a>)}
+  83:             {!fresh.length && <div class="empty">All caught up.</div>}
+  84:           </div>
+  85:           <div class="crm-card">
+  86:             <h3>Sellers to update {!!(sellers.length) && <span class="n">{sellers.length}</span>}</h3>
+  87:             <p class="hint">Your listings with no contact in 7+ days.</p>
+  88:             {sellers.slice(0, 8).map((p) => <a class="t" href={href(p) + "&email=price"}><strong>{p.name}</strong><span>{p.lastAgentTouch ? `Last contact ${ago(p.lastAgentTouch)}` : "No contact logged yet"} · send an update</span></a>)}
+  89:             {!sellers.length && <div class="empty">All sellers up to date.</div>}
+  90:           </div>
+  91:         </section>
+  92: 
+  93:         <h2 style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span>Everyone <span style="font-weight:600;color:#a8a196;">· {people.length}</span></span><button class="btn dark" id="add-person" type="button" style="text-transform:none;letter-spacing:0;">+ Add person</button></h2>
+  94:         <div class="crm-card" id="add-form" data-site={siteId} style="display:none;padding:16px;margin:0 0 14px;">
+  95:           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
+  96:             <input id="ap-name" placeholder="Name" autocomplete="off" style="border:1px solid #d9d2c6;border-radius:6px;padding:9px 10px;font:inherit;font-size:.9rem;" />
+  97:             <input id="ap-email" type="email" placeholder="Email" autocomplete="off" style="border:1px solid #d9d2c6;border-radius:6px;padding:9px 10px;font:inherit;font-size:.9rem;" />
+  98:             <input id="ap-phone" type="tel" placeholder="Phone" autocomplete="off" style="border:1px solid #d9d2c6;border-radius:6px;padding:9px 10px;font:inherit;font-size:.9rem;" />
+  99:           </div>
+ 100:           <div style="display:flex;gap:8px;margin-top:10px;align-items:center;"><button class="btn dark" id="ap-save" type="button">Add person</button><button class="btn" id="ap-cancel" type="button">Cancel</button><span id="ap-msg" style="font-size:.8rem;color:#a3352a;"></span></div>
+ 101:         </div>
+ 102:         <div class="bar">
+ 103:           <input type="search" id="q" placeholder="Search name, email or phone" autocomplete="off" />
+ 104:           <button class="chip on" data-stage="">All<span class="c">{people.length}</span></button>
+ 105:           {STAGES.map(([k, l]) => !!(stageCount(k)) && <button class="chip" data-stage={k}>{l}<span class="c">{stageCount(k)}</span></button>)}
+ 106:           <span style="width:1px;height:22px;background:#d9d2c6;margin:0 4px;align-self:center;"></span>
+ 107:           {FILTERS.map(([k, l]) => !!(fc[k]) && <button class="chip fchip" data-f={k}>{l}<span class="c">{fc[k]}</span></button>)}
+ 108:           <select id="sort" style="margin-left:auto;height:34px;border:1px solid #d9d2c6;border-radius:6px;padding:0 10px;font:inherit;font-size:.85rem;background:#fff;cursor:pointer;">
+ 109:             <option value="recent">Sort: Recent activity</option>
+ 110:             <option value="task">Sort: Next task due</option>
+ 111:             <option value="touch">Sort: Longest since contact</option>
+ 112:             <option value="loves">Sort: Most loved</option>
+ 113:             <option value="enq">Sort: Most enquiries</option>
+ 114:             <option value="newest">Sort: Newest first</option>
+ 115:             <option value="name">Sort: Name A–Z</option>
+ 116:           </select>
+ 117:         </div>
+ 118:         <div class="crm-card plist" id="plist" data-today={today}>
+ 119:           {people.map((p) => (
+ 120:             <a class="prow" href={href(p)} data-stage={p.stage} data-buyer={p.isBuyer ? "1" : ""} data-seller={p.isSeller ? "1" : ""} data-q={[p.name, ...p.emails, ...p.phones, p.address || "", p.spouseName || ""].join(" ").toLowerCase()} data-name={String(p.name).toLowerCase()} data-last={p.lastActivity} data-first={p.firstSeen} data-touch={p.lastAgentTouch} data-loves={p.counts.loves} data-enq={p.counts.enquiries} data-sl={p.counts.shortlists} data-watch={p.counts.watches} data-ntask={tasksOf(p).length} data-task={tasksOf(p)[0]?.due_on || (tasksOf(p).length ? "9999" : "")}>
+ 121:               <div class="nm"><strong>{p.name}</strong><span>{contact(p)}</span>{p.address && <span style="font-size:.78rem;color:#a8a196;">{p.address}</span>}</div>
+ 122:               <div><span class={"stage stage-" + p.stage}>{stageLabel(p.stage)}</span></div>
+ 123:               <div class="last"><b>{p.lastWhat || "—"}</b><span>{ago(p.lastActivity)}{p.lastAgentTouch ? ` · you: ${ago(p.lastAgentTouch)}` : ""}</span></div>
+ 124:               <div class="cnt">
+ 125:                 {!!(p.counts.loves) && <i class="love">♥ {p.counts.loves}</i>}
+ 126:                 {!!(p.counts.enquiries) && <i>{p.counts.enquiries} enquir{p.counts.enquiries === 1 ? "y" : "ies"}</i>}
+ 127:                 {!!(p.counts.shortlists) && <i>{p.counts.shortlists} shortlist{p.counts.shortlists === 1 ? "" : "s"}</i>}
+ 128:                 {!!(p.counts.watches) && <i>{p.counts.watches} watching</i>}
+ 129:               </div>
+ 130:               {(() => { const n = tasksOf(p); const t0 = n[0]; return <div class={"fu" + (t0?.due_on && today > t0.due_on ? " overdue" : "")} title={t0 ? t0.title : ""}>{t0 ? (t0.due_on ? fuText(t0.due_on) : "Open task") + (n.length > 1 ? ` · ${n.length} tasks` : "") : ""}</div>; })()}
+ 131:             </a>
+ 132:           ))}
+ 133:           {!people.length && <div style="padding:22px 18px;color:#8a8378;">No people yet. They appear here when a buyer enquires, saves a search, gets a shortlist or watches a home.</div>}
+ 134:         </div>
+ 135:       </>
+ 136:     )}
+ 137:   </main>
+ 138:   <script is:inline>
+ 139:     (function () {
+ 140:       var q = document.getElementById("q"), list = document.getElementById("plist"), sel = document.getElementById("sort"), stage = "", filters = {};
+ 141:       if (!q || !list) return;
+ 142:       var today = list.dataset.today || "";
+ 143:       var rows = Array.prototype.slice.call(list.querySelectorAll(".prow"));
+ 144:       function num(r, k) { return Number(r.dataset[k] || 0); }
+ 145:       var F = { buyers: function (r) { return r.dataset.buyer === "1"; }, sellers: function (r) { return r.dataset.seller === "1"; },
+ 146:         tasks: function (r) { return num(r, "ntask") > 0; },
+ 147:         overdue: function (r) { var t = r.dataset.task; return !!t && t !== "9999" && t < today; },
+ 148:         loved: function (r) { return num(r, "loves") > 0; },
+ 149:         uncontacted: function (r) { return num(r, "touch") === 0; },
+ 150:         watching: function (r) { return num(r, "watch") > 0; },
+ 151:         shortlists: function (r) { return num(r, "sl") > 0; }
+ 152:       };
+ 153:       var S = {
+ 154:         recent: function (a, b) { return num(b, "last") - num(a, "last"); },
+ 155:         task: function (a, b) { return String(a.dataset.task || "zzzz").localeCompare(String(b.dataset.task || "zzzz")); },
+ 156:         touch: function (a, b) { return num(a, "touch") - num(b, "touch"); },
+ 157:         loves: function (a, b) { return num(b, "loves") - num(a, "loves"); },
+ 158:         enq: function (a, b) { return num(b, "enq") - num(a, "enq"); },
+ 159:         newest: function (a, b) { return num(b, "first") - num(a, "first"); },
+ 160:         name: function (a, b) { return String(a.dataset.name).localeCompare(String(b.dataset.name)); }
+ 161:       };
+ 162:       function apply() { var y0 = window.scrollY; document.body.style.minHeight = (y0 + window.innerHeight) + "px";
+ 163:         var v = q.value.trim().toLowerCase();
+ 164:         rows.forEach(function (r) {
+ 165:           var show = (!stage || r.dataset.stage === stage) && (!v || r.dataset.q.indexOf(v) >= 0);
+ 166:           for (var k in filters) if (filters[k] && !F[k](r)) show = false;
+ 167:           r.style.display = show ? "" : "none";
+ 168:         }); var vis = rows.some(function (r) { return r.style.display !== "none"; }); var nr = document.getElementById("noresults"); if (!nr) { nr = document.createElement("div"); nr.id = "noresults"; nr.style.cssText = "padding:22px 18px;color:#8a8378;"; nr.textContent = "No one matches these filters."; list.appendChild(nr); } nr.style.display = vis ? "none" : ""; window.scrollTo(0, y0);
+ 169:       }
+ 170:       function sort() {
+ 171:         var s = sel && S[sel.value] ? sel.value : "recent";
+ 172:         rows.sort(function (a, b) { return S[s](a, b) || num(b, "last") - num(a, "last"); });
+ 173:         rows.forEach(function (r) { list.appendChild(r); });
+ 174:         try { localStorage.setItem("people-sort", s); } catch (e) {}
+ 175:       }
+ 176:       q.addEventListener("input", apply);
+ 177:       document.querySelectorAll(".bar .chip[data-stage]").forEach(function (c) {
+ 178:         c.addEventListener("click", function () {
+ 179:           document.querySelectorAll(".bar .chip[data-stage]").forEach(function (x) { x.classList.remove("on"); });
+ 180:           c.classList.add("on"); stage = c.dataset.stage || ""; apply();
+ 181:         });
+ 182:       });
+ 183:       document.querySelectorAll(".bar .fchip").forEach(function (c) {
+ 184:         c.addEventListener("click", function () { var k = c.dataset.f, was = !!filters[k]; filters = {}; document.querySelectorAll(".bar .fchip").forEach(function (x) { x.classList.remove("on"); }); if (!was) { filters[k] = true; c.classList.add("on"); } apply(); });
+ 185:       });
+ 186:       if (sel) {
+ 187:         try { var saved = localStorage.getItem("people-sort"); if (saved && S[saved]) sel.value = saved; } catch (e) {}
+ 188:         sel.addEventListener("change", sort);
+ 189:       }
+ 190:       sort(); apply();
+ 191:     })();
+ 192:   </script>
+ 193: <script is:inline>
+ 194:     (function () {
+ 195:       var f = document.getElementById("add-form"), b = document.getElementById("add-person");
+ 196:       if (!f || !b) return;
+ 197:       function g(id) { return document.getElementById(id).value.trim(); }
+ 198:       b.addEventListener("click", function () { f.style.display = f.style.display === "none" ? "" : "none"; if (f.style.display === "") document.getElementById("ap-name").focus(); });
+ 199:       document.getElementById("ap-cancel").addEventListener("click", function () { f.style.display = "none"; });
+ 200:       document.getElementById("ap-save").addEventListener("click", function () {
+ 201:         var m = document.getElementById("ap-msg");
+ 202:         if (!g("ap-name")) { m.textContent = "Name needed"; return; }
+ 203:         if (!g("ap-email") && !g("ap-phone")) { m.textContent = "Email or phone needed"; return; }
+ 204:         m.textContent = "";
+ 205:         fetch("/admin/api/people", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ site_id: f.dataset.site, key: "", action: "create_person", name: g("ap-name"), email: g("ap-email"), phone: g("ap-phone") }) })
+ 206:           .then(function (r) { return r.json(); })
+ 207:           .then(function (j) { if (j.ok) location.href = "/admin/person?site_id=" + encodeURIComponent(f.dataset.site) + "&key=" + encodeURIComponent(j.key); else m.textContent = j.error || "Failed"; });
+ 208:       });
+ 209:     })();
+ 210:   </script>
+ 211: </body>
+ 212: </html>
