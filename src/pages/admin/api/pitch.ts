@@ -16,6 +16,27 @@ const r1k = (v: number) => Math.round(v / 1000) * 1000;
 const short = (a: string) => String(a || "").split(",")[0].trim();
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+// pitch-same-maths-v1: mirror of liveWeights() + trimmedMean() on /admin/cma
+function capTrim(comps: any[]) {
+  const on = comps.filter((c) => Number(c.adjusted) > 0);
+  if (!on.length) return null;
+  const w: Record<string, number> = {}; let tot = 0;
+  on.forEach((c) => { w[String(c.mls)] = Math.max(Number(c.weight) || 0, 0.1); tot += w[String(c.mls)]; });
+  on.forEach((c) => { w[String(c.mls)] = w[String(c.mls)] / (tot || 1); });
+  if (on.length >= 3) for (let it = 0; it < 10; it++) {
+    const over = on.filter((c) => w[String(c.mls)] > 0.35 + 1e-9); if (!over.length) break;
+    let extra = 0; over.forEach((c) => { extra += w[String(c.mls)] - 0.35; w[String(c.mls)] = 0.35; });
+    const rest = on.filter((c) => w[String(c.mls)] < 0.35 - 1e-9); let rs = 0; rest.forEach((c) => { rs += w[String(c.mls)]; });
+    if (!rs) break; rest.forEach((c) => { w[String(c.mls)] += extra * (w[String(c.mls)] / rs); });
+  }
+  const s = on.map((c) => ({ v: Number(c.adjusted), w: w[String(c.mls)] })).sort((a, b) => a.v - b.v);
+  const t2 = s.reduce((t, x) => t + x.w, 0), lo = 0.1 * t2, hi = 0.9 * t2; let acc = 0, sum = 0, ws = 0;
+  for (const x of s) { const a = acc, b = acc + x.w; acc = b; const keep = Math.max(0, Math.min(b, hi) - Math.max(a, lo)); sum += x.v * keep; ws += keep; }
+  let likely = ws ? sum / ws : 0;
+  if (!likely) { acc = 0; for (const x of s) { acc += x.w; if (acc / t2 >= 0.5) { likely = x.v; break; } } }
+  return { likely, w };
+}
+
 async function siteInfo(sb: any, siteId: string) {
   const { data: site } = await sb.from("sites").select("id, site_name, domain, city, primary_city, agent_id").eq("id", siteId).maybeSingle();
   if (!site) return null;
@@ -72,6 +93,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       return json({ ok: true, mode: v.mode, sold: v.sold || null, city: lc, subject: { mls, image: s.image, address: s.address, status: s.status, listPrice: s.status === "A" ? s.listPrice : null, askPrice: s.listPrice || null, lastSold: s.lastSold || null, type: s.type || s.family, area: s.area, sqft: s.sqft, beds: s.beds, baths: s.baths, year: s.year, lot: s.lot, lat: s.lat, lng: s.lng },
         comps: v.cma.comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldPrice: c.soldPrice, soldDate: c.soldDate, adjusted: c.adjusted, weight: c.weight, sqft: c.sqft, beds: c.beds, baths: c.baths, year: c.year, lot: c.lot, distKm: c.distKm, lat: c.lat, lng: c.lng })),
         core: v.cma.confidence?.core || [0.94, 1.07], confidence: v.cma.confidence ? { level: v.cma.confidence.level, reasons: v.cma.confidence.reasons || [] } : null,
+        ownSale: v.cma.ownSale || null, // pitch-own-sale-v1
         agent: { name: si.agent?.name || "", email: /@demo\.bc\.realestate$/i.test(si.agent?.email || "") ? "" : si.agent?.email || "" } });
     }
 
@@ -95,18 +117,24 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const cma = v.cma, s = cma.subject, soldMode = v.mode === "sold", sold = v.sold || null;
       const skip = new Set((Array.isArray(b.skip) ? b.skip : []).map(String));
       const comps = cma.comps.filter((c: any) => !skip.has(String(c.mls)));
-      const sm = summarize(comps); if (!sm) return json({ ok: false, error: "Tick at least one comp." }, 400);
+      // pitch-same-maths-v1: exactly the CMA page's maths: ticked comps' weights re-capped at 35%, then the weighted
+      // average of the middle 80% of the weight (cma-trimmed-v1). The pitch builder page does the same in the browser.
+      const ct = capTrim(comps); if (!ct) return json({ ok: false, error: "Tick at least one comp." }, 400);
+      const sm = { likely: ct.likely };
       const core: number[] = cma.confidence?.core || [0.94, 1.07];
       const base = r1k(sm.likely), listPrice = s.status === "A" ? Number(s.listPrice) || null : null;
 
       // 1. AI photo read (saved into the report so the agent's click is instant)
       let read: any = null;
-      if (b.read && typeof b.read === "object" && Number.isFinite(Number(b.read.suggested_pct))) read = { ...b.read, suggested_pct: Math.max(-20, Math.min(10, Math.round(Number(b.read.suggested_pct)))) };
+      if (b.read && typeof b.read === "object" && Number.isFinite(Number(b.read.suggested_pct))) read = { ...b.read, suggested_pct: Math.max(-25, Math.min(15, Math.round(Number(b.read.suggested_pct)))) };
       else { try { const rr: any = await readCondition(mls, access); if (rr && !rr.error) read = rr; } catch {} }
       // cma-slider-v1: the condition slider in the pitch builder wins; the report's photo read then shows the same %
       let pct = read ? Number(read.suggested_pct) || 0 : 0;
-      if (b.cond != null && Number.isFinite(Number(b.cond))) { pct = Math.max(-20, Math.min(10, Math.round(Number(b.cond)))); if (read) read = { ...read, suggested_pct: pct }; }
-      const withCond = r1k(base * (1 + pct / 100));
+      if (b.cond != null && Number.isFinite(Number(b.cond))) { pct = Math.max(-25, Math.min(15, Math.round(Number(b.cond)))); if (read) read = { ...read, suggested_pct: pct }; }
+      // pitch-own-sale-v1: blend in the home's own recent sale (Off / Light / Strong, as on the CMA page); condition only moves the comps part
+      const os: any = cma.ownSale && b.ownMode !== "off" ? cma.ownSale : null;
+      const ownW = os ? (b.ownMode === "strong" ? Math.min(0.6, (os.blend || 0) * (0.35 / 0.15)) : os.blend || 0) : 0;
+      const withCond = r1k(base * (1 + pct / 100) * (1 - ownW) + (os ? os.adjusted * ownW : 0));
 
       // 2. shared CMA report (pitch mode)
       const agentName = name;
@@ -115,10 +143,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
         likely: base, lo: r1k(base * core[0]), hi: r1k(base * core[1]), core, criteria: cma.criteria || "", activeCount: cma.activeCount || (cma.actives || []).length,
         confidence: cma.confidence ? { level: cma.confidence.level, reasons: cma.confidence.reasons || [] } : null,
         subject: { beds: s.beds, baths: s.baths, sqft: s.sqft, year: s.year, lot: s.lot, type: s.type || s.family, area: s.area },
-        comps: comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldDate: c.soldDate, soldPrice: c.soldPrice, sqft: c.sqft, beds: c.beds, year: c.year, distKm: c.distKm, adjusted: c.adjusted })),
+        comps: comps.map((c: any) => ({ mls: c.mls, image: c.image, address: c.address, area: c.area, soldDate: c.soldDate, soldPrice: c.soldPrice, sqft: c.sqft, beds: c.beds, baths: c.baths, lot: c.lot, year: c.year, distKm: c.distKm, adjusted: c.adjusted, weight: ct.w[String(c.mls)] != null ? Math.round(ct.w[String(c.mls)] * 1000) / 10 : c.weight })), // report-comps-v2 + pitch-same-maths-v1: the share each comp actually had: weight for the report's Weight column
         actives: (cma.actives || []).filter((a: any) => String(a.mls) !== mls).map((a: any) => ({ mls: a.mls, image: a.image, address: a.address, area: a.area, price: a.price, sqft: a.sqft, beds: a.beds, year: a.year, listedAt: a.listedAt })),
         agent: { agentName, agentEmail: si.agent?.email && !/@demo\./.test(si.agent.email) ? si.agent.email : email, siteName: si.site.site_name || "", brokerage: si.agent?.brokerage || "" },
-        generatedAt: new Date().toISOString(), ...(read ? { photoRead: read } : {}), ...(soldMode && sold ? { soldCheck: sold } : {}),
+        generatedAt: new Date().toISOString(), ...(os && ownW ? { ownSale: { price: os.price, date: os.date, months: os.months, adjusted: os.adjusted, weight: Math.round(ownW * 100) / 100 } } : {}), ...(read ? { photoRead: read } : {}), ...(soldMode && sold ? { soldCheck: sold } : {}),
       };
       const { data: rep, error: rErr } = await sb.from("cma_reports").insert({ site_id: siteId, mls, person_key: null, data }).select("id").single();
       if (rErr || !rep) return json({ ok: false, error: "Couldn't save the report: " + (rErr?.message || "") }, 500);
@@ -171,8 +199,8 @@ ${(soldMode ? soldValue : valueLine).replace(/\s+/g, " ").trim()}
 https://${si.domain}${pw ? `\nPassword: ${pw}` : ""}
 
 **What's behind the scenes**
-• Local guides: answer a few questions about your area and the AI writes a polished article. Unique local content is what Google rewards, and the big portals can't copy it.
-• CRM email builder: suggests a topic for each client and drops in market stats and graphs with a click.
+• [Local guides](https://${si.domain}/${si.city}/guides): answer a few questions about your area and the AI writes a polished article. Unique local content is what Google rewards, and the big portals can't copy it.
+• [CRM email builder](${crmUrl}): suggests a topic for each client and drops in market stats and graphs with a click.
 • Shortlists: hand-pick homes and send them as a private web page instead of a pile of links.
 • Sessions: see what each buyer actually looked at (which homes, how many photos, how long, what they skipped). Learn what they really want, not just what they tell you.
 • Social posts and videos: turn a listing, a market update or one of your guides into ready-to-post social content, including short videos, in a click.
@@ -184,7 +212,7 @@ ${crmUrl}
 It's all still in beta while I wait on VIREB approval and finish the company setup, so it's private for now (hence the password). That's why your honest take matters so much right now, especially on the numbers.
 
 Chris`;
-      return json({ ok: true, to: email, subject, body, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
+      return json({ ok: true, to: email, subject, body, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
     if (b.action === "send" || b.action === "preview") {
@@ -216,8 +244,10 @@ Chris`;
           // pitch-card-nobutton: no button, so the eye goes to the reading below
           + `</td></tr></table>`;
       }
-      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\//.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>")}</div>`;
-      const plainText = text.replace(/\*\*([^*\n]+)\*\*/g, "$1");
+      // pitch-feature-links-v1: [Label](url) in the message becomes a bold link (HTML) or "Label (url)" (plain text)
+      const mdLinks: string[] = [];
+      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, (_m, l, u) => { mdLinks.push(`<a href="${u}" style="color:#1f6b60">${l}</a>`); return `\u0001${mdLinks.length - 1}\u0001`; }).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\//.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>").replace(/\u0001(\d+)\u0001/g, (_m, i) => mdLinks[Number(i)] || "")}</div>`;
+      const plainText = text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)");
       if (b.action === "preview") return json({ ok: true, html, from });
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST", headers: { Authorization: `Bearer ${rkey}`, "Content-Type": "application/json" },

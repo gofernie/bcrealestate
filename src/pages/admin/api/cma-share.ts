@@ -42,7 +42,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     criteria: str(s.criteria, 300), activeCount: num(s.activeCount),
     confidence: s.confidence ? { level: str(s.confidence.level, 10), reasons: Array.isArray(s.confidence.reasons) ? s.confidence.reasons.slice(0, 5).map((r: any) => str(r, 200)) : [] } : null,
     subject: s.subject || null,
-    comps: comps.map((c: any) => ({ mls: str(c.mls, 20), image: str(c.image, 500), address: str(c.address), area: str(c.area, 80), soldDate: str(c.soldDate, 10), soldPrice: num(c.soldPrice), sqft: num(c.sqft), beds: num(c.beds), year: num(c.year), distKm: num(c.distKm), adjusted: num(c.adjusted) })),
+    comps: comps.map((c: any) => ({ mls: str(c.mls, 20), image: str(c.image, 500), address: str(c.address), area: str(c.area, 80), soldDate: str(c.soldDate, 10), soldPrice: num(c.soldPrice), sqft: num(c.sqft), beds: num(c.beds), year: num(c.year), distKm: num(c.distKm), adjusted: num(c.adjusted), baths: num(c.baths), lot: num(c.lot), weight: num(c.weight) })),
     actives: (Array.isArray(s.actives) ? s.actives.slice(0, 20) : []).map((a: any) => ({ mls: str(a.mls, 20), image: str(a.image, 500), address: str(a.address), area: str(a.area, 80), price: num(a.price), sqft: num(a.sqft), beds: num(a.beds), year: num(a.year), listedAt: str(a.listedAt, 10) })),
     agent, generatedAt: new Date().toISOString(),
   };
