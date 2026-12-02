@@ -83,25 +83,44 @@ export const GET: APIRoute = async ({ request, url }) => {
     ).trim();
 
     if (requestedMls) {
-      const { data: listing, error: listingError } = await supabase
+      // listing-photos-v2: any copy of the MLS® (two boards can share one, and the old .maybeSingle() failed on that),
+      // active first; if the cache has no photos, ask Repliers directly
+      const mlsClean = requestedMls.replace(/[^A-Za-z0-9]/g, "");
+      const { data: rows, error: listingError } = await supabase
         .from("listing_rows")
         .select("*")
-        .eq("status", "A")
-        .eq("mls_number", requestedMls)
-        .maybeSingle();
+        .eq("mls_number", mlsClean)
+        .limit(5);
 
       if (listingError) {
         return json({ ok: false, error: listingError.message }, 500);
       }
 
-      const images = collectListingPhotoUrls(
-        listing?.images,
-        listing?.photos,
-        listing?.photo_urls,
-        listing?.image_urls,
-        listing?.primary_image,
-        listing?.image_url
-      );
+      const sorted = (rows || []).sort((a: any, b: any) => Number(b?.status === "A") - Number(a?.status === "A"));
+      let images: string[] = [];
+      for (const listing of sorted) {
+        images = collectListingPhotoUrls(listing?.images, listing?.photos, listing?.photo_urls, listing?.image_urls, listing?.primary_image, listing?.image_url);
+        if (images.length) break;
+      }
+
+      if (!images.length) {
+        try {
+          const key = String(import.meta.env.REPLIERS_API_KEY || "");
+          const base = String(import.meta.env.REPLIERS_BASE_URL || "https://api.repliers.io");
+          if (key) {
+            const r = await fetch(`${base}/listings?mlsNumber=${encodeURIComponent(mlsClean)}&fields=mlsNumber,images,status`, { headers: { "REPLIERS-API-KEY": key }, signal: AbortSignal.timeout(6000) });
+            if (r.ok) {
+              const j: any = await r.json();
+              const imgs: string[] = ((j?.listings || []).find((l: any) => Array.isArray(l?.images) && l.images.length)?.images || []);
+              images = imgs.map((v) => String(v || "").trim()).filter(Boolean).map((v) => (/^https?:\/\//i.test(v) ? v : `https://cdn.repliers.io/${v.replace(/^\/+/, "")}?class=large`));
+            }
+          }
+        } catch (e) { console.warn("listing photo lookup failed", (e as any)?.message || e); }
+      }
+
+      if (!images.length) {
+        return json({ ok: false, error: sorted.length ? "That listing has no photos yet." : `MLS® ${mlsClean} wasn't found. Check the number; it needs to be an active listing.` });
+      }
 
       return json({ ok: true, images });
     }

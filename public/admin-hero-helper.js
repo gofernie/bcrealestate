@@ -3,17 +3,17 @@
   if (!saveBtn || document.getElementById("hero-help")) return;
   const siteId = (location.pathname.match(/\/admin\/sites\/([0-9a-f-]{36})/i) || [])[1];
   const LABEL = { visit: "every visit", hour: "every hour", day: "every day", week: "every week" };
-  const isTick = (el) => el && el.type === "checkbox" && /in rotation/i.test(el.closest("label")?.textContent || "");
-  const ticks = () => [...document.querySelectorAll('input[type="checkbox"]')].filter(isTick);
+  const isTick = (el) => el && el.name === "hero-pick" && el.type === "radio"; // hero-pick-v1
+  const ticks = () => [...document.querySelectorAll('input[name="hero-pick"]')];
 
   const box = document.createElement("div");
   box.id = "hero-help";
   box.style.cssText = "margin:12px 0;padding:12px 14px;border-radius:12px;background:#f3f6f9;border:1px solid rgba(31,58,90,.18)";
   box.innerHTML = `
     <div data-sum style="font-weight:700;font-size:.95rem;color:#181614"></div>
-    <div style="font-size:.82rem;color:rgba(24,22,20,.65);margin-top:4px">Tick the photos you want on the homepage. One ticked means it always shows. Several ticked take turns. Changes save on their own.</div>
+    <div style="font-size:.82rem;color:rgba(24,22,20,.65);margin-top:4px">Pick the one photo for the top of the homepage: one of your own, or one pulled from a listing with “Add photos from featured home”. It saves on its own.</div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
-      <label style="font-size:.85rem;font-weight:600">Change photo
+      <label style="font-size:.85rem;font-weight:600;display:none">Change photo
         <select data-rot style="margin-left:6px;padding:6px 10px;border-radius:10px;border:1px solid rgba(24,22,20,.22);font:inherit;background:#fff">
           <option value="visit">Every visit</option>
           <option value="hour">Every hour</option>
@@ -28,7 +28,7 @@
     const first = ticks()[0];
     const tile = first?.closest("div");
     let grid = tile;
-    while (grid && grid.parentElement && grid.parentElement.querySelectorAll('input[type="checkbox"]').length === grid.querySelectorAll('input[type="checkbox"]').length) grid = grid.parentElement;
+    while (grid && grid.parentElement && grid.parentElement.querySelectorAll('input[name="hero-pick"]').length === grid.querySelectorAll('input[name="hero-pick"]').length) grid = grid.parentElement;
     const target = grid?.parentElement ? grid : saveBtn.parentElement;
     if (box.parentElement !== target.parentElement || box.nextElementSibling !== target) target.before(box);
   };
@@ -39,9 +39,7 @@
   const update = () => {
     const n = ticks().filter((t) => t.checked).length;
     const mode = LABEL[rot.value] || "every day";
-    const text = n === 0 ? "No photos ticked: the homepage uses the default town photos."
-      : n === 1 ? "1 photo ticked: it always shows."
-      : `${n} photos ticked: they take turns, changing ${mode}.`;
+    const text = n === 0 ? "No photo picked: the homepage uses the default town photo." : "The highlighted photo is the one on the homepage.";
     if (sum.textContent !== text) sum.textContent = text;
   };
 

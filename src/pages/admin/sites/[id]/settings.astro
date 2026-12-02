@@ -1303,7 +1303,7 @@ const siteId = String(Astro.params.id || "");
                       });
                       grid.appendChild(b);
                     });
-                    hint.textContent = "Click a photo to add it, then click Save hero images.";
+                    hint.textContent = "Click a photo to use it as the homepage photo, then click Save hero images.";
                   } catch (err) { hint.textContent = err.message || "Could not load photos."; }
                   finally { btn.disabled = false; }
                 });
@@ -2488,24 +2488,25 @@ loadPage();
           setStatus("Unsaved changes");
         });
 
-        const tickedNow = currentImages().includes(url);
+        // hero-pick-v1: one photo, not a rotation. A radio per photo; picking one makes it the only hero photo.
+        const shown = currentImages();
+        const tickedNow = shown.length ? shown[0] === url : false;
         const tick = document.createElement("label");
         tick.style.cssText = "display:inline-flex;align-items:center;gap:6px;font-size:.8rem;font-weight:600;cursor:pointer;";
         const tickBox = document.createElement("input");
-        tickBox.type = "checkbox";
+        tickBox.type = "radio";
+        tickBox.name = "hero-pick";
         tickBox.checked = tickedNow;
         tickBox.addEventListener("change", () => {
+          if (!tickBox.checked) return;
           const city = selectedCity();
-          const lib = libraryFor(city);
-          const on = new Set(currentImages());
-          if (tickBox.checked) on.add(url); else on.delete(url);
-          heroImagesByCity[city] = lib.filter((u) => on.has(u));
-          heroLibraryByCity[city] = lib;
+          heroImagesByCity[city] = [url];
+          heroLibraryByCity[city] = libraryFor(city);
           renderImages();
           setStatus("Unsaved changes");
         });
-        tick.append(tickBox, document.createTextNode("In rotation"));
-        if (!tickedNow) card.style.opacity = ".5";
+        tick.append(tickBox, document.createTextNode(tickedNow ? "Showing" : "Use this"));
+        if (!tickedNow) card.style.opacity = ".6"; else card.style.boxShadow = "0 0 0 3px #2f6f73";
 
         footer.append(tick, remove);
         card.append(image, footer);
@@ -2551,11 +2552,9 @@ loadPage();
           throw new Error(result.error || "Could not import image.");
         }
 
-        const images = Array.isArray(heroImagesByCity[city])
-          ? [...heroImagesByCity[city]]
-          : [];
-        images.push(result.url);
-        heroImagesByCity[city] = images;
+        // hero-pick-v1: a newly added photo (upload, URL or listing photo) becomes the one shown; the rest stay in the library
+        heroLibraryByCity[city] = [...libraryFor(city).filter((u) => u !== result.url), result.url];
+        heroImagesByCity[city] = [result.url];
         input.value = "";
 
         if (selectedCity() === city) renderImages();
@@ -2670,11 +2669,9 @@ loadPage();
           throw new Error(result.error || "Upload failed.");
         }
 
-        const images = Array.isArray(heroImagesByCity[city])
-          ? [...heroImagesByCity[city]]
-          : [];
-        images.push(result.url);
-        heroImagesByCity[city] = images;
+        // hero-pick-v1: a newly added photo (upload, URL or listing photo) becomes the one shown; the rest stay in the library
+        heroLibraryByCity[city] = [...libraryFor(city).filter((u) => u !== result.url), result.url];
+        heroImagesByCity[city] = [result.url];
         renderImages();
         setStatus("Uploaded. Click Save hero images to publish.");
       } catch (error) {
@@ -3377,6 +3374,7 @@ loadPage();
       ).trim();
 
       if (hint) hint.textContent = `Selected: ${address} — MLS #${mls}. Click Save changes.`;
+      if (!input.dataset.hintClear) { input.dataset.hintClear = "1"; input.addEventListener("input", () => { if (hint) hint.textContent = ""; }); } // stale 'Selected:' line cleared when the number is typed over
     } catch (error) {
       if (hint) hint.textContent = error?.message || "Could not choose a home.";
     } finally {
