@@ -33,17 +33,18 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const median = (a: number[]) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const truthy = (v: any) => v === true || /^(true|yes|y|1)$/i.test(str(v));
 
-export type Family = "house" | "condo" | "townhouse" | "mobile" | "land" | "other";
+export type Family = "house" | "condo" | "townhouse" | "mobile" | "land" | "multi" | "other"; // cma-multi-v1: duplex / triplex / multi-family
 export function familyOf(t: any): Family {
   const s = lc(t);
   if (/mobile|manufact/.test(s)) return "mobile";
   if (/land|lot|acreage/.test(s)) return "land";
   if (/town|row/.test(s)) return "townhouse";
   if (/condo|apart/.test(s)) return "condo";
+  if (/multi|duplex|triplex|fourplex|quadplex|fiveplex/.test(s) && !/half duplex/.test(s)) return "multi"; // cma-multi-v1
   if (/house|single|detached|cabin|recreation|half duplex/.test(s)) return "house";
   return "other";
 }
-const SUFFIX: Record<Family, string> = { house: "SFH", condo: "CON", townhouse: "TWN", mobile: "MOB", land: "LND", other: "" };
+const SUFFIX: Record<Family, string> = { house: "SFH", condo: "CON", townhouse: "TWN", mobile: "MOB", land: "LND", multi: "SFH", other: "" }; // multi-family is time-adjusted on the house index
 const JUNK_TYPE = /fraction|timeshare|time share|commercial|business|parking|storage|locker|moorage|boat slip/i;
 const JUNK_DESC = /\b(fractional|timeshare|time share|1\/\d+ (share|interest)|moorage|boat slip|parking stall|storage locker)\b/i;
 const areaKey = (v: any) => lc(v).replace(/[-_]+/g, " ").replace(/\s+/g, " ");
@@ -379,8 +380,8 @@ async function buildContext(city: string, fam: Family, cutoff = "") {
   // cma-owntype-rates-v1: fit size/age rates on this type only (townhouses were being priced with condo sales)
   const yr = comps0.filter((c) => (cutoff ? c.soldDate < cutoff && c.soldDate >= cut0 : c.days <= 365) && (fam === "land" || c.sqft) && c.family === fam);
   const ppsf = median(yr.filter((c) => c.sqft && c.sqft > 300).map((c) => c.timePrice / c.sqft!)) || 400;
-  const useLot = fam === "house" || fam === "land";
-  const rates: any = { source: "defaults", sqft: 0.5 * ppsf, lot: fam === "land" ? 4 : 2, year: fam === "house" ? 1500 : 1000, ppsf: Math.round(ppsf) };
+  const useLot = fam === "house" || fam === "land" || fam === "multi";
+  const rates: any = { source: "defaults", sqft: 0.5 * ppsf, lot: fam === "land" ? 4 : 2, year: fam === "house" || fam === "multi" ? 1500 : 1000, ppsf: Math.round(ppsf) };
   {
     const feats = (c: any) => fam === "land" ? (c.lot ? [c.lot] : null) : (c.sqft && c.year ? (useLot ? (c.lot ? [c.sqft, c.lot, c.year] : null) : [c.sqft, c.year]) : null);
     const rows = yr.map((c) => ({ f: feats(c), y: c.timePrice })).filter((r) => r.f && (useLot ? r.f[fam === "land" ? 0 : 1] < 5 * 43560 : true));
@@ -592,7 +593,7 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
 
 /** cma-since-v1: what a past purchase price would be worth today, moved by the city's sold index. */
 export async function valueSince(city: string, family: Family, month: string, price: number) {
-  const index = await loadIndex(city, family === "other" ? "house" : family);
+  const index = await loadIndex(city, family === "other" || family === "multi" ? "house" : family);
   // cma-history-v1: before the sold index starts (or no index), use the cma_sales $/sq ft index back to 2009
   if ((!index || month < index.first) && hasCmaSales(city) && SUBTYPE[family === "other" ? "house" : family]) {
     const sub = SUBTYPE[family === "other" ? "house" : family], li = await cmaIndex(sub, [month]), then = li?.at(month);
@@ -616,7 +617,7 @@ export async function cityAreas(city: string) {
 const BANDS: Record<string, [number, number]> = { high: [0.87, 1.15], medium: [0.81, 1.16], low: [0.77, 1.37], mobile: [0.69, 1.45] };
 // Middle half (25th-75th percentile): where half of sales landed. Shown as the headline range.
 const CORE: Record<string, [number, number]> = { high: [0.945, 1.076], medium: [0.905, 1.065], low: [0.851, 1.147], mobile: [0.8, 1.09] };
-const TIER: Record<string, [number, number]> = { house: [350_000, 1_500_000], condo: [220_000, 800_000], townhouse: [300_000, 900_000], mobile: [150_000, 550_000], land: [0, Infinity], other: [0, Infinity] };
+const TIER: Record<string, [number, number]> = { multi: [400_000, 2_000_000], house: [350_000, 1_500_000], condo: [220_000, 800_000], townhouse: [300_000, 900_000], mobile: [150_000, 550_000], land: [0, Infinity], other: [0, Infinity] };
 
 export function confidenceOf(sm: { likely: number; spread: number; n: number }, fam: Family, widened: boolean, waterfront?: boolean | null, project?: string[]) {
   const low: string[] = [], med: string[] = [];
@@ -624,6 +625,7 @@ export function confidenceOf(sm: { likely: number; spread: number; n: number }, 
   if (pk === "fixer") low.push("Listing reads as a fixer; in testing, finished-home comps overvalued these by about 20-30%");
   else if (pk === "development") low.push("Listing is marketed on land or development potential; comps can miss that in either direction");
   if (fam === "mobile") low.push("Mobile homes are hard to value from comps (park, pad fees and age vary a lot)");
+  if (fam === "multi") med.push("Multi-family values follow the rents and suites as much as the comps; check the income too"); // cma-multi-v1
   if (widened) low.push("Not enough close matches, so the search was widened");
   if (sm.n < 6) low.push(`Only ${sm.n} comps`);
   else if (sm.n < 10) med.push(`${sm.n} comps`);
