@@ -157,6 +157,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
       await sb.from("crm_people").upsert({ site_id: siteId, person_key: key, display_name: name, email, manual: true, consent_express_on: new Date().toISOString().slice(0, 10), ...(soldMode ? {} : { listing_mls: mls, is_seller: true }), updated_at: new Date().toISOString() }, { onConflict: "site_id,person_key" });
       const crmUrl = `https://${si.domain}/crm-demo?t=${encodeURIComponent(signCrmDemo({ s: siteId, k: key, e: email, u: si.site.agent_id, x: Date.now() + 30 * 864e5 }))}`;
 
+      // pitch-all-links-v1: every "behind the scenes" feature links into their demo (the admin ones through the CRM demo sign-in)
+      const featureLinks: Record<string, string> = {
+        "Local guides": `https://${si.domain}/${si.city}/guides`,
+        "CRM email builder": crmUrl,
+        "Shortlists": crmUrl + "&next=shortlists",
+        "Sessions": crmUrl + "&next=sessions",
+        "Social posts and videos": crmUrl + "&next=social",
+      };
+
       // 4. the email
       const first = name.split(/\s+/)[0];
       const addr = short(s.address);
@@ -199,8 +208,8 @@ ${(soldMode ? soldValue : valueLine).replace(/\s+/g, " ").trim()}
 https://${si.domain}${pw ? `\nPassword: ${pw}` : ""}
 
 **What's behind the scenes**
-• [Local guides](https://${si.domain}/${si.city}/guides): answer a few questions about your area and the AI writes a polished article. Unique local content is what Google rewards, and the big portals can't copy it.
-• [CRM email builder](${crmUrl}): suggests a topic for each client and drops in market stats and graphs with a click.
+• Local guides: answer a few questions about your area and the AI writes a polished article. Unique local content is what Google rewards, and the big portals can't copy it.
+• CRM email builder: suggests a topic for each client and drops in market stats and graphs with a click.
 • Shortlists: hand-pick homes and send them as a private web page instead of a pile of links.
 • Sessions: see what each buyer actually looked at (which homes, how many photos, how long, what they skipped). Learn what they really want, not just what they tell you.
 • Social posts and videos: turn a listing, a market update or one of your guides into ready-to-post social content, including short videos, in a click.
@@ -212,11 +221,11 @@ ${crmUrl}
 It's all still in beta while I wait on VIREB approval and finish the company setup, so it's private for now (hence the password). That's why your honest take matters so much right now, especially on the numbers.
 
 Chris`;
-      return json({ ok: true, to: email, subject, body, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
+      return json({ ok: true, to: email, subject, body, links: featureLinks, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
     if (b.action === "send" || b.action === "preview") {
-      const to = normEmailX(b.to), subject = String(b.subject || "").trim().slice(0, 200), text = String(b.body || "").trim();
+      const to = normEmailX(b.to), subject = String(b.subject || "").trim().slice(0, 200); let text = String(b.body || "").trim();
       if (b.action === "send" && (!to || !subject || !text)) return json({ ok: false, error: "Needs a To address, subject and message." }, 400);
       const rkey = env("RESEND_API_KEY"); if (!rkey && b.action === "send") return json({ ok: false, error: "RESEND_API_KEY is not set." }, 500);
       const myName = env("DEFAULT_AGENT_NAME") || "Chris Crump", myEmail = env("DEFAULT_AGENT_EMAIL") || "chris@crump.ca";
@@ -246,6 +255,10 @@ Chris`;
       }
       // pitch-feature-links-v1: [Label](url) in the message becomes a bold link (HTML) or "Label (url)" (plain text)
       const mdLinks: string[] = [];
+      const fl: Record<string, string> = {};
+      if (b.links && typeof b.links === "object") for (const [lk, lu] of Object.entries(b.links)) if (typeof lu === "string" && /^https:\/\//.test(lu) && String(lk).length <= 40) fl[String(lk)] = lu;
+      const linked = (t: string) => t.replace(/^• ([^:\n]{2,40}):/gm, (m0, l) => (fl[l] ? `• [${l}](${fl[l]}):` : m0));
+      text = linked(text);
       const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, (_m, l, u) => { mdLinks.push(`<a href="${u}" style="color:#1f6b60">${l}</a>`); return `\u0001${mdLinks.length - 1}\u0001`; }).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\//.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>").replace(/\u0001(\d+)\u0001/g, (_m, i) => mdLinks[Number(i)] || "")}</div>`;
       const plainText = text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)");
       if (b.action === "preview") return json({ ok: true, html, from });

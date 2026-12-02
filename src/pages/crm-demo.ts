@@ -35,5 +35,9 @@ export const GET: APIRoute = async ({ url, cookies, redirect }) => {
   cookies.set(CRM_DEMO_COOKIE, raw, { path: "/", httpOnly: true, sameSite: "lax", secure, maxAge: Math.max(60, Math.floor((demo.x - Date.now()) / 1000)) });
   const code = String(import.meta.env.DEMO_ACCESS_CODE || "");
   if (code) cookies.set("demo_access", code, { path: "/", httpOnly: true, sameSite: "lax", secure, maxAge: 2592000 }); // the link stands in for the site password
+  // pitch-all-links-v1: the pitch email's feature links land on that screen of their own demo
+  const NEXT: Record<string, string> = { sessions: "/admin/intent-sessions", shortlists: "/shortlists", social: "/admin/social" };
+  const nx = NEXT[String(url.searchParams.get("next") || "")];
+  if (nx) return redirect(`${nx}?site_id=${encodeURIComponent(demo.s)}`, 303);
   return redirect(`/admin/person?site_id=${encodeURIComponent(demo.s)}&key=${encodeURIComponent(demo.k)}`, 303);
 };

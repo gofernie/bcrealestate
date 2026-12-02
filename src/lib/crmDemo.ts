@@ -26,26 +26,43 @@ export function readCrmDemo(token: string | null | undefined): CrmDemo | null {
 }
 
 // What a CRM-demo session may reach. Pages: only their own contact. APIs: only what that page uses, only for that contact.
+// crm-demo-keys-v1: one contact can have several keys (e.g. two emails merged into one person), and the person page
+// posts its main key, which may not be the one in the demo link. Treat every key of that same person as "their own".
+const demoKeyCache = new Map<string, { t: number; keys: string[] }>();
+async function demoKeys(demo: CrmDemo): Promise<string[]> {
+  const ck = demo.s + "|" + demo.k, hit = demoKeyCache.get(ck);
+  if (hit && Date.now() - hit.t < 60_000) return hit.keys;
+  let keys = [demo.k];
+  try {
+    const { loadPeople } = await import("./crm");
+    const { people } = await loadPeople(demo.s);
+    const p: any = people.find((x: any) => (x.keys || []).includes(demo.k));
+    if (p) keys = Array.from(new Set([demo.k, p.key, ...(p.keys || [])].filter(Boolean).map(String)));
+  } catch (e) { console.error("crm demo keys", e); }
+  demoKeyCache.set(ck, { t: Date.now(), keys });
+  return keys;
+}
+const isOwn = async (demo: CrmDemo, k: string) => k === demo.k || (await demoKeys(demo)).includes(k);
+
 export async function crmDemoBlock(demo: CrmDemo, pathname: string, url: URL, request: Request): Promise<{ redirect?: string; deny?: string } | null> {
+  // crm-demo-full-v1: the demo is the agent's whole admin on their own demo site (the demo account is an ordinary
+  // agent login, so the normal agent checks already keep it to that one site and off platform screens).
+  // What stays locked: anything that would email someone other than them, and CRM changes to anyone but their own contact.
   const home = `/admin/person?site_id=${encodeURIComponent(demo.s)}&key=${encodeURIComponent(demo.k)}`;
   const p = pathname.replace(/\/+$/, "");
   if (p === "/crm-demo") return null;
-  if (!p.startsWith("/admin/api/")) {
-    if (p === "/admin/person" && url.searchParams.get("site_id") === demo.s && url.searchParams.get("key") === demo.k) return null;
-    if (p === "/admin/plans" && url.searchParams.get("site_id") === demo.s) return null; // email plans are part of the CRM
-    return { redirect: home };
-  }
-  const api = p.slice("/admin/api/".length);
-  // the seller email values the listing in the background: allow plain read-only CMA lookups, not the AI photo read or back-testing
-  if (api === "cma") return request.method === "GET" && !["photoread", "backtest", "blind1", "fresh"].some((k) => url.searchParams.has(k)) ? null : { deny: "Not part of the CRM demo." };
-  if (!["people", "person-email", "plans", "checklist", "listing-search"].includes(api)) return { deny: "Not part of the CRM demo." };
-  if (url.searchParams.get("site_id") && url.searchParams.get("site_id") !== demo.s) return { deny: "Not part of the CRM demo." };
-  if (url.searchParams.get("key") && url.searchParams.get("key") !== demo.k) return { deny: "Not part of the CRM demo." };
+  const qSite = url.searchParams.get("site_id");
+  if (!p.startsWith("/admin/api/") && !p.startsWith("/api/")) return qSite && qSite !== demo.s ? { redirect: home } : null;
+  if (p === "/admin/api/session-send" || /^\/api\/shortlists\/send-(email|feedback)$/.test(p)) return { deny: "In the demo, sending to buyers is turned off. Emails only go to you." };
+  if (qSite && qSite !== demo.s) return { deny: "Not part of your demo." };
   if (request.method === "GET" || request.method === "HEAD") return null;
   const b: any = await request.clone().json().catch(() => ({}));
-  if (b.site_id && b.site_id !== demo.s) return { deny: "Not part of the CRM demo." };
-  if (b.key && b.key !== demo.k) return { deny: "In the demo you can only work on your own contact." };
-  if (api === "people" && ["create_person", "link_partner"].includes(String(b.action || ""))) return { deny: "Adding other people is turned off in the demo." };
+  if (b.site_id && b.site_id !== demo.s) return { deny: "Not part of your demo." };
+  const api = p.startsWith("/admin/api/") ? p.slice("/admin/api/".length) : "";
+  if (["people", "person-email", "plans", "checklist"].includes(api)) {
+    if (b.key && !(await isOwn(demo, String(b.key)))) return { deny: "In the demo you can only change your own contact." };
+    if (api === "people" && ["create_person", "link_partner"].includes(String(b.action || ""))) return { deny: "Adding other people is turned off in the demo." };
+  }
   if (api === "person-email" && b.to && String(b.to).trim().toLowerCase() !== String(demo.e || "").toLowerCase()) return { deny: "In the demo, emails only go to you." };
   return null;
 }
