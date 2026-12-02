@@ -47,6 +47,28 @@ export const GET: APIRoute = async ({ request }) => {
       .limit(1)
       .maybeSingle();
 
+  // realtorca-link-v1: the VIREB copy of a listing often has no REALTOR.ca link (it comes with the DDF copy).
+  // If it's missing, ask Repliers for this MLS® across boards, take details.moreInformationLink, and save it.
+  if (listingResult.data && !listingResult.data.realtor_ca_url && listingResult.data.mls_number) {
+    try {
+      const key = String(import.meta.env.REPLIERS_API_KEY || "");
+      const base = String(import.meta.env.REPLIERS_BASE_URL || "https://api.repliers.io");
+      if (key) {
+        const ctl = new AbortController(); const tmr = setTimeout(() => ctl.abort(), 2500);
+        const r = await fetch(`${base}/listings?mlsNumber=${encodeURIComponent(String(listingResult.data.mls_number))}&fields=mlsNumber,boardId,details.moreInformationLink&listings=true`, { headers: { "REPLIERS-API-KEY": key }, signal: ctl.signal }).finally(() => clearTimeout(tmr));
+        if (r.ok) {
+          const j: any = await r.json();
+          const link = (j?.listings || []).map((l: any) => String(l?.details?.moreInformationLink || "").trim()).find((v: string) => /realtor\.ca\/real-estate\//i.test(v));
+          if (link) {
+            const full = /^https?:\/\//i.test(link) ? link.replace(/^http:/i, "https:") : `https://${link.replace(/^\/+/, "")}`;
+            (listingResult.data as any).realtor_ca_url = full;
+            await supabase.from("listing_rows").update({ realtor_ca_url: full }).eq("mls_number", String(listingResult.data.mls_number));
+          }
+        }
+      }
+    } catch (e) { console.warn("realtor.ca link lookup failed", (e as any)?.message || e); }
+  }
+
   // listing_floorplans.listing_id stores listing_rows.id, not MLS number.
   // Passing an MLS into this UUID lookup can make the whole query fail.
   const canonicalListingId = String(

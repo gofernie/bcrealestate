@@ -2830,8 +2830,9 @@ function syncRealtorCaBadge(card) {
     safeRealtorCaUrl = "";
   }
 
-  sheetRealtorCaBadge.hidden = false;
-  sheetRealtorCaLink.href = safeRealtorCaUrl || "https://www.realtor.ca/";
+  /* realtorca-link-v1: only show the badge when we have this home's own REALTOR.ca page (never the homepage) */
+  sheetRealtorCaBadge.hidden = !safeRealtorCaUrl;
+  sheetRealtorCaLink.href = safeRealtorCaUrl || "#";
 }
 function openSheet(card, options = {}) {
   /* exact-photo-url-open-v4 */
