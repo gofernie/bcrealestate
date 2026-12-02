@@ -25,6 +25,11 @@ const contact = (p: any) => p.emails[0] || (p.phones[0] ? fmtPhone(p.phones[0]) 
 
 const day3 = Date.now() - 3 * 864e5, day14 = Date.now() - 14 * 864e5;
 const openT = UUID.test(siteId) ? ((await sbAdmin().from("crm_tasks").select("person_key, title, due_on").eq("site_id", siteId).is("done_at", null)).data || []) : [];
+// enq-filter-v1: latest enquiry text per person (for the Enquiries filter)
+const leadRows: any[] = UUID.test(siteId) ? ((await sbAdmin().from("intent_leads").select("created_at, email, phone, message, question").eq("site_id", siteId).order("created_at", { ascending: false }).limit(3000)).data || []) : [];
+const digits = (v: any) => String(v || "").replace(/\D/g, "").slice(-10);
+const lastLead = (p: any) => leadRows.find((l: any) => (l.email && p.emails.some((e: string) => String(e).toLowerCase() === String(l.email).toLowerCase())) || (digits(l.phone).length >= 7 && p.phones.some((ph: string) => digits(ph) === digits(l.phone))));
+const leadText = (l: any) => { const s = String(l?.question || l?.message || "").replace(/\s+/g, " ").trim(); return s.length > 110 ? s.slice(0, 108) + "…" : s; };
 const tmap = new Map();
 for (const x of openT) { if (!tmap.has(x.person_key)) tmap.set(x.person_key, []); tmap.get(x.person_key).push(x); }
 const tasksOf = (p: any) => p.keys.flatMap((k: string) => tmap.get(k) || []).sort((a: any, b: any) => String(a.due_on || "9999").localeCompare(String(b.due_on || "9999")));
@@ -34,42 +39,61 @@ const hot = people.filter((p) => !["closed", "past", "notnow"].includes(p.stage)
   .sort((a, b) => b.recentLoves - a.recentLoves || b.lastActivity - a.lastActivity);
 const fresh = people.filter((p) => !p.manual && p.stage === "new" && !p.lastAgentTouch && p.firstSeen > day14 && !dueNow.includes(p) && !hot.includes(p));
 const sellers = people.filter((p) => p.listingMls && Date.now() - (p.lastAgentTouch || 0) > 7 * 864e5).sort((a, b) => (a.lastAgentTouch || 0) - (b.lastAgentTouch || 0));
-const stageCount = (s: string) => people.filter((p) => p.stage === s).length;
+// day-panel-v1: "Do today" = tasks due now + suggested pokes; "Coming up" = next 7 days
+const tasksNow = dueNow.map((p: any) => ({ p, t: dueOf(p)[0] }));
+const upcoming = due.filter((p: any) => !dueNow.includes(p)).map((p: any) => ({ p, t: dueOf(p)[0] }));
+const pokeSeen = new Set<any>(dueNow);
+const pokes: any[] = [];
+const addPoke = (p: any, why: string, act: string, h?: string) => { if (pokeSeen.has(p)) return; pokeSeen.add(p); pokes.push({ p, why, act, h: h || href(p) }); };
+for (const p of people) { const l = lastLead(p); const at = l ? Date.parse(l.created_at) || 0 : 0; if (at && at > (p.lastAgentTouch || 0) && Date.now() - at < 30 * 864e5) addPoke(p, `Enquired ${ago(at)}, no reply yet`, "Reply", href(p) + "&email=reply"); }
+for (const p of hot) addPoke(p, `${p.lastWhat} · ${ago(p.lastActivity)}${p.recentLoves ? ` · ♥ ${p.recentLoves} this week` : ""}`, "Check in");
+for (const p of fresh) if (Date.now() - p.firstSeen > 864e5) addPoke(p, `New ${ago(p.firstSeen)}, not contacted yet`, "Say hi");
+for (const p of sellers) addPoke(p, p.lastAgentTouch ? `Seller, no update since ${ago(p.lastAgentTouch)}` : "Seller, no contact logged yet", "Send update", href(p) + "&email=price");
+const pokesShown = pokes.slice(0, 8);const stageCount = (s: string) => people.filter((p) => p.stage === s).length;
 const fc: any = {
   buyers: people.filter((p) => p.isBuyer).length, sellers: people.filter((p) => p.isSeller).length, tasks: people.filter((p) => tasksOf(p).length).length,
   overdue: people.filter((p) => { const t0 = tasksOf(p)[0]; return t0?.due_on && t0.due_on < today; }).length,
   loved: people.filter((p) => p.counts.loves).length,
   uncontacted: people.filter((p) => !p.lastAgentTouch).length,
   watching: people.filter((p) => p.counts.watches).length,
-  shortlists: people.filter((p) => p.counts.shortlists).length,
+  shortlists: people.filter((p) => p.counts.shortlists).length, enquiries: people.filter((p) => p.counts.enquiries).length,
 };
-const FILTERS = [["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has tasks"], ["overdue", "Overdue"], ["loved", "Loved homes"], ["uncontacted", "Not contacted"], ["watching", "Watching"], ["shortlists", "Shortlists"]];
+const FILTERS = [["enquiries", "Enquiries"], ["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has tasks"], ["overdue", "Overdue"], ["loved", "Loved homes"], ["uncontacted", "Not contacted"], ["watching", "Watching"], ["shortlists", "Shortlists"]];
 ---
 <html lang="en">
 <head>
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>People · Locus Admin</title>
+  <title>Contacts · Locus Admin</title>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <CrmStyles />
-</head>
+<style>.prow .enqmsg{display:none;font-style:normal;font-size:.8rem;line-height:1.35;color:#5d574e;margin:3px 0}#plist.show-enq .prow .enqmsg{display:block}</style>
 <body>
   <AdminTopNav siteId={siteId} />
   <main class="crm">
-    <h1>People</h1>
+    <h1>Contacts</h1>
     <p class="sub">Everyone who's enquired, saved a search, got a shortlist or is watching a home, merged into one record each.</p>
 
     {!site && <p>Choose a site first.</p>}
     {site && (
       <>
+        <style is:inline>.day{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px;margin:8px 0 28px}.day-main{background:#181614;color:#fff;border-radius:14px;padding:20px 22px}.day-h{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}.day-h h3{margin:0;font-size:1.2rem;color:#fff}.day-h span{color:#a8a196;font-size:.85rem;font-weight:600}.dr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:11px 0;border-top:1px solid #2c2925;text-decoration:none;color:inherit}.dr strong{font-size:.95rem}.dr .why{grid-column:1;font-size:.82rem;color:#c9c2b6;overflow-wrap:anywhere}.dr .why.overdue{color:#ff9b8f;font-weight:600}.dr .act{grid-row:1/3;grid-column:2;align-self:center;font-size:.76rem;font-weight:700;padding:6px 11px;border-radius:999px;background:#fff;color:#181614;white-space:nowrap}.dr .act.sug{background:#2c2925;color:#f3d98b}.dr:hover strong{text-decoration:underline}.day-more,.day-empty{padding-top:12px;font-size:.82rem;color:#a8a196}.day-side{background:#fff;border:1px solid #e6dfd3;border-radius:14px;padding:18px 20px}.day-side h4{margin:0 0 6px;font-size:.72rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#8a8378}.day-side .dr{grid-template-columns:1fr;border-top-color:#f0ebe2}.day-side .dr .why{color:#8a8378}.day-side .day-empty{color:#8a8378}@media(max-width:900px){.day{grid-template-columns:1fr}}</style>
+        <section class="day">
+          <div class="day-main">
+            <div class="day-h"><h3>Do today</h3><span>{tasksNow.length + pokesShown.length ? `${tasksNow.length + pokesShown.length} to do` : ""}</span></div>
+            {tasksNow.map(({ p, t }: any) => <a class="dr" href={href(p)}><strong>{p.name}</strong><span class={"why" + (today > t.due_on ? " overdue" : "")}>{today > t.due_on ? "Overdue · " : ""}{fuText(t.due_on)} · {t.title}</span><span class="act">Task</span></a>)}
+            {pokesShown.map((k: any) => <a class="dr" href={k.h}><strong>{k.p.name}</strong><span class="why">{k.why}</span><span class="act sug">{k.act}</span></a>)}
+            {pokes.length > pokesShown.length && <div class="day-more">+{pokes.length - pokesShown.length} more suggestions in the lists below</div>}
+            {!(tasksNow.length + pokesShown.length) && <div class="day-empty">You're all caught up.</div>}
+          </div>
+          <div class="day-side">
+            <h4>Coming up · next 7 days</h4>
+            {upcoming.slice(0, 8).map(({ p, t }: any) => <a class="dr" href={href(p)}><strong>{p.name}</strong><span class="why">{fuText(t.due_on)} · {t.title}</span></a>)}
+            {!upcoming.length && <div class="day-empty">Nothing scheduled.</div>}
+          </div>
+        </section>
         <h2>Today</h2>
         <section class="today">
-          <div class="crm-card">
-            <h3>Tasks {!!(due.length) && <span class="n">{due.length}</span>}</h3>
-            <p class="hint">Overdue, today and the next 7 days.</p>
-            {due.slice(0, 8).map((p) => { const t0 = dueOf(p)[0]; const more = tasksOf(p).length - 1; return <a class="t" href={href(p)}><strong>{p.name}</strong><span class={today > t0.due_on ? "overdue" : ""}>{fuText(t0.due_on)} · {t0.title}{more > 0 ? ` · +${more} more` : ""}</span></a>; })}
-            {due.length > 8 && <div class="empty">+{due.length - 8} more people with tasks due</div>}
-            {!due.length && <div class="empty">Nothing in the next 7 days.</div>}
-          </div>
+          
           <div class="crm-card">
             <h3>Active since you last reached out {!!(hot.length) && <span class="n">{hot.length}</span>}</h3>
             <p class="hint">Loved, liked or asked about homes in the last 3 days.</p>
@@ -117,10 +141,10 @@ const FILTERS = [["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has ta
         </div>
         <div class="crm-card plist" id="plist" data-today={today}>
           {people.map((p) => (
-            <a class="prow" href={href(p)} data-stage={p.stage} data-buyer={p.isBuyer ? "1" : ""} data-seller={p.isSeller ? "1" : ""} data-q={[p.name, ...p.emails, ...p.phones, p.address || "", p.spouseName || ""].join(" ").toLowerCase()} data-name={String(p.name).toLowerCase()} data-last={p.lastActivity} data-first={p.firstSeen} data-touch={p.lastAgentTouch} data-loves={p.counts.loves} data-enq={p.counts.enquiries} data-sl={p.counts.shortlists} data-watch={p.counts.watches} data-ntask={tasksOf(p).length} data-task={tasksOf(p)[0]?.due_on || (tasksOf(p).length ? "9999" : "")}>
+            <a class="prow" href={href(p)} data-stage={p.stage} data-buyer={p.isBuyer ? "1" : ""} data-seller={p.isSeller ? "1" : ""} data-q={[p.name, ...p.emails, ...p.phones, p.address || "", p.spouseName || ""].join(" ").toLowerCase()} data-name={String(p.name).toLowerCase()} data-last={p.lastActivity} data-first={p.firstSeen} data-touch={p.lastAgentTouch} data-loves={p.counts.loves} data-enq={p.counts.enquiries} data-sl={p.counts.shortlists} data-watch={p.counts.watches} data-lastenq={(() => { const l = lastLead(p); return l ? Date.parse(l.created_at) || 0 : 0; })()} data-ntask={tasksOf(p).length} data-task={tasksOf(p)[0]?.due_on || (tasksOf(p).length ? "9999" : "")}>
               <div class="nm"><strong>{p.name}</strong><span>{contact(p)}</span>{p.address && <span style="font-size:.78rem;color:#a8a196;">{p.address}</span>}</div>
               <div><span class={"stage stage-" + p.stage}>{stageLabel(p.stage)}</span></div>
-              <div class="last"><b>{p.lastWhat || "—"}</b><span>{ago(p.lastActivity)}{p.lastAgentTouch ? ` · you: ${ago(p.lastAgentTouch)}` : ""}</span></div>
+              <div class="last"><b>{p.lastWhat || "—"}</b>{(() => { const tx = leadText(lastLead(p)); return tx ? <em class="enqmsg">“{tx}”</em> : null; })()}<span>{ago(p.lastActivity)}{p.lastAgentTouch ? ` · you: ${ago(p.lastAgentTouch)}` : ""}</span></div>
               <div class="cnt">
                 {!!(p.counts.loves) && <i class="love">♥ {p.counts.loves}</i>}
                 {!!(p.counts.enquiries) && <i>{p.counts.enquiries} enquir{p.counts.enquiries === 1 ? "y" : "ies"}</i>}
@@ -142,7 +166,7 @@ const FILTERS = [["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has ta
       var today = list.dataset.today || "";
       var rows = Array.prototype.slice.call(list.querySelectorAll(".prow"));
       function num(r, k) { return Number(r.dataset[k] || 0); }
-      var F = { buyers: function (r) { return r.dataset.buyer === "1"; }, sellers: function (r) { return r.dataset.seller === "1"; },
+      var F = { enquiries: function (r) { return num(r, "enq") > 0; }, buyers: function (r) { return r.dataset.buyer === "1"; }, sellers: function (r) { return r.dataset.seller === "1"; },
         tasks: function (r) { return num(r, "ntask") > 0; },
         overdue: function (r) { var t = r.dataset.task; return !!t && t !== "9999" && t < today; },
         loved: function (r) { return num(r, "loves") > 0; },
@@ -181,13 +205,13 @@ const FILTERS = [["buyers", "Buyers"], ["sellers", "Sellers"], ["tasks", "Has ta
         });
       });
       document.querySelectorAll(".bar .fchip").forEach(function (c) {
-        c.addEventListener("click", function () { var k = c.dataset.f, was = !!filters[k]; filters = {}; document.querySelectorAll(".bar .fchip").forEach(function (x) { x.classList.remove("on"); }); if (!was) { filters[k] = true; c.classList.add("on"); } apply(); });
+        c.addEventListener("click", function () { var k = c.dataset.f, was = !!filters[k]; filters = {}; document.querySelectorAll(".bar .fchip").forEach(function (x) { x.classList.remove("on"); }); if (!was) { filters[k] = true; c.classList.add("on"); } if (filters.enquiries) { rows.sort(function (a, b) { return num(b, "lastenq") - num(a, "lastenq"); }); rows.forEach(function (r) { list.appendChild(r); }); } else sort(); list.classList.toggle("show-enq", !!filters.enquiries); apply(); });
       });
       if (sel) {
         try { var saved = localStorage.getItem("people-sort"); if (saved && S[saved]) sel.value = saved; } catch (e) {}
         sel.addEventListener("change", sort);
       }
-      sort(); apply();
+      sort(); apply(); try { var f0 = new URLSearchParams(location.search).get("f"); var c0 = f0 && document.querySelector('.bar .fchip[data-f="' + f0 + '"]'); if (c0) c0.click(); } catch (e) {}
     })();
   </script>
 <script is:inline>
