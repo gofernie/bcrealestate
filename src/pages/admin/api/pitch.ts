@@ -175,6 +175,7 @@ https://${si.domain}${pw ? `\nPassword: ${pw}` : ""}
 • CRM email builder: suggests a topic for each client and drops in market stats and graphs with a click.
 • Shortlists: hand-pick homes and send them as a private web page instead of a pile of links.
 • Sessions: see what each buyer actually looked at (which homes, how many photos, how long, what they skipped). Learn what they really want, not just what they tell you.
+• Social posts and videos: turn a listing, a market update or one of your guides into ready-to-post social content, including short videos, in a click.
 
 **Try the CRM now**
 This link signs you in as your own contact${soldMode ? "" : ", set up as the seller of your listing"}. Send yourself an email and see what your clients would get:
