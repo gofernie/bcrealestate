@@ -242,15 +242,15 @@ Chris`;
           n(c.sold) ? `Sold for <b>${money(n(c.sold))}</b>` : n(c.listPrice) ? `Listed at <b>${money(n(c.listPrice))}</b>` : "",
           n(c.compsAlone) ? `Comps ${k(n(c.compsAlone))}${n(c.withCondition) && n(c.withCondition) !== n(c.compsAlone) ? ` &rarr; with condition <b style="color:#2f6f73">${k(n(c.withCondition))}</b>` : ""}` : "",
         ].filter(Boolean).map((t) => `<div style="font-size:13px;color:#444444;margin:2px 0">${t}</div>`).join("");
-        const img = `<img src="${esc(ph)}" width="200" alt="${esc(String(b.photo_alt || "Your listing"))}" style="display:block;width:200px;height:auto;border:0;border-radius:10px 0 0 10px">`;
-        photoHtml = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px;margin:0 0 20px;border:1px solid #e4e0d6;border-radius:10px;background:#faf9f6;border-collapse:separate"><tr>`
-          // pitch-card-tidy-v1: photo fills the full card height (cover); Outlook desktop gets the plain image
-          + `<td width="200" valign="middle" bgcolor="#e9e5db" background="${esc(ph)}" style="padding:0;width:200px;background-color:#e9e5db;background-image:url('${esc(ph)}');background-size:cover;background-position:center;border-radius:10px 0 0 10px">`
-          + `<!--[if mso]>${img}<![endif]--><!--[if !mso]><!-->${link ? `<a href="${link}" style="display:block;width:200px;min-height:150px;text-decoration:none">&nbsp;</a>` : `<div style="width:200px;min-height:150px">&nbsp;</div>`}<!--<![endif]--></td>`
-          + `<td valign="middle" style="padding:14px 16px;font-family:Arial,Helvetica,sans-serif">`
+        // pitch-card-stack-v1: photo on top, text underneath, so it reads well on a phone (side by side squeezed the text into a thin column)
+        const img = `<img src="${esc(ph)}" width="560" alt="${esc(String(b.photo_alt || "Your listing"))}" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:10px 10px 0 0">`;
+        const photoCell = `<td height="200" bgcolor="#e9e5db" background="${esc(ph)}" style="padding:0;height:200px;background-color:#e9e5db;background-image:url('${esc(ph)}');background-size:cover;background-position:center;border-radius:10px 10px 0 0">`
+          + `<!--[if mso]>${img}<![endif]--><!--[if !mso]><!-->${link ? `<a href="${link}" style="display:block;width:100%;height:200px;text-decoration:none">&nbsp;</a>` : `<div style="height:200px">&nbsp;</div>`}<!--<![endif]--></td>`;
+        photoHtml = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px;margin:0 0 20px;border:1px solid #e4e0d6;border-radius:10px;background:#faf9f6;border-collapse:separate">`
+          + `<tr>${photoCell}</tr>`
+          + `<tr><td style="padding:12px 16px 14px;font-family:Arial,Helvetica,sans-serif">`
           + `<div style="font-size:10.5px;letter-spacing:1px;font-weight:bold;color:#2f6f73;text-transform:uppercase">${c.sold ? "Your sale &middot; blind CMA" : "Your listing &middot; quick CMA"}</div>`
           + `<div style="font-size:18px;font-weight:bold;color:#1a1a1a;margin:4px 0 6px;line-height:1.25">${esc(String(b.photo_alt || ""))}</div>${lines}`
-          // pitch-card-nobutton: no button, so the eye goes to the reading below
           + `</td></tr></table>`;
       }
       // pitch-feature-links-v1: [Label](url) in the message becomes a bold link (HTML) or "Label (url)" (plain text)
