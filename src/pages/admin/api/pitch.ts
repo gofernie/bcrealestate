@@ -163,7 +163,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       // pitch-all-links-v1: every "behind the scenes" feature links into their demo (the admin ones through the CRM demo sign-in)
       const featureLinks: Record<string, string> = {
         "Local guides": `https://${si.domain}/${si.city}/guides`,
-        "CRM email builder": crmUrl,
+        "CRM email builder": crmUrl + "&next=email", // opens their contact with the email box already open
         "Shortlists": crmUrl + "&next=shortlists",
         "Sessions": crmUrl + "&next=sessions",
         "Social posts and videos": crmUrl + "&next=social",

@@ -47,6 +47,7 @@ export const GET: APIRoute = async ({ url, cookies, redirect }) => {
     const sk = String(url.searchParams.get("skip") || "").replace(/[^A-Za-z0-9,]/g, "").slice(0, 400);
     return redirect(`/admin/cma?site_id=${encodeURIComponent(demo.s)}${m ? `&mls=${m}` : ""}${sk ? `&skip=${sk}` : ""}`, 303);
   }
+  if (url.searchParams.get("next") === "email") return redirect(`/admin/person?site_id=${encodeURIComponent(demo.s)}&key=${encodeURIComponent(demo.k)}&compose=1`, 303); // compose-link-v1
   const nx = NEXT[String(url.searchParams.get("next") || "")];
   if (nx) return redirect(`${nx}?site_id=${encodeURIComponent(demo.s)}`, 303);
   return redirect(`/admin/person?site_id=${encodeURIComponent(demo.s)}&key=${encodeURIComponent(demo.k)}`, 303);
