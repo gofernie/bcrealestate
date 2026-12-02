@@ -33,7 +33,16 @@ export const POST: APIRoute = async ({ request }) => {
     if (type === "email.opened" || type === "email.clicked") {
       const pid = String(d.email_id || ""); if (!pid) return res({ ok: true });
       const { data: m } = await sb.from("session_messages").select("site_id, to_email, subject").eq("provider_id", pid).limit(1).maybeSingle();
-      if (!m?.site_id) return res({ ok: true, skipped: "not a CRM email" });
+      if (!m?.site_id) {
+        // pitch-log-v1: opens and clicks on agent pitch emails
+        const { data: pr } = await sb.from("agent_pitches").select("id, open_count, click_count, opened_at, clicked_at").eq("provider_id", pid).limit(1).maybeSingle();
+        if (pr) {
+          const now = new Date().toISOString();
+          await sb.from("agent_pitches").update(type === "email.opened" ? { open_count: (pr.open_count || 0) + 1, opened_at: pr.opened_at || now, updated_at: now } : { click_count: (pr.click_count || 0) + 1, clicked_at: pr.clicked_at || now, updated_at: now }).eq("id", pr.id);
+          return res({ ok: true, pitch: true });
+        }
+        return res({ ok: true, skipped: "not a CRM email" });
+      }
       await sb.from("crm_email_events").insert({ site_id: m.site_id, provider_id: pid, kind: type === "email.opened" ? "open" : "click", email: String(m.to_email || emailOf(d.to)).toLowerCase(), subject: m.subject || d.subject || null, link: type === "email.clicked" ? String(d.click?.link || "").slice(0, 1000) || null : null });
       return res({ ok: true });
     }

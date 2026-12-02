@@ -117,6 +117,15 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       </div>
       <p class="msg" id="m3"></p>
     </section>
+    <section class="pc" id="log">
+      <h2>Who's had a demo</h2>
+      <div class="row" style="align-items:center;margin-bottom:10px">
+        <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="log-all" /> Show demo sites not pitched yet</label>
+        <span class="msg" id="log-m" style="margin:0"></span>
+      </div>
+      <div id="log-wrap"><p class="msg">Loading…</p></div>
+      <p class="msg">"What they did" fills in by itself for pitches sent from this page: when they open the email, click a link in it, and sign into their demo. Your own copy and your own test clicks count too.</p>
+    </section>
   </main>
   <div id="pvw" hidden style="position:fixed;inset:0;background:rgba(15,25,25,.7);z-index:2000;display:flex;align-items:flex-start;justify-content:center;padding:24px;overflow:auto">
     <div style="background:#fff;border-radius:10px;width:min(720px,100%);box-shadow:0 10px 40px rgba(0,0,0,.35);overflow:hidden">
@@ -283,11 +292,52 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
           $("s3").hidden = false; $("s3").scrollIntoView({ behavior: "smooth" });
         }).catch(function (e) { busy($("build"), false, "Make the pitch"); $("m2").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
       };
+      // pitch-log-v1
+      var STAT = ["sent", "replied", "call booked", "trying it", "signed up", "not now"];
+      function ago(t) { if (!t) return ""; var d = Math.round((Date.now() - new Date(t).getTime()) / 864e5); return d <= 0 ? "today" : d === 1 ? "yesterday" : d + " days ago"; }
+      function day(t) { return t ? new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric" }) : ""; }
+      var logData = null;
+      function renderLog() {
+        if (!logData) return;
+        var bySite = {}; logData.pitches.forEach(function (p) { (bySite[p.site_id] = bySite[p.site_id] || []).push(p); });
+        var rows = logData.pitches.slice();
+        // pitch-log-v2: five columns that fit: who, sent, what they did, status, notes
+        var act = function (p) {
+          var bits = [];
+          if (p.channel !== "manual") { bits.push(p.open_count ? "Opened " + (p.open_count > 1 ? p.open_count + "×" : "") + " " + ago(p.opened_at) : "Not opened yet"); if (p.click_count) bits.push("Clicked a link " + ago(p.clicked_at)); }
+          if (p.demo_visits) bits.push("Used the demo " + (p.demo_visits > 1 ? p.demo_visits + "× · last " : "") + ago(p.last_demo_at));
+          return bits.length ? bits.map(esc).join("<br>") : '<span class="wt">No activity yet</span>';
+        };
+        var html = '<table class="comps" style="table-layout:fixed;width:100%"><colgroup><col style="width:30%"><col style="width:13%"><col style="width:23%"><col style="width:15%"><col style="width:19%"></colgroup><thead><tr><th>Agent</th><th>Sent</th><th>What they did</th><th>Status</th><th>Notes</th></tr></thead><tbody>' +
+          rows.map(function (p) {
+            return '<tr><td><b>' + esc(p.agent_name || p.domain || "") + '</b><br><span class="wt">' + esc(p.domain || "") + "</span>" +
+              (p.report_url || p.address ? '<br><span class="wt">Listing: ' + (p.report_url ? '<a href="' + esc(p.report_url) + '" target="_blank">' + esc(p.address || p.mls || "report") + "</a>" : esc(p.address || "")) + "</span>" : "") + "</td>" +
+              "<td>" + day(p.sent_at) + '<br><span class="wt">' + (p.channel === "manual" ? "by hand" : "email") + "</span></td>" +
+              "<td>" + act(p) + "</td>" +
+              '<td><select data-st="' + esc(p.id) + '" style="font-size:13px;padding:4px 6px;width:100%">' + STAT.map(function (x) { return "<option" + (x === p.status ? " selected" : "") + ">" + x + "</option>"; }).join("") + "</select></td>" +
+              '<td><input data-nt="' + esc(p.id) + '" value="' + esc(p.notes || "") + '" placeholder="Add a note" style="font-size:13px;padding:4px 6px;width:100%" /></td></tr>';
+          }).join("");
+        if ($("log-all").checked) {
+          html += logData.sites.filter(function (st) { return !bySite[st.id]; }).map(function (st) {
+            return '<tr style="opacity:.75"><td><b>' + esc(st.site_name || st.domain) + '</b><br><span class="wt">' + esc(st.domain) + '</span></td><td colspan="3"><span class="wt">Not pitched yet</span></td><td><button type="button" class="btn ghost" data-mark="' + esc(st.id) + '" data-nm="' + esc(st.site_name || "") + '" style="padding:5px 10px;font-size:13px">Mark as sent</button></td></tr>';
+          }).join("");
+        }
+        html += "</tbody></table>";
+        if (!rows.length && !$("log-all").checked) html = '<p class="msg">No pitches logged yet. Tick the box to see your demo sites and mark any you sent by text or Gmail.</p>';
+        $("log-wrap").innerHTML = html;
+        $("log-wrap").querySelectorAll("[data-st]").forEach(function (sel) { sel.onchange = function () { api({ action: "status", id: sel.getAttribute("data-st"), status: sel.value }).then(function (j) { $("log-m").innerHTML = j.ok ? '<span class="ok">Saved</span>' : '<span class="err">' + esc(j.error) + "</span>"; }); }; });
+        $("log-wrap").querySelectorAll("[data-nt]").forEach(function (inp) { inp.onchange = function () { api({ action: "status", id: inp.getAttribute("data-nt"), notes: inp.value }).then(function (j) { $("log-m").innerHTML = j.ok ? '<span class="ok">Saved</span>' : '<span class="err">' + esc(j.error) + "</span>"; }); }; });
+        $("log-wrap").querySelectorAll("[data-mark]").forEach(function (bt) { bt.onclick = function () { var how = prompt("How did you send it? (e.g. text, Gmail, in person)", "text"); if (how === null) return; bt.disabled = true; api({ action: "mark", site_id: bt.getAttribute("data-mark"), name: bt.getAttribute("data-nm"), notes: how ? "Sent by " + how : "" }).then(function () { loadLog(); }); }; });
+      }
+      function loadLog() { api({ action: "log" }).then(function (j) { if (!j.ok) { $("log-wrap").innerHTML = '<p class="msg err">' + esc(j.error || "Couldn't load the list") + "</p>"; return; } logData = j; renderLog(); }).catch(function (e) { $("log-wrap").innerHTML = '<p class="msg err">' + esc(e.message) + "</p>"; }); }
+      $("log-all").onchange = renderLog;
+      loadLog();
+
       $("send").onclick = function () {
         busy($("send"), true, "Sending…"); $("m3").textContent = "";
-        api({ action: "send", to: $("to").value, subject: $("subject").value, body: $("body").value, links: lastBuild ? lastBuild.links : null, bcc_me: $("bcc").checked, photo: lastBuild && lastBuild.photo && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? (lastBuild.valuationUrl || lastBuild.reportUrl) : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null }).then(function (j) {
+        api({ action: "send", to: $("to").value, subject: $("subject").value, body: $("body").value, links: lastBuild ? lastBuild.links : null, bcc_me: $("bcc").checked, photo: lastBuild && lastBuild.photo && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? (lastBuild.valuationUrl || lastBuild.reportUrl) : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null, pitch: { site_id: $("site").value, mls: $("mls").value.trim(), name: $("name").value, address: lastBuild ? lastBuild.address : "", report_url: lastBuild ? lastBuild.reportUrl : "" } }).then(function (j) {
           if (!j.ok) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
-          $("send").textContent = "Sent ✓"; $("m3").innerHTML = '<span class="ok">Sent to ' + esc($("to").value) + " from " + esc(j.from) + ".</span>";
+          $("send").textContent = "Sent ✓"; loadLog(); $("m3").innerHTML = '<span class="ok">Sent to ' + esc($("to").value) + " from " + esc(j.from) + ".</span>";
         }).catch(function (e) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
       };
       $("usephoto").onchange = function () { var pv = $("photo-prev"); if (pv) pv.style.display = $("usephoto").checked ? "" : "none"; };

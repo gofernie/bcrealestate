@@ -227,6 +227,27 @@ Chris`;
       return json({ ok: true, to: email, subject, body, links: featureLinks, valuationUrl, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
+    // pitch-log-v1: the "Who's had a demo" list on the pitch page
+    if (b.action === "log") {
+      const { data: sites } = await sb.from("sites").select("id, site_name, domain").ilike("domain", "%.bc.realestate").order("site_name");
+      const { data: rows } = await sb.from("agent_pitches").select("*").order("sent_at", { ascending: false }).limit(500);
+      return json({ ok: true, sites: sites || [], pitches: rows || [] });
+    }
+    if (b.action === "mark") { // sent some other way (text, Gmail, in person)
+      if (!UUID.test(siteId)) return json({ ok: false, error: "Pick a site." }, 400);
+      const { data: st } = await sb.from("sites").select("domain, site_name").eq("id", siteId).maybeSingle();
+      const { error } = await sb.from("agent_pitches").insert({ site_id: siteId, domain: st?.domain || null, agent_name: String(b.name || st?.site_name || "").slice(0, 120) || null, channel: "manual", notes: String(b.notes || "").slice(0, 500) || null, sent_at: b.sent_at && /^\d{4}-\d{2}-\d{2}$/.test(String(b.sent_at)) ? `${b.sent_at}T12:00:00Z` : new Date().toISOString() });
+      return error ? json({ ok: false, error: error.message }, 500) : json({ ok: true });
+    }
+    if (b.action === "status") {
+      if (!UUID.test(String(b.id || ""))) return json({ ok: false, error: "No pitch." }, 400);
+      const upd: any = { updated_at: new Date().toISOString() };
+      if (b.status != null) upd.status = String(b.status).slice(0, 40);
+      if (b.notes != null) upd.notes = String(b.notes).slice(0, 1000);
+      const { error } = await sb.from("agent_pitches").update(upd).eq("id", b.id);
+      return error ? json({ ok: false, error: error.message }, 500) : json({ ok: true });
+    }
+
     if (b.action === "send" || b.action === "preview") {
       const to = normEmailX(b.to), subject = String(b.subject || "").trim().slice(0, 200); let text = String(b.body || "").trim();
       if (b.action === "send" && (!to || !subject || !text)) return json({ ok: false, error: "Needs a To address, subject and message." }, 400);
@@ -271,6 +292,14 @@ Chris`;
       });
       const j: any = await r.json().catch(() => ({}));
       if (!r.ok) return json({ ok: false, error: j?.message || "Resend error " + r.status }, 502);
+      // pitch-log-v1: remember who got a demo (opens, clicks and demo sign-ins are filled in later)
+      try {
+        const pl: any = b.pitch || {};
+        if (UUID.test(String(pl.site_id || ""))) {
+          const { data: st } = await sb.from("sites").select("domain").eq("id", pl.site_id).maybeSingle();
+          await sb.from("agent_pitches").insert({ site_id: pl.site_id, domain: String(st?.domain || "") || null, agent_name: String(pl.name || "").slice(0, 120) || null, sent_to: to, subject, mls: String(pl.mls || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || null, address: String(pl.address || "").slice(0, 200) || null, report_url: /^https:\/\//.test(String(pl.report_url || "")) ? String(pl.report_url).slice(0, 300) : null, channel: "email", provider_id: j.id || null });
+        }
+      } catch (e) { console.error("pitch log failed", e); }
       return json({ ok: true, id: j.id, from });
     }
     return json({ ok: false, error: "Unknown action" }, 400);

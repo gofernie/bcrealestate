@@ -31,6 +31,11 @@ export const GET: APIRoute = async ({ url, cookies, redirect }) => {
   let { error: vErr } = await sb.auth.verifyOtp({ token_hash: tokenHash, type: "email" });
   if (vErr) ({ error: vErr } = await sb.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" as any }));
   if (vErr) return page("Couldn't sign in to the demo. " + vErr.message, 500);
+  // pitch-log-v1: count the sign-in on their latest pitch
+  try {
+    const { data: lp } = await admin.from("agent_pitches").select("id, demo_visits").eq("site_id", demo.s).order("sent_at", { ascending: false }).limit(1).maybeSingle();
+    if (lp) await admin.from("agent_pitches").update({ demo_visits: (lp.demo_visits || 0) + 1, last_demo_at: new Date().toISOString() }).eq("id", lp.id);
+  } catch {}
   const secure = !import.meta.env.DEV;
   cookies.set(CRM_DEMO_COOKIE, raw, { path: "/", httpOnly: true, sameSite: "lax", secure, maxAge: Math.max(60, Math.floor((demo.x - Date.now()) / 1000)) });
   const code = String(import.meta.env.DEMO_ACCESS_CODE || "");
