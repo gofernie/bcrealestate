@@ -1,0 +1,65 @@
+---
+// listing-kit-v1: for a signed-in agent on their own site, adds a "✦ Make content" button to listing cards and
+// listing pages for their own and their office's active listings. Public visitors: no request, nothing shown.
+---
+<style is:global>
+  .alt-btn { position: absolute; z-index: 6; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: .3em; padding: .38em .7em; border: 0; border-radius: 999px; background: rgba(18,32,43,.88); color: #fff; font: 600 12px/1.1 system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .alt-btn:hover { background: var(--accent, #2f6f73); }
+  .alt-btn.office::after { content: "office"; font-weight: 500; opacity: .7; margin-left: .2em; }
+  .alt-float { position: fixed; z-index: 9990; right: 18px; bottom: 18px; top: auto; left: auto; padding: .7em 1.1em; font-size: 14px; }
+</style>
+<script>
+  (async () => {
+    if (!/(^|;\s*)sb-[^=]*-auth-token/.test(document.cookie)) return; // not signed in: do nothing
+    const qs = new URLSearchParams(location.search);
+    const parts = location.pathname.split("/").filter(Boolean);
+    const city = parts[0] && !["admin", "api"].includes(parts[0]) ? parts[0] : "";
+    const ck = `alt-keys:${location.host}:${city}:${qs.get("siteDomain") || ""}`;
+    let d: any = null;
+    try { const c = JSON.parse(sessionStorage.getItem(ck) || "null"); if (c && Date.now() - c.t < 10 * 60 * 1000) d = c.d; } catch {}
+    if (!d) {
+      try {
+        const r = await fetch(`/api/admin/listing-eligible?city=${encodeURIComponent(city)}&siteDomain=${encodeURIComponent(qs.get("siteDomain") || "")}`, { credentials: "same-origin", cache: "no-store" });
+        d = await r.json();
+        try { sessionStorage.setItem(ck, JSON.stringify({ t: Date.now(), d })); } catch {}
+      } catch { return; }
+    }
+    if (!d?.agent) return;
+    const own = new Set<string>(d.own || []), office = new Set<string>(d.office || []);
+    if (!own.size && !office.size) return;
+    const rel = (...keys: (string | undefined | null)[]) => keys.some((k) => k && own.has(k)) ? "own" : keys.some((k) => k && office.has(k)) ? "office" : "";
+    const open = (id: string, r: string) => {
+      const p = new URLSearchParams({ listing: id, site_id: d.siteId });
+      if (r === "office") p.set("office", "1");
+      window.open(`/admin/listing-kit?${p}`, "_blank", "noopener");
+    };
+    const mkBtn = (id: string, r: string, cls = "") => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = `alt-btn ${r === "office" ? "office" : ""} ${cls}`.trim(); b.textContent = "✦ Make content";
+      b.title = r === "office" ? "Your office's listing: get the listing agent's OK before advertising it" : "Your listing";
+      b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); open(id, r); }, true);
+      ["pointerdown", "mousedown", "touchstart"].forEach((t) => b.addEventListener(t, (e) => e.stopPropagation(), true));
+      return b;
+    };
+    function scan(rootEl: ParentNode) {
+      rootEl.querySelectorAll<HTMLElement>("[data-listing-id]:not([data-alt])").forEach((el) => {
+        el.dataset.alt = "1";
+        const id = el.dataset.listingId || "", mls = el.dataset.mls || "";
+        const r = rel(id, mls); if (!r) return;
+        const host = el.querySelector<HTMLElement>(".card-image-wrap") || el;
+        if (getComputedStyle(host).position === "static") host.style.position = "relative";
+        host.appendChild(mkBtn(id || mls, r));
+      });
+    }
+    scan(document);
+    new MutationObserver((ms) => { for (const m of ms) m.addedNodes.forEach((n) => { if (n instanceof HTMLElement) { if (n.matches?.("[data-listing-id]")) scan(n.parentElement || n); else scan(n); } }); })
+      .observe(document.body, { childList: true, subtree: true });
+    // Listing page: /{city}/listing/{mls}
+    const li = parts.indexOf("listing");
+    if (li >= 0 && parts[li + 1]) {
+      const key = decodeURIComponent(parts[li + 1]);
+      const r = rel(key);
+      if (r) document.body.appendChild(mkBtn(key, r, "alt-float"));
+    }
+  })();
+</script>

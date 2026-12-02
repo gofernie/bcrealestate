@@ -1,0 +1,122 @@
+---
+// trend-pick-v1: signed-in agents can drag across the market ticker chart (or use the whole view)
+// and turn that range into an email, square ad, video or page. Public visitors never see any of this.
+// The page itself is CDN-cached, so agent detection happens client-side via a no-store probe.
+---
+<style is:global>
+  .mt-agent [data-mt-chart] svg { cursor: crosshair; touch-action: pan-y; }
+  .tp-band { fill: color-mix(in srgb, var(--mt-accent, #2f6f73) 14%, transparent); stroke: var(--mt-accent, #2f6f73); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+  .tp-bar { position: absolute; z-index: 30; transform: translate(-50%, calc(-100% - 8px)); background: #12202b; color: #fff; border-radius: 10px; padding: .5rem .55rem .55rem; box-shadow: 0 8px 28px rgba(0,0,0,.25); font: 500 .8rem/1.3 system-ui, sans-serif; white-space: nowrap; }
+  .tp-bar[hidden] { display: none; }
+  .tp-read { display: block; padding: 0 .2rem .45rem; color: #cfe3ea; }
+  .tp-read b { color: #fff; }
+  .tp-read .up { color: #5fd3a6; } .tp-read .down { color: #ff8a7a; }
+  .tp-btns { display: flex; gap: .3rem; }
+  .tp-btns button { all: unset; cursor: pointer; padding: .38rem .6rem; border-radius: 7px; background: rgba(255,255,255,.1); color: #fff; font-weight: 600; }
+  .tp-btns button:hover, .tp-btns button:focus-visible { background: var(--mt-accent, #2f6f73); }
+  .tp-x { all: unset; position: absolute; top: .2rem; right: .35rem; cursor: pointer; color: #9fb3bd; font-size: .9rem; padding: 0 .3rem; }
+  .tp-whole { margin-left: auto; border: 1px dashed var(--mt-accent, #2f6f73) !important; color: var(--mt-accent, #2f6f73) !important; background: transparent !important; }
+  .tp-hint { font-size: .75rem; color: #6b7682; margin: .25rem 0 0; }
+</style>
+<script>
+  type Pt = { d: string; v: number; p?: boolean };
+  type Det = { svg: SVGSVGElement; W: number; H: number; L: number; R: number; T: number; B: number; t0: number; t1: number; ticker: string; range: string; sold: Pt[]; ask: Pt[] };
+  const DAY = 86400000;
+  const tms = (d: string) => new Date(d + "T12:00:00").getTime();
+  const ymd = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const money = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${Math.round(v / 1000)}K`);
+  const mon = (t: number) => new Date(t).toLocaleDateString("en-CA", { month: "short", year: "numeric" });
+
+  document.querySelectorAll<HTMLElement>("[data-market-ticker]").forEach(async (root) => {
+    let det: Det | null = null;
+    let agent = false, siteId = "";
+    let sel: { a: number; b: number } | null = null;
+    root.addEventListener("mt:chart", (e) => { det = (e as CustomEvent).detail; sel = null; if (agent) wire(); });
+
+    const city = root.querySelector<HTMLElement>("[data-mt-browse]")?.dataset.citySlug || "";
+    try {
+      const r = await fetch(`/api/admin/trend-stats?probe=1&city=${encodeURIComponent(city)}&siteDomain=${encodeURIComponent(new URLSearchParams(location.search).get("siteDomain") || "")}`, { credentials: "same-origin", cache: "no-store" });
+      const j = await r.json(); agent = !!j.agent; siteId = j.siteId || "";
+    } catch { agent = false; }
+    if (!agent) return;
+    det ||= (root as any).__mtLast || null;
+    root.classList.add("mt-agent");
+
+    const ranges = root.querySelector(".mt-ranges");
+    if (ranges) {
+      const whole = document.createElement("button");
+      whole.type = "button"; whole.className = "tp-whole"; whole.textContent = "✦ Make content from this view";
+      whole.addEventListener("click", () => { if (!det) return; sel = { a: det.t0, b: det.t1 }; draw(); show(); });
+      ranges.append(whole);
+      const hint = document.createElement("p"); hint.className = "tp-hint";
+      hint.textContent = "Agent tools: drag across the chart to pick a range. Only you can see this.";
+      ranges.after(hint);
+    }
+
+    const bar = document.createElement("div"); bar.className = "tp-bar"; bar.hidden = true;
+    bar.innerHTML = `<button class="tp-x" type="button" aria-label="Clear">×</button><span class="tp-read"></span><div class="tp-btns">
+      <button type="button" data-make="email">✉ Email</button><button type="button" data-make="ad">▢ Square ad</button>
+      <button type="button" data-make="video">▶ Video</button><button type="button" data-make="page">📄 Page</button></div>`;
+    bar.querySelector(".tp-x")!.addEventListener("click", clear);
+    bar.querySelectorAll<HTMLElement>("[data-make]").forEach((b) => b.addEventListener("click", () => {
+      if (!det || !sel) return;
+      const qs = new URLSearchParams({ ticker: det.ticker, from: ymd(sel.a), to: ymd(sel.b), make: b.dataset.make!, city });
+      if (siteId) qs.set("site_id", siteId);
+      window.open(`/admin/trend?${qs}`, "_blank", "noopener");
+    }));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") clear(); });
+    wire();
+
+    function X(t: number) { const d = det!; return d.L + ((t - d.t0) / ((d.t1 - d.t0) || 1)) * (d.W - d.L - d.R); }
+    function Tm(x: number) { const d = det!; const c = Math.min(Math.max(x, d.L), d.W - d.R); return d.t0 + ((c - d.L) / ((d.W - d.L - d.R) || 1)) * (d.t1 - d.t0); }
+    function clear() { sel = null; bar.hidden = true; det?.svg.querySelector(".tp-band")?.remove(); }
+    function draw() {
+      if (!det || !sel) return;
+      let r = det.svg.querySelector<SVGRectElement>(".tp-band");
+      if (!r) { r = document.createElementNS("http://www.w3.org/2000/svg", "rect"); r.setAttribute("class", "tp-band"); det.svg.insertBefore(r, det.svg.querySelector(".mt-hover")); }
+      const x1 = X(Math.min(sel.a, sel.b)), x2 = X(Math.max(sel.a, sel.b));
+      r.setAttribute("x", String(x1)); r.setAttribute("width", String(Math.max(1, x2 - x1)));
+      r.setAttribute("y", String(det.T)); r.setAttribute("height", String(det.H - det.T - det.B));
+    }
+    function readout() {
+      const d = det!, a = Math.min(sel!.a, sel!.b), b = Math.max(sel!.a, sel!.b);
+      const inW = (p: Pt) => { const t = tms(p.d); return t >= a - 16 * DAY && t <= b + 16 * DAY; };
+      const S = d.sold.filter((p) => !p.p && inW(p)), A = d.ask.filter(inW);
+      const P = S.length >= 3 && b - a >= 180 * DAY ? S : A.length >= 2 ? A : S;
+      if (P.length < 2) return `<b>${mon(a)} → ${mon(b)}</b> · not enough data`;
+      const s = P[0].v, e = P[P.length - 1].v, pct = (e / s - 1) * 100, up = pct >= 0;
+      return `<b>${d.ticker} ${P === S ? "sold" : "asking"}</b> · ${mon(tms(P[0].d))} → ${mon(tms(P[P.length - 1].d))} · ${money(s)} → ${money(e)} · <b class="${up ? "up" : "down"}">${up ? "+" : "−"}${Math.abs(pct).toFixed(1)}%</b>`;
+    }
+    function show() {
+      if (!det || !sel) return;
+      bar.querySelector(".tp-read")!.innerHTML = readout();
+      const box = det.svg.parentElement!;
+      if (bar.parentElement !== box) { box.style.position ||= "relative"; box.append(bar); }
+      const s = det.svg.getBoundingClientRect().width / det.W;
+      const mid = (X(sel.a) + X(sel.b)) / 2 * s;
+      bar.hidden = false;
+      const half = bar.offsetWidth / 2;
+      bar.style.left = `${Math.min(Math.max(mid, half + 4), box.clientWidth - half - 4)}px`;
+      bar.style.top = `${det.svg.offsetTop + det.T * s + 6}px`;
+      bar.style.transform = "translate(-50%, 0)";
+    }
+    function wire() {
+      if (!det) return;
+      const svg = det.svg;
+      if ((svg as any).__tp) return; (svg as any).__tp = 1;
+      let down = false;
+      const local = (e: PointerEvent) => { const r = svg.getBoundingClientRect(); return (e.clientX - r.left) / (r.width / det!.W); };
+      svg.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "touch" || e.button !== 0) return;
+        const x = local(e); if (x < det!.L - 4 || x > det!.W - det!.R + 4) return;
+        down = true; bar.hidden = true; sel = { a: Tm(x), b: Tm(x) }; svg.setPointerCapture(e.pointerId); e.preventDefault();
+      });
+      svg.addEventListener("pointermove", (e) => { if (!down || !sel) return; sel.b = Tm(local(e)); draw(); });
+      svg.addEventListener("pointerup", () => {
+        if (!down || !sel) return; down = false;
+        if (Math.abs(X(sel.b) - X(sel.a)) < 12) { clear(); return; }
+        const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b); sel = { a, b }; draw(); show();
+      });
+    }
+  });
+</script>

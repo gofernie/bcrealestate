@@ -35,11 +35,11 @@ function chartHtml(g?: string) {
   const city = m[1].replace(/-/g, " ").replace(/\b\w/g, (x) => x.toUpperCase());
   return `<br><a href="${u}" style="display:inline-block;margin-top:8px;background:#1f6b60;color:#ffffff;text-decoration:none;font-weight:bold;font-size:14px;padding:11px 18px;border-radius:6px">See the ${city} market report &rarr;</a>`;
 }
-const toHtml = (t: string) => escH(t).replace(/https?:\/\/[^\s<]+/g, (u) => linkOrButton(u)).replace(/^[ \t]*\u2022[ \t]*/gm, "&nbsp;&nbsp;&nbsp;&bull;&nbsp;").replace(/^([A-Z][^\n:<>]{2,48}:)[ \t]*$/gm, "<strong>$1</strong>").replace(/\n/g, "<br>"); // email-headings-v1: a short line ending in ":" on its own is a sub-heading
+const toHtml = (t0: string) => { /* email-image-v1: a line "[image: https://...]" becomes an inline image */ const imgs: string[] = []; const t = String(t0 || "").replace(/^[ \t]*\[image:\s*(https?:\/\/[^\s\]]+)\][ \t]*$/gm, (_m, u) => { imgs.push(u); return `\u0001IMG${imgs.length - 1}\u0001`; }); return escH(t).replace(/https?:\/\/[^\s<]+/g, (u) => linkOrButton(u)).replace(/^[ \t]*\u2022[ \t]*/gm, "&nbsp;&nbsp;&nbsp;&bull;&nbsp;").replace(/^([A-Z][^\n:<>]{2,48}:)[ \t]*$/gm, "<strong>$1</strong>").replace(/\n/g, "<br>").replace(/\u0001IMG(\d+)\u0001/g, (_m, i) => `<img src="${escH(imgs[+i])}" alt="" width="560" style="display:block;width:100%;max-width:560px;height:auto;border-radius:8px;margin:8px 0">`); }; // email-headings-v1: a short line ending in ":" on its own is a sub-heading
 const money = (n: number) => (n > 0 ? "$" + Math.round(n).toLocaleString("en-CA") : "");
 const nice = (d: string) => new Date(d + "T12:00").toLocaleDateString("en-CA", { month: "long", day: "numeric" });
 const TYPE_OF: Record<string, string> = { market: "market", rates: "financing", loved: "homes", checkin: "checkin", value: "market" };
-const ORDER: Record<string, number> = { since: 4.5, price: -2, sellerupdate: -1, birthday: 0, pbirthday: 1, loved: 2, market: 3, rates: 4, value: 5, checkin: 6 };
+const ORDER: Record<string, number> = { reply: -3, since: 4.5, price: -2, sellerupdate: -1, birthday: 0, pbirthday: 1, loved: 2, market: 3, rates: 4, value: 5, checkin: 6 };
 
 async function agentFor(sb: any, siteId: string) {
   let agentName = "", agentEmail = "", siteName = "", brokerage = "";
@@ -375,7 +375,20 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
         subject: `What's happened to ${area} ${tl} values since you bought`,
         body: `${hi}\n\nI was looking at the ${area} market and thought you'd find this interesting.\n\nWhen you bought in ${monL(p.boughtMonth)}, you paid ${money(p.boughtPrice)}. Since then, ${area} ${tl} prices have moved ${since.change >= 0 ? "up" : "down"} ${Math.abs(since.change)}% on the local sold-price index, which would put that same purchase at about ${money(since.value)} today.\n\nThat's a market-movement figure, not a valuation of your home: updates, condition and the lot all make a difference. If you'd like a proper estimate, I'm happy to put one together, no pressure.${sread ? `\n\nWhere the market is right now: ${sread.headline} ${sread.detail}` : ""}` });
     }
-    if (loves.length) {
+    // reply-idea-v1: reply to their latest enquiry (opened from Contacts "Reply" via ?email=reply)
+    {
+      const L: any = [...(d.leads || [])].sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+      if (L) {
+        const raw = String(L.message || "");
+        const prop = ((raw.match(/Property:\s*([^\n]+)/i) || [])[1] || "").trim();
+        const listing = ((raw.match(/https?:\/\/\S+\/listing\/\S+/i) || [])[0] || "").trim();
+        const said = String(L.question || raw.replace(/^.*(Property|Listing):.*$/gim, "").replace(/I'?m interested in this property and have a question\.?/i, "").replace(/Agent introduction contact request\.?/i, "")).replace(/\s+/g, " ").trim();
+        const days = Math.round((Date.now() - Date.parse(L.created_at)) / 864e5);
+        ideas.push({ id: "reply", icon: "\u{1F4AC}", label: "Reply to their enquiry", why: (days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`) + (prop ? ` · ${prop}` : said ? ` · "${said.slice(0, 40)}${said.length > 40 ? "…" : ""}"` : ""),
+          subject: prop ? `Re: ${prop}` : "Re: your question",
+          body: `${hi}\n\nThanks for reaching out${prop ? ` about ${prop}` : ""}. I'd be glad to help.${said ? `\n\nYou asked: "${said}"` : ""}\n\n${prop ? "Would you like to see it in person? I can set up a showing at a time that suits you, and pull recent sales nearby so you can see how it's priced." : "Just reply here or give me a call, whichever is easier."}${listing ? `\n\nHere's the listing again: ${listing}` : ""}` });
+      }
+    }    if (loves.length) {
       const addr = String(loves[0].address || "the home you liked");
       const more = loves.length - 1;
       ideas.push({ id: "loved", icon: "🏡", label: "The home they loved", why: addr + (more > 0 ? ` (+${more} more)` : ""),

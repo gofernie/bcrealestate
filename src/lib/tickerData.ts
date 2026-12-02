@@ -1,0 +1,137 @@
+// ticker-perf-v2: market ticker data loading, shared by MarketTicker.astro and /api/market-ticker-data
+// (so the big chart history is fetched separately instead of being inlined in the page HTML).
+import { supabase } from "./supabase";
+
+export async function loadTickerData(city: string) {
+  const slug = String(city || "").toLowerCase().trim();
+  const keys = Array.from(new Set([slug, slug.replace(/-/g, " ")]));
+  const cityLabel = keys[keys.length - 1].replace(/\b\w/g, (ch) => ch.toUpperCase());
+  const DAY = 86400000;
+  const since = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
+
+  async function fetchAll(build: (a: number, b: number) => any) {
+    const out: any[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await build(from, from + 999);
+      if (error) { console.error("MarketTicker query failed:", error); break; }
+      if (!data?.length) break;
+      out.push(...data);
+      if (data.length < 1000) break;
+    }
+    return out;
+  }
+
+  const { data: composites } = await supabase
+    .from("market_indexes")
+    .select("ticker, name, city, lat, lng, member_cities")
+    .is("prop_type", null)
+    .is("area_slug", null)
+    .is("parent_ticker", null);
+
+  const comp: any = (composites ?? []).find((c: any) => keys.includes(c.city)) ?? null;
+
+  let indexes: any[] = [];
+  let profile: any = null;
+  let peers: any[] = [];
+  let ticks: any[] = [];
+  let months: any[] = [];
+
+  if (comp) {
+    const [{ data: kids }, { data: prof }] = await Promise.all([
+      supabase.from("market_indexes")
+        .select("ticker, name, prop_type, area_slug, sort_order")
+        .eq("parent_ticker", comp.ticker)
+        .order("sort_order"),
+      supabase.from("market_profiles").select("city, blurb, facts").in("city", keys).limit(1),
+    ]);
+    profile = prof?.[0] ?? null;
+    indexes = [{ ...comp, prop_type: null, area_slug: null, sort_order: 0 }, ...(kids ?? [])]; if (Array.isArray(comp.member_cities) && comp.member_cities.length) indexes.push(...(composites ?? []).filter((x: any) => comp.member_cities.includes(x.city)).map((x: any) => ({ ...x, prop_type: null, area_slug: x.city, sort_order: 50 })));
+
+    if (comp.lat != null) {
+      const kx = Math.cos((comp.lat * Math.PI) / 180);
+      peers = (composites ?? [])
+        .filter((c: any) => c.ticker !== comp.ticker && c.lat != null)
+        .map((c: any) => ({ ...c, dist: Math.hypot(c.lat - comp.lat, (c.lng - comp.lng) * kx) }))
+        .sort((a: any, b: any) => a.dist - b.dist)
+        .slice(0, 4);
+    }
+
+    const tickers = [...indexes.map((i) => i.ticker), ...peers.map((p) => p.ticker)];
+    const results = await Promise.all([
+      fetchAll((a, b) => supabase.from("market_ticks")
+        .select("ticker, day, ask_index, actives, new_listings, price_cuts, median_dom, off_market_7d, backfilled")
+        .in("ticker", tickers).gte("day", since(3800)).order("day").order("ticker").range(a, b)),
+      fetchAll((a, b) => supabase.from("market_months")
+        .select("ticker, month, sold_index, sold_count, sale_to_list, sold_dom, thin, method")
+        .in("ticker", tickers).gte("month", since(3800)).order("month").order("ticker").range(a, b)),
+    ]);
+    ticks = results[0];
+    months = results[1];
+  }
+
+  const series: Record<string, any[]> = {};
+  for (const t of ticks) {
+    (series[t.ticker] ??= []).push({
+      d: t.day,
+      v: t.ask_index == null ? null : Math.round(Number(t.ask_index)),
+      a: t.actives, n: t.new_listings, c: t.price_cuts,
+      m: t.median_dom == null ? null : Math.round(Number(t.median_dom)),
+      o: t.off_market_7d,
+      b: !!t.backfilled,
+    });
+  }
+
+  const now = new Date();
+  const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  const thisMonth = ym(now);
+  const prevMonth = ym(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  const sold: Record<string, any[]> = {};
+  for (const r of months) {
+    const d = String(r.month).slice(0, 10);
+    if (d >= thisMonth || r.sold_index == null) continue;
+    (sold[r.ticker] ??= []).push({
+      d,
+      v: Math.round(Number(r.sold_index)),
+      k: r.sold_count,
+      s: r.sale_to_list == null ? null : Number(r.sale_to_list),
+      m: r.sold_dom,
+      t: !!r.thin,
+      p: d === prevMonth, x: r.method === "median",
+    });
+  }
+
+  return { slug, keys, cityLabel, DAY, since, fetchAll, composites, comp, indexes, profile, peers, ticks, months, series, sold, now, ym, thisMonth, prevMonth };
+}
+
+/** The slimmed {indexes, series, sold} the browser chart needs. */
+export function tickerPayload(d: Awaited<ReturnType<typeof loadTickerData>>) {
+  const { indexes, series, sold, DAY } = d;
+  /* ticker-perf-v1: ship much less to the browser. Only the indexes the chart can show (peers are drawn server-side),
+     daily points for the last ~400 days, one point a week before that, and the extra stat fields only on the latest point. */
+  const slimSeries: Record<string, any[]> = {};
+  {
+    const cut = Date.now() - 400 * DAY;
+    for (const i of indexes) {
+      const arr = series[i.ticker] || [];
+      const out: any[] = [];
+      let lastWeek = "";
+      arr.forEach((p: any, k: number) => {
+        const isLast = k === arr.length - 1;
+        const t = Date.parse(p.d);
+        if (!isLast && t < cut) {
+          const wk = String(Math.floor(t / (7 * DAY)));
+          if (wk === lastWeek) { out[out.length - 1] = { d: p.d, v: p.v, a: p.a, ...(p.b ? { b: 1 } : {}) }; return; }
+          lastWeek = wk;
+          out.push({ d: p.d, v: p.v, a: p.a, ...(p.b ? { b: 1 } : {}) });
+          return;
+        }
+        out.push(isLast ? p : { d: p.d, v: p.v, a: p.a, ...(p.b ? { b: 1 } : {}) });
+      });
+      slimSeries[i.ticker] = out;
+    }
+  }
+  const slimSold: Record<string, any[]> = {};
+  for (const i of indexes) if (sold[i.ticker]) slimSold[i.ticker] = sold[i.ticker];
+
+  return { indexes, series: slimSeries, sold: slimSold };
+}

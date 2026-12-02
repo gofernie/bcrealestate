@@ -1,0 +1,328 @@
+---
+// listing-kit-v1: turn one of the agent's own (or office's) listings into an email, square ad, video or share link,
+// with the agent's own words up front (polished by AI on request). Same pattern as /admin/trend.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { getBranding } from "../../lib/socialInfo";
+import { getListingImages } from "../../lib/agent-listings";
+import { listingRelation, LISTING_COLS } from "../../lib/eligibleListings";
+export const prerender = false;
+
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+Astro.response.headers.set("Cache-Control", "no-store"); Astro.response.headers.set("Netlify-CDN-Cache-Control", "no-store");
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const qs = Astro.url.searchParams;
+const allowed = await allowedSiteIds(sb, me);
+let siteId = String(qs.get("site_id") || "");
+if (!/^[0-9a-f-]{36}$/i.test(siteId) || (allowed && !allowed.includes(siteId))) siteId = allowed?.[0] && allowed[0] !== "00000000-0000-0000-0000-000000000000" ? allowed[0] : "";
+const site: any = siteId ? (await sb.from("sites").select("*").eq("id", siteId).maybeSingle()).data : null;
+const brand = await getBranding(sb, siteId);
+const make = ["email", "ad", "video", "share"].includes(String(qs.get("make"))) ? String(qs.get("make")) : "email";
+
+const key = String(qs.get("listing") || "").trim().slice(0, 64);
+let L: any = null;
+if (key) {
+  L = (await sb.from("listing_rows").select(LISTING_COLS).eq("mls_number", key).limit(1).maybeSingle()).data;
+  if (!L && /^[\w-]+$/.test(key)) L = (await sb.from("listing_rows").select(LISTING_COLS).eq("id", key).limit(1).maybeSingle()).data;
+}
+const relation = L && site ? await listingRelation(sb, site, L) : "";
+let err = !site ? "No site found for your account." : !L ? "That listing wasn't found." : !relation ? "You can only make content for your own listings or your office's listings." : String(L.status || "A") !== "A" ? "That listing isn't active any more." : "";
+
+const tag = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const words = (v: unknown) => String(v ?? "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
+const price = num(L?.price);
+const money = (v: number | null) => v == null ? "" : `$${Math.round(v).toLocaleString("en-CA")}`;
+const city = tag(L?.normalized_city), cityLabel = words(L?.normalized_city);
+const area = words(L?.normalized_area || L?.area || "");
+const address = String(L?.address || "").trim();
+const mls = String(L?.mls_number || L?.id || "");
+const beds = num(L?.beds), baths = num(L?.baths), sqft = num(L?.sqft);
+const type = words(L?.normalized_type || L?.property_type || "");
+const facts = [beds && `${beds} bed`, baths && `${baths} bath`, sqft && `${Math.round(sqft).toLocaleString("en-CA")} sq ft`, type].filter(Boolean).join(" · ");
+const photos = L ? getListingImages(L).map((u: string) => u.replace("class=medium", "class=large")).slice(0, 24) : [];
+const isNew = L?.listed_at ? Date.now() - Date.parse(L.listed_at) < 14 * 86400000 : false;
+const banner = isNew ? "Just listed" : "Featured home";
+const where = [area, cityLabel].filter((x, i, a) => x && a.indexOf(x) === i).join(", ");
+const listingUrl = `https://${brand.domain}/${city}/listing/${encodeURIComponent(mls)}`;
+const brokerage = String(L?.listing_brokerage || "").trim();
+const courtesy = relation === "office" && brokerage ? `Listing courtesy of ${brokerage}.` : "";
+
+const subject = err ? "" : `${banner}: ${address}${where ? `, ${where}` : ""}`;
+const payload = err ? "{}" : JSON.stringify({
+  id: String(L.id), mls, office: relation === "office", banner, address, where, price: money(price), facts, photos, url: listingUrl, courtesy,
+  accent: brand.accent || "#2f6f73", agent: brand.name || "", agentLine: brand.agentLine || "", domain: brand.domain || "", topic: `${address}, ${where}`,
+  email: { intro: `${banner} in ${where || cityLabel}: ${address}.`, facts: [money(price), facts].filter(Boolean).join(" · "), cta: `See the photos and details: ${listingUrl}`, sign: brand.name || "" },
+});
+const videoHref = `/admin/social?site_id=${siteId}&mode=video&listing=${encodeURIComponent(String(L?.id || ""))}${relation === "office" ? "&office=1" : ""}`;
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Make content · {address || "listing"}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style is:global>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f5f7f8; color: #17232c; }
+    .tr { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+    .lk-head { display: grid; grid-template-columns: 220px 1fr; gap: 1.25rem; align-items: center; margin-bottom: 1.25rem; }
+    .lk-head img { width: 220px; height: 150px; object-fit: cover; border-radius: 12px; }
+    .lk-head h1 { margin: 0 0 .2rem; font-size: 1.45rem; } .lk-head p { margin: .15rem 0; color: #5d6b76; }
+    .lk-badge { display: inline-block; font-size: .75rem; font-weight: 700; padding: .2em .6em; border-radius: 999px; background: #e7f4ef; color: #1b6e52; margin-left: .4rem; vertical-align: middle; }
+    .lk-badge.office { background: #fff3dc; color: #8a5a00; }
+    .lk-warn { background: #fff7e6; border: 1px solid #f3d9a4; color: #6b4e12; padding: .8rem 1rem; border-radius: 12px; margin-bottom: 1.25rem; font-size: .93rem; }
+    .tr-voice, .tr-card { background: #fff; border: 1px solid #e3e8eb; border-radius: 14px; padding: 1.1rem 1.25rem 1.25rem; margin-bottom: 1.25rem; }
+    .tr-voice h2, .tr-card h2 { margin: 0 0 .5rem; font-size: 1.1rem; } .tr-voice h2 small, .tr-voice label em { font-weight: 400; color: #7a868f; font-style: normal; }
+    label { display: block; font-size: .85rem; font-weight: 600; color: #33414b; margin: .8rem 0 .3rem; }
+    textarea, input[type=text], .tr-card input { width: 100%; box-sizing: border-box; font: inherit; border: 1px solid #d5dde1; border-radius: 9px; padding: .55rem .7rem; resize: vertical; }
+    .tr-tabs { display: flex; gap: .4rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .tr-tabs a { padding: .5rem .9rem; border-radius: 999px; background: #fff; border: 1px solid #dfe5e8; color: #17232c; text-decoration: none; font-weight: 600; }
+    .tr-tabs a.on { background: #17232c; color: #fff; border-color: #17232c; }
+    .tr-card { display: none; } .tr-card.on { display: block; }
+    .tr-row { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; align-items: center; }
+    .tr-btn { all: unset; cursor: pointer; background: #17232c; color: #fff; padding: .55rem .95rem; border-radius: 9px; font-weight: 600; }
+    .tr-btn.ghost { background: #fff; color: #17232c; border: 1px solid #cfd8dc; }
+    .tr-btn[disabled] { opacity: .45; pointer-events: none; }
+    .tr-note { font-size: .8rem; color: #6b7682; margin: .6rem 0 0; }
+    .tr-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+    @media (max-width: 900px) { .tr-grid, .lk-head { grid-template-columns: 1fr; } }
+    .tr-grid textarea[data-body] { min-height: 560px; }
+    .tr-canvas { width: 100%; height: auto; border-radius: 10px; border: 1px solid #e3e8eb; background: #fff; }
+    .tr-mail { border: 1px solid #dfe5e8; border-radius: 12px; overflow: hidden; background: #fff; }
+    .tr-mail-head { background: #f3f6f7; padding: .7rem 1rem; font-size: .85rem; border-bottom: 1px solid #e3e8eb; }
+    .tr-mail-head div + div { margin-top: .2rem; } .tr-mail-head span { display: inline-block; width: 58px; color: #7a868f; }
+    .tr-mail-body { padding: 1.3rem 1.4rem 1.5rem; font-family: Georgia, serif; font-size: 15px; line-height: 1.6; color: #1d2a33; max-height: 560px; overflow: auto; }
+    .tr-mail-body p { margin: 0 0 1em; } .tr-mail-body img { display: block; width: 100%; border-radius: 8px; margin: .2em 0 1.1em; }
+    .tr-mail-body a { color: var(--acc, #2f6f73); }
+    .tr-mail-body .cta { display: inline-block; background: var(--acc, #2f6f73); color: #fff; text-decoration: none; padding: .6em 1.1em; border-radius: 8px; font-family: "DM Sans", sans-serif; font-weight: 600; font-size: 14px; }
+    .tr-mail-body .foot { font-size: 12px; color: #8a959d; font-family: "DM Sans", sans-serif; }
+    .lk-photos { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .3rem; }
+    .lk-photos button { all: unset; cursor: pointer; flex: 0 0 auto; width: 84px; height: 60px; border-radius: 7px; background-size: cover; background-position: center; outline: 2px solid transparent; }
+    .lk-photos button.on { outline-color: #17232c; }
+    .tr-err { background: #fff4f2; border: 1px solid #f3c7bf; padding: 1rem; border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <AdminSidebar active="social" siteId={siteId} />
+  <main class="tr">
+    {err ? <div class="tr-err"><strong>Can't make content for this one:</strong> {err}</div> : (
+      <>
+        <div class="lk-head">
+          {photos[0] && <img src={photos[0]} alt="" />}
+          <div>
+            <h1>{address} <span class={`lk-badge${relation === "office" ? " office" : ""}`}>{relation === "office" ? "Office listing" : "Your listing"}</span></h1>
+            <p>{[money(price), facts].filter(Boolean).join(" · ")}</p>
+            <p>{where} · MLS® {mls}</p>
+          </div>
+        </div>
+        {relation === "office" && (
+          <div class="lk-warn">
+            <strong>Office listing.</strong> Get the listing agent's OK before advertising it. Ads and posts will show "{courtesy}"
+            <label style="margin:.6rem 0 0;font-weight:600;display:flex;gap:.5rem;align-items:center"><input type="checkbox" data-consent style="width:auto" /> I have the listing agent's OK</label>
+          </div>
+        )}
+        <section class="tr-voice">
+          <h2>Your take <small>(what makes it yours, not just the MLS blurb)</small></h2>
+          <label>What do you love about this home? <em>e.g. "The morning light in the kitchen is unreal."</em></label>
+          <textarea data-voice="obs" rows="2"></textarea>
+          <label>Who's it perfect for?</label>
+          <textarea data-voice="why" rows="2"></textarea>
+          <label>A neighbourhood tip <em>(a walk, a coffee spot, a park)</em></label>
+          <textarea data-voice="example" rows="2"></textarea>
+          <label>Showing or open house details</label>
+          <textarea data-voice="advice" rows="2"></textarea>
+          <div class="tr-row"><button type="button" class="tr-btn" data-polish>✨ Polish my words</button><button type="button" class="tr-btn ghost" data-unpolish hidden>Undo polish</button><span class="tr-note" data-polish-msg style="margin:0"></span></div>
+        </section>
+        <nav class="tr-tabs">
+          {[["email", "✉ Email"], ["ad", "▢ Square ad"], ["video", "▶ Video"], ["share", "🔗 Share link"]].map(([k, t]) => <a href="#" data-tab={k} class={k === make ? "on" : ""}>{t}</a>)}
+        </nav>
+        <section class={`tr-card${make === "email" ? " on" : ""}`} data-card="email">
+          <h2>Email</h2>
+          <label>Subject</label><input data-subject value={subject} />
+          <div class="tr-grid">
+            <div><label>Body <small>({"{first_name}"} fills from the contact; [photo] is the lead photo)</small></label><textarea data-body></textarea></div>
+            <div>
+              <label>Preview <small>(sample name "Sarah")</small></label>
+              <div class="tr-mail"><div class="tr-mail-head"><div><span>From</span> {brand.name || brand.domain}</div><div><span>Subject</span> <b data-pv-subject></b></div></div><div class="tr-mail-body" data-pv-body></div></div>
+            </div>
+          </div>
+          <div class="tr-row"><button class="tr-btn" data-copy="subject" data-gate>Copy subject</button><button class="tr-btn" data-copy="body" data-gate>Copy body</button></div>
+          <div class="tr-row" style="margin-top:1rem"><input data-save-name style="flex:1;min-width:220px;font:inherit;border:1px solid #d5dde1;border-radius:9px;padding:.55rem .7rem" value={`${banner}: ${address}`} /><button class="tr-btn" data-save data-gate>Save email</button></div>
+          <p class="tr-note" data-save-msg>Saves to your CRM Plans as a one-email plan (you review before each send). Assign it to clients from there.</p>
+        </section>
+        <section class={`tr-card${make === "ad" ? " on" : ""}`} data-card="ad">
+          <h2>Square ad</h2>
+          <label>Photo</label>
+          <div class="lk-photos" data-photos></div>
+          <div class="tr-grid" style="margin-top:.8rem">
+            <canvas class="tr-canvas" data-ad width="1080" height="1080"></canvas>
+            <div>
+              <label>Banner</label><input type="text" data-banner value={banner} />
+              <label>Caption</label><textarea data-caption rows="8"></textarea>
+              <div class="tr-row"><button class="tr-btn" data-copy="caption" data-gate>Copy caption</button><button class="tr-btn ghost" data-dl data-gate>Download PNG</button></div>
+              <p class="tr-note" data-ad-msg></p>
+            </div>
+          </div>
+        </section>
+        <section class={`tr-card${make === "video" ? " on" : ""}`} data-card="video">
+          <h2>Listing video</h2>
+          <p>Opens the video maker with this listing already picked (cover, photos, facts and your end card).</p>
+          <div class="tr-row"><a class="tr-btn" href={videoHref} data-gate>Open video maker</a></div>
+        </section>
+        <section class={`tr-card${make === "share" ? " on" : ""}`} data-card="share">
+          <h2>Share link</h2>
+          <label>Link (tagged so you can see clicks in Fathom)</label>
+          <input type="text" data-share readonly value={`${listingUrl}?utm_source=agent&utm_medium=share`} />
+          <label>Text message</label>
+          <textarea data-sms rows="4"></textarea>
+          <div class="tr-row"><button class="tr-btn" data-copy="share" data-gate>Copy link</button><button class="tr-btn ghost" data-copy="sms" data-gate>Copy text</button></div>
+        </section>
+        <script type="application/json" is:inline id="lk-data" set:html={payload}></script>
+      </>
+    )}
+  </main>
+  <script>
+    const raw = document.getElementById("lk-data")?.textContent;
+    const D: any = raw ? JSON.parse(raw) : null;
+    const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+    const end = (t: string) => (t && !/[.!?]$/.test(t) ? t + "." : t);
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    if (D) {
+      // tabs
+      document.querySelectorAll<HTMLElement>("[data-tab]").forEach((a) => a.addEventListener("click", (e) => {
+        e.preventDefault();
+        document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === a));
+        document.querySelectorAll<HTMLElement>("[data-card]").forEach((c) => c.classList.toggle("on", c.dataset.card === a.dataset.tab));
+      }));
+      // office consent gate
+      const consent = $<HTMLInputElement>("[data-consent]");
+      const gate = () => document.querySelectorAll<HTMLElement>("[data-gate]").forEach((b) => b.toggleAttribute("disabled", !!consent && !consent.checked));
+      consent?.addEventListener("change", gate); gate();
+
+      const V = () => Object.fromEntries([...document.querySelectorAll<HTMLTextAreaElement>("[data-voice]")].map((t) => [t.dataset.voice!, t.value.trim()]));
+      const key = `listing-voice:${D.id}`;
+      try { const s = JSON.parse(localStorage.getItem(key) || "null"); if (s) document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => (t.value = s[t.dataset.voice!] || "")); } catch {}
+
+      // email
+      const bodyEl = $<HTMLTextAreaElement>("[data-body]"), subjEl = $<HTMLInputElement>("[data-subject]");
+      let touched = false; bodyEl?.addEventListener("input", () => { touched = true; preview(); }); subjEl?.addEventListener("input", preview);
+      function compose() {
+        const v: any = V(), e = D.email;
+        if (bodyEl && !touched) {
+          const lines = ["Hi {first_name},", "", v.obs ? `${end(v.obs)}` : e.intro, ""];
+          if (v.obs) lines.push(e.intro, "");
+          lines.push("[photo]", "", e.facts, "");
+          if (v.why) lines.push(end(v.why), "");
+          if (v.example) lines.push(end(v.example), "");
+          if (v.advice) lines.push(end(v.advice), "");
+          lines.push(e.cta, "", e.sign);
+          if (D.courtesy) lines.push("", D.courtesy);
+          bodyEl.value = lines.join("\n");
+        }
+        const cap = $<HTMLTextAreaElement>("[data-caption]");
+        if (cap) cap.value = [`${($<HTMLInputElement>("[data-banner]")?.value || D.banner)} in ${D.where}: ${D.address}`, v.obs ? end(v.obs) : "", v.why ? end(v.why) : "", v.advice ? end(v.advice) : "", `${D.price}${D.facts ? " · " + D.facts : ""}`, "Link in bio.", D.courtesy].filter(Boolean).join("\n\n");
+        const sms = $<HTMLTextAreaElement>("[data-sms]");
+        if (sms) sms.value = `Hi! ${v.obs ? end(v.obs) + " " : ""}Thought of you for this one: ${D.address}, ${D.price}. ${$<HTMLInputElement>("[data-share]")?.value || D.url}`;
+        preview();
+      }
+      function preview() {
+        const pvB = $("[data-pv-body]"), pvS = $("[data-pv-subject]");
+        if (!pvB || !bodyEl) return;
+        if (pvS && subjEl) pvS.textContent = subjEl.value;
+        pvB.style.setProperty("--acc", D.accent);
+        pvB.innerHTML = bodyEl.value.replace(/\{first_name\}/g, "Sarah").split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean).map((b) => {
+          if (b === "[photo]") return D.photos[0] ? `<img src="${esc(D.photos[0])}" alt="">` : "";
+          const cta = b.match(/^(See the photos and details|See [^:]{3,60}):\s*(https?:\/\/\S+)$/i);
+          if (cta) return `<p><a class="cta" href="${cta[2]}" target="_blank" rel="noopener">${esc(cta[1])} →</a></p>`;
+          if (/^Listing courtesy of/i.test(b)) return `<p class="foot">${esc(b)}</p>`;
+          return `<p>${esc(b).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`).replace(/\n/g, "<br>")}</p>`;
+        }).join("");
+      }
+
+      // square ad
+      const cv = $<HTMLCanvasElement>("[data-ad]"); let pi = 0; const imgs: Record<number, HTMLImageElement> = {};
+      const load = (i: number) => imgs[i] ? Promise.resolve(imgs[i]) : new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => { imgs[i] = im; res(im); }; im.onerror = rej; im.src = D.photos[i]; });
+      async function drawAd() {
+        if (!cv) return; const g = cv.getContext("2d")!; const W = 1080, H = 1080, PH = 700;
+        g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+        try { const im = await load(pi); const s = Math.max(W / im.width, PH / im.height); g.drawImage(im, (W - im.width * s) / 2, (PH - im.height * s) / 2, im.width * s, im.height * s); } catch { g.fillStyle = "#dfe5e8"; g.fillRect(0, 0, W, PH); }
+        const ban = ($<HTMLInputElement>("[data-banner]")?.value || D.banner).toUpperCase();
+        g.font = '700 34px "DM Sans", sans-serif'; const bw = g.measureText(ban).width + 56;
+        g.fillStyle = D.accent; g.fillRect(56, 56, bw, 68); g.fillStyle = "#fff"; g.fillText(ban, 84, 102);
+        g.fillStyle = "#17232c"; g.font = '800 76px "DM Sans", sans-serif'; g.fillText(D.price || "", 64, PH + 104);
+        g.font = '600 40px "DM Sans", sans-serif'; g.fillText(D.address.slice(0, 38), 64, PH + 164);
+        g.fillStyle = "#5d6b76"; g.font = '500 32px "DM Sans", sans-serif'; g.fillText([D.facts, D.where].filter(Boolean).join(" · ").slice(0, 58), 64, PH + 214);
+        g.fillStyle = D.accent; g.fillRect(0, H - 96, W, 96);
+        g.fillStyle = "#fff"; g.font = '700 32px "DM Sans", sans-serif'; g.fillText(D.agent || D.domain, 64, H - 38);
+        g.textAlign = "right"; g.font = '500 28px "DM Sans", sans-serif'; g.fillText(D.courtesy ? D.courtesy.replace(/\.$/, "").slice(0, 44) : D.domain, W - 64, H - 38); g.textAlign = "left";
+      }
+      const strip = $("[data-photos]");
+      D.photos.slice(0, 16).forEach((u: string, i: number) => { const b = document.createElement("button"); b.style.backgroundImage = `url("${u.replace(/"/g, "%22")}")`; if (!i) b.classList.add("on"); b.addEventListener("click", () => { pi = i; strip!.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); drawAd(); }); strip?.appendChild(b); });
+      $("[data-banner]")?.addEventListener("input", () => { drawAd(); compose(); });
+      $("[data-dl]")?.addEventListener("click", () => {
+        try { const a = document.createElement("a"); a.download = `${String(D.mls).toLowerCase()}-square.png`; a.href = cv!.toDataURL("image/png"); a.click(); }
+        catch { $("[data-ad-msg]")!.textContent = "This photo host blocks downloads from the browser. Pick another photo, or screenshot the preview."; }
+      });
+
+      // copy
+      document.querySelectorAll<HTMLElement>("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+        const el = $<HTMLInputElement>(`[data-${b.dataset.copy}]`); if (!el) return;
+        await navigator.clipboard.writeText(el.value); const t = b.textContent; b.textContent = "Copied ✓"; setTimeout(() => (b.textContent = t), 1400);
+      }));
+
+      // voice + polish
+      const pBtn = $<HTMLButtonElement>("[data-polish]"), uBtn = $<HTMLButtonElement>("[data-unpolish]"), pMsg = $("[data-polish-msg]");
+      let before: any = null;
+      const setV = (v: any) => { document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => (t.value = v[t.dataset.voice!] || "")); touched = false; compose(); try { localStorage.setItem(key, JSON.stringify(V())); } catch {} };
+      document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => t.addEventListener("input", () => { compose(); try { localStorage.setItem(key, JSON.stringify(V())); } catch {} }));
+      pBtn?.addEventListener("click", async () => {
+        const v: any = V(); if (!v.obs) { pMsg!.textContent = "Answer the first question first."; return; }
+        pBtn.disabled = true; pMsg!.textContent = "Polishing…";
+        try {
+          const r = await fetch("/api/admin/trend-polish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...v, mode: "listing", topic: D.topic, city: D.where, site_id: new URLSearchParams(location.search).get("site_id") || "" }) });
+          const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || "Failed");
+          before = v; setV(j); uBtn!.hidden = false; pMsg!.textContent = "Done. Tweak anything that doesn't sound like you.";
+        } catch (e: any) { pMsg!.textContent = String(e.message || e); }
+        pBtn.disabled = false;
+      });
+      uBtn?.addEventListener("click", () => { if (before) setV(before); uBtn.hidden = true; pMsg!.textContent = ""; });
+
+
+    /* email-save-v1: save the email as a one-step CRM plan (review mode) so it can be assigned to clients */
+    (() => {
+      const btn = document.querySelector<HTMLButtonElement>("[data-save]"); if (!btn) return;
+      const nameEl = document.querySelector<HTMLInputElement>("[data-save-name]"), msg = document.querySelector<HTMLElement>("[data-save-msg]");
+      const siteId = new URLSearchParams(location.search).get("site_id") || "";
+      const idKey = `email-save:${D.id}`;
+      try { const prev = JSON.parse(localStorage.getItem(idKey) || "null"); if (prev?.name && nameEl) nameEl.value = prev.name; if (prev?.id) btn.textContent = "Update saved email"; } catch {}
+      btn.addEventListener("click", async () => {
+        const subj = (document.querySelector<HTMLInputElement>("[data-subject]")?.value || "").trim();
+        let body = (document.querySelector<HTMLTextAreaElement>("[data-body]")?.value || "").trim();
+        if (!siteId) { msg!.textContent = "Open this from your site so it knows where to save."; return; }
+        if (!subj || !body) { msg!.textContent = "Needs a subject and a body."; return; }
+        btn.disabled = true; msg!.textContent = "Saving…";
+        try {
+          body = await body.replace(/^\[photo\]$/m, D.photos[0] ? `[image: ${D.photos[0]}]` : "");
+          let prev: any = null; try { prev = JSON.parse(localStorage.getItem(idKey) || "null"); } catch {}
+          const name = (nameEl?.value || "").trim() || subj;
+          const r = await fetch("/admin/api/plans", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "plan_save", site_id: siteId, id: prev?.id || "", name, description: `Made from MLS® ${D.mls}`, pause_on_reply: true, steps: [{ day_offset: 0, subject: subj, body, mode: "review" }] }) });
+          const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || `Error ${r.status}`);
+          try { localStorage.setItem(idKey, JSON.stringify({ id: j.id, name })); } catch {}
+          btn.textContent = "Update saved email";
+          msg!.innerHTML = `Saved ✓ <a href="/admin/plans?site_id=${siteId}" target="_blank">Open in Plans</a> to assign it to clients.`;
+        } catch (e: any) {
+          if (/not found/i.test(String(e.message))) { try { localStorage.removeItem(idKey); } catch {} }
+          msg!.textContent = String(e.message || e);
+        }
+        btn.disabled = false;
+      });
+    })();
+      compose();
+      (async () => { try { await document.fonts.load('700 40px "DM Sans"'); } catch {} drawAd(); })();
+    }
+  </script>
+</body>
+</html>

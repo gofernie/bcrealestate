@@ -206,7 +206,7 @@ const mainHandler = defineMiddleware(async (context, next) => {
     }
     // cdn-cache-api-v1: read-only public data APIs are the same for every visitor, so cache them at the CDN too
     try {
-      const cacheableApi = /^\/api\/(home-listings|listing-detail|listing-filters|listing-style|osm-amenities|photo-kind|greater-victoria-listings)\/?$/.test(pathname);
+      const cacheableApi = /^\/api\/(home-listings|listing-detail|listing-filters|listing-style|osm-amenities|photo-kind|greater-victoria-listings|market-ticker-data)\/?$/.test(pathname);
       const apiType = response.headers.get("content-type") || "";
       if (context.request.method === "GET" && cacheableApi && response.status === 200 && apiType.includes("json") && !response.headers.has("set-cookie")) { /* cdn-cache-api-v2: apply even when the API sets its own short Cache-Control */
         if (!response.headers.has("cache-control")) response.headers.set("Cache-Control", "public, max-age=0, must-revalidate");

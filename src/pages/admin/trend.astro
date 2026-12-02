@@ -1,0 +1,502 @@
+---
+// trend-pick-v1: landing page for a chart range an agent picked on a market-intelligence page.
+// v1: email draft (copy + chart image) and square ad (PNG + caption). Video and page are the next steps.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { getBranding } from "../../lib/socialInfo";
+import { trendStats } from "../../lib/trendStats";
+import { polishVoice } from "../../lib/trendPolish";
+export const prerender = false;
+
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+Astro.response.headers.set("Cache-Control", "no-store"); Astro.response.headers.set("Netlify-CDN-Cache-Control", "no-store");
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const qs = Astro.url.searchParams;
+const allowed = await allowedSiteIds(sb, me);
+let siteId = String(qs.get("site_id") || "");
+if (!/^[0-9a-f-]{36}$/i.test(siteId) || (allowed && !allowed.includes(siteId))) siteId = allowed?.[0] && allowed[0] !== "00000000-0000-0000-0000-000000000000" ? allowed[0] : "";
+const brand = await getBranding(sb, siteId);
+
+const make = ["email", "ad", "video", "page"].includes(String(qs.get("make"))) ? String(qs.get("make")) : "email";
+const r: any = await trendStats(sb, String(qs.get("ticker") || ""), String(qs.get("from") || ""), String(qs.get("to") || ""));
+const err = r.error ? String(r.error) : "";
+
+const money = (v: number | null | undefined) => v == null ? "—" : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${Math.round(v / 1000)}K`;
+const mon = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-CA", { month: "short", year: "numeric" });
+const cityLabel = String(r.city || qs.get("city") || "").replace(/-/g, " ").replace(/\b\w/g, (m: string) => m.toUpperCase());
+const citySlug = String(r.city || qs.get("city") || "").toLowerCase().replace(/\s+/g, "-");
+const sfx = String(r.ticker || "").split(".")[1]?.replace(/\d+$/, "") || "";
+const KIND: Record<string, [string, string]> = { SFH: ["houses", "homes"], CON: ["condos", "condos"], TWN: ["townhomes", "townhomes"], MOB: ["mobile homes", "mobile-homes"], LND: ["lots and land", "lots-land"] };
+const kind = KIND[sfx];
+const label = kind ? kind[0] : sfx ? String(r.name || "") : "homes";              // "mobile homes" / "North Nanaimo"
+const labelFull = kind ? `${cityLabel} ${label}` : sfx ? `homes in ${label}` : `${cityLabel} homes`;
+const browseUrl = `https://${brand.domain}/${citySlug}/${kind ? kind[1] + "/" : ""}`;
+const up = (r.pct ?? 0) >= 0;
+const pctTxt = err ? "" : `${up ? "up" : "down"} ${Math.abs(r.pct).toFixed(0)}%`;
+const firstName = String(brand.name || "").split(" ")[0] || "";
+
+const subject = err ? "" : `${labelFull[0].toUpperCase()}${labelFull.slice(1)}: ${pctTxt} since ${mon(r.from)}`;
+const body = err ? "" : [
+  `Hi {first_name},`,
+  ``,
+  `A quick market note on ${labelFull}.`,
+  ``,
+  `Our ${r.series === "sold" ? "sold-price" : "asking-price"} index went from ${money(r.start)} in ${mon(r.from)} to ${money(r.end)} in ${mon(r.to)}, ${pctTxt}${r.annualPct != null ? ` (about ${Math.abs(r.annualPct).toFixed(1)}% a year)` : ""}${r.series === "sold" && r.sales ? `, based on ${r.sales.toLocaleString("en-CA")} confirmed sales` : ""}.`,
+  ``,
+  `[chart]`,
+  ``,
+  `An index tracks the market as a whole, so any one home can be different. If you're thinking about buying or selling, I'm happy to walk you through what this means for a specific property.`,
+  ``,
+  `See what's for sale now: ${browseUrl}`,
+  ``,
+  brand.name || "",
+  ``,
+  `${r.note} Data as of ${mon(r.asOf)}.`,
+].join("\n");
+const caption = err ? "" : `${labelFull[0].toUpperCase()}${labelFull.slice(1)} are ${pctTxt} since ${mon(r.from)}: ${money(r.start)} → ${money(r.end)}. ${r.series === "sold" ? "Based on confirmed sales." : "Based on asking prices."} Full chart and what's for sale now: link in bio 📈\n\n#${cityLabel.replace(/\s+/g, "")}RealEstate #${cityLabel.replace(/\s+/g, "")} #BCRealEstate`;
+const numbersLine = err ? "" : `Our ${r.series === "sold" ? "sold-price" : "asking-price"} index for ${labelFull} went from ${money(r.start)} in ${mon(r.from)} to ${money(r.end)} in ${mon(r.to)}, ${pctTxt}${r.annualPct != null ? ` (about ${Math.abs(r.annualPct).toFixed(1)}% a year)` : ""}${r.series === "sold" && r.sales ? `, based on ${r.sales.toLocaleString("en-CA")} confirmed sales` : ""}.`;
+const emailParts = err ? null : { intro: `A quick market note on ${labelFull}.`, numbers: numbersLine, generic: "An index tracks the market as a whole, so any one home can be different. If you're thinking about buying or selling, I'm happy to walk you through what this means for a specific property.", cta: `See what's for sale now: ${browseUrl}`, sign: brand.name || "", foot: `${r.note} Data as of ${mon(r.asOf)}.` };
+const payload = err ? "{}" : JSON.stringify({ email: emailParts, label, city: cityLabel, points: r.points, ticker: r.ticker, start: money(r.start), end: money(r.end), pct: r.pct, from: mon(r.from), to: mon(r.to), title: labelFull, series: r.series, accent: brand.accent || "#2f6f73", agent: brand.name || "", agentLine: brand.agentLine || "", domain: brand.domain || "", logoUrl: brand.logoUrl || "" });
+const socialVideo = `/admin/social?${siteId ? `site_id=${siteId}&` : ""}mode=video`;
+
+// trend-page-v1: "Make page" creates a draft guide with the chart pinned to this range.
+const kindSlug = kind ? kind[1] : sfx ? String(r.name || "area").toLowerCase().replace(/[^a-z0-9]+/g, "-") : "homes";
+const yrsWord = err ? "" : r.years >= 1.5 ? `${Math.round(r.years)}-year` : `${Math.max(1, r.months)}-month`;
+const pageTitle = err ? "" : `${labelFull[0].toUpperCase()}${labelFull.slice(1)}: the ${yrsWord} price trend`;
+const marker = err ? "" : `{{trend:${r.ticker}:${String(qs.get("from"))}:${String(qs.get("to"))}}}`;
+type Voice = { obs: string; why: string; example: string; advice: string };
+const clean = (v: unknown) => String(v || "").replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
+const sentence = (t: string) => (t && !/[.!?]$/.test(t) ? t + "." : t);
+function pageMarkdown(v: Voice) {
+  // Number-light prose (patterns, not figures) so it doesn't go stale; the dated snapshot box holds the numbers.
+  let peak = r.points[0].v, dd = 0, ddYear = "";
+  for (const p of r.points) { if (p.v > peak) peak = p.v; const d = p.v / peak - 1; if (d < dd) { dd = d; ddYear = p.d.slice(0, 4); } }
+  const pts = r.points as { d: string; v: number }[];
+  const yrAgo = pts.filter((p) => Date.parse(p.d) <= Date.parse(r.to) - 365 * 86400000).pop();
+  const recent = yrAgo ? (r.end / yrAgo.v - 1) * 100 : null;
+  const strength = r.pct >= 0
+    ? (r.annualPct ?? 0) >= 7 ? "a strong, sustained climb" : (r.annualPct ?? 0) >= 3 ? "a steady climb" : "a slow, gradual rise"
+    : (r.annualPct ?? 0) <= -5 ? "a clear decline" : "a gentle drift lower";
+  const bumps = dd <= -0.12 ? ` It wasn't a straight line: there was a real pullback around ${ddYear} before prices found their footing again.` : dd <= -0.06 ? " There were a few softer stretches along the way, but nothing that changed the overall direction." : " The path was unusually smooth, with no major pullbacks.";
+  const lately = recent == null ? "" : Math.abs(recent) < 2 ? " Over the most recent year, prices have mostly levelled off." : (recent > 0) === (r.pct > 0) ? " The most recent year has kept moving in the same direction." : " The most recent year has cooled compared with the longer run.";
+  const intro = v.obs
+    ? `${sentence(v.obs)} Here's the data that shows it: how prices for ${labelFull} have moved since ${mon(r.from)}, from our ${r.series === "sold" ? "sold-price" : "asking-price"} index.`
+    : `Here's a look at how prices for ${labelFull} have moved since ${mon(r.from)}, using our ${r.series === "sold" ? "sold-price" : "asking-price"} index. An index tracks the market as a whole rather than any single home, so it's a good way to see the bigger picture.`;
+  const seeing = [v.why, v.example].filter(Boolean);
+  return [
+    intro,
+    ``,
+    marker,
+    ``,
+    `## Snapshot`,
+    ``,
+    `> **As of ${mon(r.asOf)}:** the ${r.ticker} index went from ${money(r.start)} to ${money(r.end)}, ${pctTxt}${r.annualPct != null ? ` (about ${Math.abs(r.annualPct).toFixed(1)}% a year)` : ""}${r.series === "sold" && r.sales ? `, across ${r.sales.toLocaleString("en-CA")} confirmed sales` : ""}. The chart above stays pinned to this period.`,
+    ``,
+    ...(seeing.length ? [`## What I'm seeing`, ``, ...seeing.flatMap((x) => [x, ``])] : []),
+    `## What the data shows`,
+    ``,
+    `Over this period ${labelFull} saw ${strength}.${bumps}${lately}`,
+    ``,
+    ...(seeing.length || v.obs ? [] : [`*Add your own take here: what are you seeing on the ground with ${label}? Which areas or price points are moving fastest?*`, ``]),
+    ...(v.advice ? [`## My advice`, ``, v.advice, ``] : GENERIC_ADVICE()),
+    `## How the index works`,
+    ``,
+    `${r.series === "sold" ? "The sold-price index is a 3-month rolling figure built from confirmed sales, updated monthly. " : "The asking-price index is built from active listings, updated nightly. "}It's a statistical estimate, not an appraisal. [See today's live ${r.ticker} index](/${citySlug}/market-intelligence).`,
+    ``,
+    `[See ${labelFull} for sale now →](/${citySlug}/${kind ? kind[1] + "/" : ""})`,
+  ].join("\n");
+  function GENERIC_ADVICE() { return [
+    `## What it means for buyers`,
+    ``,
+    r.pct >= 0
+      ? `A long upward trend doesn't mean every home is a bargain or a stretch. It does mean waiting for prices to "come back down" has rarely paid off over this stretch. The better move is knowing which homes are priced right today.`
+      : `A softer trend can open the door to more choice and more room to negotiate. It still pays to know which homes are priced right, because the best ones move regardless of the overall direction.`,
+    ``,
+    `## What it means for sellers`,
+    ``,
+    `The index tells you where the market has been. What your home is worth depends on its size, condition and location, so a pricing conversation should start with comparable sales, not the headline number.`,
+    ``,
+  ]; }
+}
+
+let madeId = String(qs.get("made") || "");
+let pageErr = "";
+if (Astro.request.method === "POST" && !err && siteId) {
+  const fd = await Astro.request.formData();
+  if (fd.get("action") === "create-page") {
+    let voice: Voice = { obs: clean(fd.get("v_obs")), why: clean(fd.get("v_why")), example: clean(fd.get("v_example")), advice: clean(fd.get("v_advice")) };
+    if (fd.get("v_polished") !== "1" && voice.obs) { const pv = await polishVoice(voice, { topic: labelFull, city: cityLabel, user: me.user, siteId }); if (!("error" in pv)) voice = pv; } /* trend-voice-v2 */
+    let slug = `${kindSlug}-price-trend`;
+    for (let i = 2; i < 50; i++) {
+      const { data: ex } = await sb.from("guide_pages").select("id").eq("site_id", siteId).eq("city", citySlug).eq("slug", slug).limit(1);
+      if (!ex?.length) break;
+      slug = `${kindSlug}-price-trend-${i}`;
+    }
+    const row = {
+      site_id: siteId, city: citySlug, slug, title: pageTitle, status: "draft", template: "custom",
+      eyebrow: `${cityLabel} market note`,
+      seo_title: `${pageTitle} | ${cityLabel}`.slice(0, 70),
+      meta_description: `How ${labelFull} prices have moved since ${mon(r.from)}, with a chart from confirmed sales and what it means for buyers and sellers.`.slice(0, 160),
+      neighbourhood_copy: pageMarkdown(voice),
+    };
+    const { data, error } = await sb.from("guide_pages").insert(row).select("id").single();
+    if (error || !data) pageErr = error?.message || "Could not create the page";
+    else { const u = new URL(Astro.url); u.searchParams.set("made", data.id); u.searchParams.set("make", "page"); return Astro.redirect(u.pathname + u.search); }
+  }
+}
+let made: any = null;
+if (/^[0-9a-f-]{36}$/i.test(madeId)) made = (await sb.from("guide_pages").select("id, slug, city, title, status, site_id").eq("id", madeId).maybeSingle()).data;
+if (made && made.site_id !== siteId) made = null;
+const { data: earlier } = !err && siteId ? await sb.from("guide_pages").select("id, slug, city, title, status, updated_at").eq("site_id", siteId).ilike("neighbourhood_copy", `%{{trend:${r.ticker}:%`).order("updated_at", { ascending: false }).limit(5) : { data: [] };
+const viewHref = (g: any) => `/${g.city}/guides/${g.slug}${brand.domain ? `?siteDomain=${brand.domain}` : ""}`;
+const promote = (g: any, m: string) => `/admin/social?site_id=${siteId}&pick=guide:${g.id}&mode=${m}`;
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Make content · {r.ticker || "trend"}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style is:global>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f5f7f8; color: #17232c; }
+    .tr { max-width: 1040px; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+    .tr h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+    .tr-sub { color: #5d6b76; margin: 0 0 1.25rem; }
+    .tr-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; margin-bottom: 1.5rem; }
+    .tr-sum div { background: #fff; border: 1px solid #e3e8eb; border-radius: 12px; padding: .8rem 1rem; }
+    .tr-sum dt { font-size: .75rem; color: #6b7682; text-transform: uppercase; letter-spacing: .04em; }
+    .tr-sum dd { margin: .2rem 0 0; font-size: 1.35rem; font-weight: 700; }
+    .tr-sum .up { color: #1D9E75; } .tr-sum .down { color: #C0392B; }
+    .tr-tabs { display: flex; gap: .4rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .tr-tabs a { padding: .5rem .9rem; border-radius: 999px; background: #fff; border: 1px solid #dfe5e8; color: #17232c; text-decoration: none; font-weight: 600; }
+    .tr-tabs a.on { background: #17232c; color: #fff; border-color: #17232c; }
+    .tr-card { background: #fff; border: 1px solid #e3e8eb; border-radius: 14px; padding: 1.25rem; display: none; }
+    .tr-card.on { display: block; }
+    .tr-card h2 { margin: 0 0 .75rem; font-size: 1.15rem; }
+    .tr-card label { display: block; font-size: .8rem; font-weight: 600; color: #5d6b76; margin: .9rem 0 .3rem; }
+    .tr-card input, .tr-card textarea { width: 100%; box-sizing: border-box; font: inherit; border: 1px solid #d5dde1; border-radius: 9px; padding: .6rem .7rem; }
+    .tr-card textarea { min-height: 260px; line-height: 1.45; }
+    .tr-row { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; }
+    .tr-btn { all: unset; cursor: pointer; background: #17232c; color: #fff; padding: .55rem .95rem; border-radius: 9px; font-weight: 600; }
+    .tr-btn.ghost { background: #fff; color: #17232c; border: 1px solid #cfd8dc; }
+    .tr-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25rem; }
+    @media (max-width: 800px) { .tr-grid { grid-template-columns: 1fr; } }
+    .tr-canvas { width: 100%; height: auto; border-radius: 10px; border: 1px solid #e3e8eb; background: #fff; }
+    .tr-note { font-size: .8rem; color: #6b7682; margin-top: .6rem; }
+    .tr-voice { background: #fff; border: 1px solid #e3e8eb; border-radius: 14px; padding: 1.1rem 1.25rem 1.25rem; margin-bottom: 1.25rem; }
+    .tr-voice h2 { margin: 0 0 .4rem; font-size: 1.1rem; } .tr-voice h2 small, .tr-voice label em { font-weight: 400; color: #7a868f; font-style: normal; }
+    .tr-voice label { display: block; font-size: .85rem; font-weight: 600; color: #33414b; margin: .8rem 0 .3rem; }
+    .tr-voice textarea { width: 100%; box-sizing: border-box; font: inherit; border: 1px solid #d5dde1; border-radius: 9px; padding: .55rem .7rem; resize: vertical; }
+    .tr-mismatch { margin-top: .9rem; padding: .7rem .9rem; border-radius: 10px; background: #fff7e6; border: 1px solid #f3d9a4; color: #6b4e12; font-size: .92rem; }
+    .tr-mismatch a { color: #17232c; font-weight: 700; margin-left: .3rem; }
+    .tr-mailgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+    @media (max-width: 900px) { .tr-mailgrid { grid-template-columns: 1fr; } }
+    .tr-mailgrid textarea { min-height: 620px; }
+    .tr-mail { border: 1px solid #dfe5e8; border-radius: 12px; overflow: hidden; background: #fff; }
+    .tr-mail-head { background: #f3f6f7; padding: .7rem 1rem; font-size: .85rem; border-bottom: 1px solid #e3e8eb; }
+    .tr-mail-head div + div { margin-top: .2rem; } .tr-mail-head span { display: inline-block; width: 58px; color: #7a868f; }
+    .tr-mail-body { padding: 1.3rem 1.4rem 1.5rem; font-family: Georgia, "Times New Roman", serif; font-size: 15px; line-height: 1.6; color: #1d2a33; max-height: 620px; overflow: auto; }
+    .tr-mail-body p { margin: 0 0 1em; }
+    .tr-mail-body img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid #e3e8eb; margin: .2em 0 1.1em; }
+    .tr-mail-body a { color: var(--acc, #2f6f73); }
+    .tr-mail-body .cta { display: inline-block; background: var(--acc, #2f6f73); color: #fff; text-decoration: none; padding: .6em 1.1em; border-radius: 8px; font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 14px; }
+    .tr-mail-body .foot { font-size: 12px; color: #8a959d; border-top: 1px solid #eef1f3; padding-top: .8em; margin-top: 1.4em; font-family: "DM Sans", system-ui, sans-serif; }
+    .tr-err { background: #fff4f2; border: 1px solid #f3c7bf; padding: 1rem; border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <AdminSidebar active="social" siteId={siteId} />
+  <main class="tr">
+    {err ? (
+      <div class="tr-err"><strong>Couldn't build that range:</strong> {err}. Go back to the market page and pick a wider range.</div>
+    ) : (
+      <>
+        <h1>{r.ticker} · {labelFull[0].toUpperCase() + labelFull.slice(1)}</h1>
+        <p class="tr-sub">{mon(r.from)} → {mon(r.to)} · {r.series === "sold" ? "sold index" : "asking index"} · numbers computed from stored data, not the browser</p>
+        <dl class="tr-sum">
+          <div><dt>Change</dt><dd class={up ? "up" : "down"}>{up ? "+" : "−"}{Math.abs(r.pct).toFixed(1)}%</dd></div>
+          <div><dt>Start → end</dt><dd>{money(r.start)} → {money(r.end)}</dd></div>
+          <div><dt>Per year</dt><dd>{r.annualPct == null ? "—" : `${r.annualPct.toFixed(1)}%`}</dd></div>
+          <div><dt>Confirmed sales</dt><dd>{r.sales ? r.sales.toLocaleString("en-CA") : "—"}</dd></div>
+        </dl>
+        <section class="tr-voice">
+          <h2>Your take <small>(this is what makes it yours, not a data dump)</small></h2>
+          <p class="tr-note" style="margin-top:0">Answer in your own words. Used in the email and the page. Leave any blank to skip it.</p>
+          <label>What have you noticed about {label} here? <em>e.g. "I've noticed mobile homes tend to appreciate well in Nanaimo."</em></label>
+          <textarea form="tr-page-form" name="v_obs" data-voice="obs" rows="2" required></textarea>
+          <label>Why do you think that is? <em>Who's buying, what's driving it, what's changed.</em></label>
+          <textarea form="tr-page-form" name="v_why" data-voice="why" rows="2"></textarea>
+          <label>A quick example from your own work <em>(no addresses or client names)</em></label>
+          <textarea form="tr-page-form" name="v_example" data-voice="example" rows="2"></textarea>
+          <label>Your advice for buyers or sellers right now</label>
+          <textarea form="tr-page-form" name="v_advice" data-voice="advice" rows="2"></textarea>
+          <div class="tr-mismatch" data-mismatch hidden></div>
+          <input type="hidden" form="tr-page-form" name="v_polished" value="0" data-polished />
+          <div class="tr-row"><button type="button" class="tr-btn" data-polish>✨ Polish my words</button><button type="button" class="tr-btn ghost" data-unpolish hidden>Undo polish</button><span class="tr-note" data-polish-msg style="align-self:center;margin:0"></span></div>
+        </section>
+        <nav class="tr-tabs">
+          {[["email", "✉ Email"], ["ad", "▢ Square ad"], ["video", "▶ Video"], ["page", "📄 Page"]].map(([k, t]) => <a href="#" data-tab={k} class={k === make ? "on" : ""}>{t}</a>)}
+        </nav>
+
+        <section class={`tr-card${make === "email" ? " on" : ""}`} data-card="email">
+          <h2>Email draft</h2>
+          <label>Subject</label><input data-subject value={subject} />
+          <div class="tr-mailgrid">
+            <div>
+              <label>Body <small>({"{first_name}"} fills from the contact; [chart] is where the image goes)</small></label>
+              <textarea data-body>{body}</textarea>
+            </div>
+            <div>
+              <label>Preview <small>(as your client sees it, sample name "Sarah")</small></label>
+              <div class="tr-mail">
+                <div class="tr-mail-head">
+                  <div><span>From</span> {brand.name || brand.domain}</div>
+                  <div><span>Subject</span> <b data-pv-subject></b></div>
+                </div>
+                <div class="tr-mail-body" data-pv-body></div>
+              </div>
+            </div>
+          </div>
+          <details style="margin-top:.8rem"><summary style="cursor:pointer;font-weight:600;font-size:.85rem;color:#5d6b76">Chart image (1200 × 630)</summary>
+          <canvas class="tr-canvas" data-draw="wide" width="1200" height="630"></canvas></details>
+          <div class="tr-row">
+            <button class="tr-btn" data-copy="subject">Copy subject</button>
+            <button class="tr-btn" data-copy="body">Copy body</button>
+            <button class="tr-btn ghost" data-dl="wide">Download chart PNG</button>
+          </div>
+          <div class="tr-row" style="margin-top:1rem"><input data-save-name style="flex:1;min-width:220px;font:inherit;border:1px solid #d5dde1;border-radius:9px;padding:.55rem .7rem" value={`Market note: ${labelFull} (${mon(r.from)} → ${mon(r.to)})`} /><button class="tr-btn" data-save>Save email</button></div>
+          <p class="tr-note" data-save-msg>Saves to your CRM Plans as a one-email plan (you review before each send). Assign it to clients from there.</p>
+        </section>
+
+        <section class={`tr-card${make === "ad" ? " on" : ""}`} data-card="ad">
+          <h2>Square ad</h2>
+          <div class="tr-grid">
+            <canvas class="tr-canvas" data-draw="square" width="1080" height="1080"></canvas>
+            <div>
+              <label>Caption</label>
+              <textarea data-caption style="min-height:200px">{caption}</textarea>
+              <div class="tr-row">
+                <button class="tr-btn" data-copy="caption">Copy caption</button>
+                <button class="tr-btn ghost" data-dl="square">Download PNG</button>
+              </div>
+              <p class="tr-note">No clickable links in Instagram captions, so the caption says "link in bio". Once the Page step exists, the ad links to it.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class={`tr-card${make === "video" ? " on" : ""}`} data-card="video">
+          <h2>Trend video</h2>
+          <p>The "Trend" video type (line draws across this range, start and end values pop, closing card with your link) is the next build. For now you can make a regular market-update video:</p>
+          <div class="tr-row"><a class="tr-btn" href={socialVideo}>Open video maker</a></div>
+        </section>
+
+        <section class={`tr-card${make === "page" ? " on" : ""}`} data-card="page">
+          <h2>Market note page</h2>
+          {made ? (
+            <div class="tr-made">
+              <p><strong>Draft created:</strong> {made.title}</p>
+              <div class="tr-row">
+                <a class="tr-btn" href={`/admin/guide-pages/${made.id}/edit`}>Edit page</a>
+                <a class="tr-btn ghost" href={viewHref(made)} target="_blank">Preview</a>
+              </div>
+              <p style="margin:1.1rem 0 .3rem;font-weight:600;">Promote this page</p>
+              <div class="tr-row">
+                <a class="tr-btn ghost" href={promote(made, "post")}>▢ Square ad</a>
+                <a class="tr-btn ghost" href={promote(made, "video")}>▶ Video</a>
+              </div>
+              <p class="tr-note">It's a draft, so it only shows on localhost until you set it live on the Guides page. The chart stays pinned to {mon(r.from)} → {mon(r.to)}.</p>
+            </div>
+          ) : (
+            <form method="post" id="tr-page-form">
+              <input type="hidden" name="action" value="create-page" />
+              <label>Title</label><input value={pageTitle} disabled />
+              <label>URL</label><input value={`${brand.domain}/${citySlug}/guides/${kindSlug}-price-trend`} disabled />
+              <p class="tr-note">Creates a <strong>draft</strong> guide that opens with your observation, then the chart pinned to this range, a dated snapshot box, your "why" and example, and your advice. Your answers above are required for at least the first question. You edit it before it goes live.</p>
+              {pageErr && <p class="tr-err">{pageErr}</p>}
+              <div class="tr-row"><button class="tr-btn" type="submit">Create draft page</button></div>
+            </form>
+          )}
+          {(earlier || []).filter((g: any) => g.id !== made?.id).length > 0 && (
+            <div style="margin-top:1.2rem;">
+              <p style="font-weight:600;margin:0 0 .3rem;">Pages already made from {r.ticker}</p>
+              <ul style="margin:0;padding-left:1.1rem;">
+                {(earlier || []).filter((g: any) => g.id !== made?.id).map((g: any) => <li><a href={`/admin/guide-pages/${g.id}/edit`}>{g.title}</a> <small>({g.status})</small></li>)}
+              </ul>
+            </div>
+          )}
+        </section>
+
+        <script type="application/json" is:inline id="tr-data" set:html={payload}></script>
+      </>
+    )}
+  </main>
+  <script>
+    const raw = document.getElementById("tr-data")?.textContent;
+    const D: any = raw ? JSON.parse(raw) : null;
+    document.querySelectorAll<HTMLElement>("[data-tab]").forEach((a) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === a));
+      document.querySelectorAll<HTMLElement>("[data-card]").forEach((c) => c.classList.toggle("on", c.dataset.card === a.dataset.tab));
+      const u = new URL(location.href); u.searchParams.set("make", a.dataset.tab!); history.replaceState(null, "", u);
+    }));
+    const V = () => Object.fromEntries([...document.querySelectorAll<HTMLTextAreaElement>("[data-voice]")].map((t) => [t.dataset.voice!, t.value.trim()]));
+    const end = (t: string) => (t && !/[.!?]$/.test(t) ? t + "." : t);
+    const bodyEl = document.querySelector<HTMLTextAreaElement>("[data-body]");
+    let bodyTouched = false; bodyEl?.addEventListener("input", () => (bodyTouched = true));
+    function compose() {
+      if (!D?.email || !bodyEl || bodyTouched) return;
+      const v: any = V(), e = D.email;
+      const lines = ["Hi {first_name},", "", v.obs ? `${end(v.obs)} Here's the data that shows it.` : e.intro, "", e.numbers, "", "[chart]", ""];
+      if (v.why) lines.push(end(v.why), "");
+      if (v.example) lines.push(end(v.example), "");
+      lines.push(v.advice ? end(v.advice) : e.generic, "", e.cta, "", e.sign, "", e.foot);
+      bodyEl.value = lines.join("\n");
+      setTimeout(() => preview());
+    }
+    const key = D ? `trend-voice:${D.ticker}` : "";
+    try { const saved = key && JSON.parse(localStorage.getItem(key) || "null"); if (saved) document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => { if (saved[t.dataset.voice!]) t.value = saved[t.dataset.voice!]; }); } catch {}
+    document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => t.addEventListener("input", () => { compose(); try { localStorage.setItem(key, JSON.stringify(V())); } catch {} }));
+    compose();
+    /* trend-preview-v1: live email preview */
+    const pvS = document.querySelector<HTMLElement>("[data-pv-subject]"), pvB = document.querySelector<HTMLElement>("[data-pv-body]");
+    const subjEl = document.querySelector<HTMLInputElement>("[data-subject]");
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const linkify = (t: string) => esc(t).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`);
+    function preview() {
+      if (!pvB || !bodyEl) return;
+      if (pvS && subjEl) pvS.textContent = subjEl.value;
+      if (D?.accent) pvB.style.setProperty("--acc", D.accent);
+      const chart = document.querySelector<HTMLCanvasElement>('[data-draw="wide"]');
+      let img = ""; try { img = chart ? chart.toDataURL("image/png") : ""; } catch {}
+      const blocks = bodyEl.value.replace(/\{first_name\}/g, "Sarah").split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+      pvB.innerHTML = blocks.map((b) => {
+        if (b === "[chart]") return img ? `<img src="${img}" alt="Chart">` : "";
+        const cta = b.match(/^(See what's for sale now|See [^:]{3,60}):\s*(https?:\/\/\S+)$/i);
+        if (cta) return `<p><a class="cta" href="${cta[2]}" target="_blank" rel="noopener">${esc(cta[1])} →</a></p>`;
+        if (/^(Sold index|Asking index)/i.test(b)) return `<p class="foot">${esc(b)}</p>`;
+        return `<p>${linkify(b).replace(/\n/g, "<br>")}</p>`;
+      }).join("");
+    }
+    bodyEl?.addEventListener("input", preview); subjEl?.addEventListener("input", preview);
+    /* trend-match-v1: warn when the answers talk about a different home type than the data */
+    const TYPES: [RegExp, string, string][] = [[/mobile|manufactured|modular/i, "MOB", "mobile homes"], [/condo|apartment/i, "CON", "condos"], [/townho|town ho|row ?home/i, "TWN", "townhomes"], [/single[- ]family|detached|\bhouses?\b/i, "SFH", "houses"], [/\blots?\b|\bland\b|acreage/i, "LND", "lots and land"]];
+    const mm = document.querySelector<HTMLElement>("[data-mismatch]");
+    function checkMatch() {
+      if (!mm || !D?.ticker) return;
+      const text = Object.values(V()).join(" "), base = D.ticker.split(".")[0], cur = (D.ticker.split(".")[1] || "").replace(/\d+$/, "");
+      const hit = TYPES.find(([re]) => re.test(text));
+      if (!hit || hit[1] === cur) { mm.hidden = true; return; }
+      const u = new URL(location.href); u.searchParams.set("ticker", `${base}.${hit[1]}`);
+      mm.innerHTML = `Your answers are about <b>${hit[2]}</b>, but this data is <b>${D.title}</b>. <a href="${u}" data-switch>Switch to ${base}.${hit[1]} →</a>`;
+      mm.hidden = false;
+      mm.querySelector("[data-switch]")?.addEventListener("click", () => { try { localStorage.setItem(`trend-voice:${base}.${hit[1]}`, JSON.stringify(V())); } catch {} });
+    }
+    document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => t.addEventListener("input", checkMatch));
+    checkMatch();
+    /* trend-voice-v2: AI polish, same idea as the guide builder. Keeps meaning, fixes typos and flow. */
+    const pBtn = document.querySelector<HTMLButtonElement>("[data-polish]"), uBtn = document.querySelector<HTMLButtonElement>("[data-unpolish]");
+    const pMsg = document.querySelector<HTMLElement>("[data-polish-msg]"), pFlag = document.querySelector<HTMLInputElement>("[data-polished]");
+    let before: any = null;
+    const setV = (v: any) => { document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => (t.value = v[t.dataset.voice!] || "")); bodyTouched = false; compose(); try { localStorage.setItem(key, JSON.stringify(V())); } catch {} };
+    document.querySelectorAll<HTMLTextAreaElement>("[data-voice]").forEach((t) => t.addEventListener("input", () => { if (pFlag) pFlag.value = "0"; }));
+    pBtn?.addEventListener("click", async () => {
+      const v: any = V(); if (!v.obs) { pMsg!.textContent = "Answer the first question first."; return; }
+      pBtn.disabled = true; pMsg!.textContent = "Polishing…";
+      try {
+        const r = await fetch("/api/admin/trend-polish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...v, topic: D.title, city: D.city, site_id: new URLSearchParams(location.search).get("site_id") || "" }) });
+        const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || "Failed");
+        before = v; setV(j); if (pFlag) pFlag.value = "1"; uBtn!.hidden = false; pMsg!.textContent = "Done. Tweak anything that doesn't sound like you.";
+      } catch (e: any) { pMsg!.textContent = String(e.message || e); }
+      pBtn.disabled = false;
+    });
+    uBtn?.addEventListener("click", () => { if (before) { setV(before); if (pFlag) pFlag.value = "0"; } uBtn.hidden = true; pMsg!.textContent = ""; });
+    document.querySelectorAll<HTMLElement>("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+      const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-${b.dataset.copy}]`);
+      if (!el) return; await navigator.clipboard.writeText(el.value);
+      const t = b.textContent; b.textContent = "Copied ✓"; setTimeout(() => (b.textContent = t), 1400);
+    }));
+
+    function draw(cv: HTMLCanvasElement, kind: "wide" | "square") {
+      if (!D?.points?.length) return;
+      const g = cv.getContext("2d")!; const W = cv.width, H = cv.height, acc = D.accent;
+      const up = D.pct >= 0, lineCol = up ? "#1D9E75" : "#C0392B";
+      g.fillStyle = "#ffffff"; g.fillRect(0, 0, W, H);
+      const sq = kind === "square";
+      const pad = sq ? 80 : 60;
+      // header
+      g.fillStyle = acc; g.fillRect(0, 0, W, sq ? 14 : 10);
+      g.fillStyle = "#5d6b76"; g.font = `600 ${sq ? 30 : 24}px "DM Sans", sans-serif`;
+      g.fillText(`${D.ticker} · ${D.series === "sold" ? "SOLD INDEX" : "ASKING INDEX"}`, pad, sq ? 100 : 70);
+      g.fillStyle = "#17232c"; g.font = `700 ${sq ? 54 : 40}px "DM Sans", sans-serif`;
+      const title = D.title.charAt(0).toUpperCase() + D.title.slice(1);
+      g.fillText(title, pad, sq ? 170 : 120);
+      g.fillStyle = lineCol; g.font = `800 ${sq ? 150 : 76}px "DM Sans", sans-serif`;
+      const big = `${up ? "+" : "−"}${Math.abs(D.pct).toFixed(0)}%`;
+      if (sq) g.fillText(big, pad, 330); else { g.textAlign = "right"; g.fillText(big, W - pad, 120); g.textAlign = "left"; }
+      g.fillStyle = "#5d6b76"; g.font = `500 ${sq ? 32 : 24}px "DM Sans", sans-serif`;
+      const sub = `${D.from} ${D.start}  →  ${D.to} ${D.end}`;
+      if (sq) g.fillText(sub, pad, 390); else { g.textAlign = "right"; g.fillText(sub, W - pad, 158); g.textAlign = "left"; }
+      // chart
+      const top = sq ? 450 : 190, bot = sq ? H - 200 : H - 70, L = pad, R = W - pad;
+      const P = D.points as { d: string; v: number }[];
+      const ts = P.map((p) => Date.parse(p.d)), vs = P.map((p) => p.v);
+      const t0 = Math.min(...ts), t1 = Math.max(...ts), lo = Math.min(...vs), hi = Math.max(...vs), sp = (hi - lo) || hi * 0.05;
+      const X = (t: number) => L + ((t - t0) / ((t1 - t0) || 1)) * (R - L);
+      const Y = (v: number) => bot - ((v - (lo - sp * 0.08)) / (sp * 1.16)) * (bot - top);
+      g.strokeStyle = "#e6ebee"; g.lineWidth = 2;
+      for (let i = 0; i <= 3; i++) { const y = top + (i / 3) * (bot - top); g.beginPath(); g.moveTo(L, y); g.lineTo(R, y); g.stroke(); }
+      const grad = g.createLinearGradient(0, top, 0, bot); grad.addColorStop(0, lineCol + "33"); grad.addColorStop(1, lineCol + "00");
+      g.beginPath(); P.forEach((p, i) => { const x = X(ts[i]), y = Y(p.v); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.lineTo(X(t1), bot); g.lineTo(X(t0), bot); g.closePath(); g.fillStyle = grad; g.fill();
+      g.beginPath(); P.forEach((p, i) => { const x = X(ts[i]), y = Y(p.v); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.strokeStyle = lineCol; g.lineWidth = sq ? 6 : 4; g.lineJoin = "round"; g.stroke();
+      for (const i of [0, P.length - 1]) { g.beginPath(); g.arc(X(ts[i]), Y(P[i].v), sq ? 11 : 8, 0, 7); g.fillStyle = lineCol; g.fill(); g.lineWidth = 4; g.strokeStyle = "#fff"; g.stroke(); }
+      // footer
+      g.fillStyle = "#17232c"; g.font = `700 ${sq ? 34 : 22}px "DM Sans", sans-serif`;
+      if (sq) { g.fillText(D.agent || D.domain, pad, H - 110); g.fillStyle = "#5d6b76"; g.font = `500 28px "DM Sans", sans-serif`; g.fillText(D.agentLine || D.domain, pad, H - 68); g.textAlign = "right"; g.fillStyle = acc; g.font = `700 30px "DM Sans", sans-serif`; g.fillText(D.domain, W - pad, H - 68); g.textAlign = "left"; }
+      else { g.fillStyle = "#6b7682"; g.font = `500 18px "DM Sans", sans-serif`; g.fillText(`${D.domain} · statistical index, not an appraisal`, pad, H - 24); }
+    }
+    (async () => {
+      try { await document.fonts.load('700 40px "DM Sans"'); await document.fonts.ready; } catch {}
+      document.querySelectorAll<HTMLCanvasElement>("[data-draw]").forEach((cv) => draw(cv, cv.dataset.draw as any)); setTimeout(() => preview());
+    })();
+
+    /* email-save-v1: save the email as a one-step CRM plan (review mode) so it can be assigned to clients */
+    (() => {
+      const btn = document.querySelector<HTMLButtonElement>("[data-save]"); if (!btn) return;
+      const nameEl = document.querySelector<HTMLInputElement>("[data-save-name]"), msg = document.querySelector<HTMLElement>("[data-save-msg]");
+      const siteId = new URLSearchParams(location.search).get("site_id") || "";
+      const idKey = `email-save:${D?.ticker}:${new URLSearchParams(location.search).get("from")}:${new URLSearchParams(location.search).get("to")}`;
+      try { const prev = JSON.parse(localStorage.getItem(idKey) || "null"); if (prev?.name && nameEl) nameEl.value = prev.name; if (prev?.id) btn.textContent = "Update saved email"; } catch {}
+      btn.addEventListener("click", async () => {
+        const subj = (document.querySelector<HTMLInputElement>("[data-subject]")?.value || "").trim();
+        let body = (document.querySelector<HTMLTextAreaElement>("[data-body]")?.value || "").trim();
+        if (!siteId) { msg!.textContent = "Open this from your site so it knows where to save."; return; }
+        if (!subj || !body) { msg!.textContent = "Needs a subject and a body."; return; }
+        btn.disabled = true; msg!.textContent = "Saving…";
+        try {
+          body = await (async (b: string) => { if (!/^\[chart\]$/m.test(b)) return b; const cv = document.querySelector<HTMLCanvasElement>('[data-draw="wide"]'); const blob: Blob | null = await new Promise((res) => cv ? cv.toBlob(res, "image/png") : res(null)); if (!blob) return b.replace(/^\[chart\]$/m, ""); const fd = new FormData(); fd.append("file", new File([blob], "chart.png", { type: "image/png" })); fd.append("site_id", siteId); const up = await fetch("/api/admin/social-video-photo", { method: "POST", body: fd }); const uj = await up.json(); if (!up.ok || !uj.url) throw new Error(uj.error || "Chart upload failed"); return b.replace(/^\[chart\]$/m, `[image: ${uj.url}]`); })(body);
+          let prev: any = null; try { prev = JSON.parse(localStorage.getItem(idKey) || "null"); } catch {}
+          const name = (nameEl?.value || "").trim() || subj;
+          const r = await fetch("/admin/api/plans", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "plan_save", site_id: siteId, id: prev?.id || "", name, description: `Made from the ${D?.ticker} chart`, pause_on_reply: true, steps: [{ day_offset: 0, subject: subj, body, mode: "review" }] }) });
+          const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || `Error ${r.status}`);
+          try { localStorage.setItem(idKey, JSON.stringify({ id: j.id, name })); } catch {}
+          btn.textContent = "Update saved email";
+          msg!.innerHTML = `Saved ✓ <a href="/admin/plans?site_id=${siteId}" target="_blank">Open in Plans</a> to assign it to clients.`;
+        } catch (e: any) {
+          if (/not found/i.test(String(e.message))) { try { localStorage.removeItem(idKey); } catch {} }
+          msg!.textContent = String(e.message || e);
+        }
+        btn.disabled = false;
+      });
+    })();
+    document.querySelectorAll<HTMLElement>("[data-dl]").forEach((b) => b.addEventListener("click", () => {
+      const cv = document.querySelector<HTMLCanvasElement>(`[data-draw="${b.dataset.dl}"]`); if (!cv || !D) return;
+      const a = document.createElement("a"); a.download = `${D.ticker}-${b.dataset.dl}.png`.toLowerCase(); a.href = cv.toDataURL("image/png"); a.click();
+    }));
+  </script>
+</body>
+</html>

@@ -7,7 +7,7 @@ export const prerender = false;
 
 // social-listings-v1: only the site's own listings, plus its office's listings on request (the page asks for the listing agent's OK)
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json" } });
-const BASE = "id, mls_number, address, normalized_city, normalized_area, area, price, beds, baths, sqft, normalized_type, property_type, year_built, image_url, images, listed_at";
+const BASE = "id, mls_number, address, normalized_city, normalized_area, area, price, beds, baths, sqft, normalized_type, property_type, year_built, image_url, images, listed_at, lat, lng";
 const COLS = BASE + ", listing_brokerage, agents:raw->agents";
 const tag = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const words = (v: unknown) => String(v ?? "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
@@ -28,6 +28,7 @@ const shape = (r: any, office: boolean) => {
     brokerage: String(r.listing_brokerage || ""),
     listedBy: agents.map((a: any) => String(a?.name || [a?.firstName, a?.lastName].filter(Boolean).join(" ") || "").trim()).filter(Boolean).slice(0, 2),
     listedAt: r.listed_at || null,
+    lat: Number(r.lat) || null, lng: Number(r.lng) || null, /* map-tile-v1 */
   };
 };
 
