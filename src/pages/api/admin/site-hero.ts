@@ -70,7 +70,7 @@ export const GET: APIRoute = async ({ url }) => {
   const { data, error } = await supabase
     .from("sites")
     .select(
-      "id, city, secondary_markets, hero_images_by_city"
+      "id, city, primary_city, secondary_markets, hero_images_by_city, featured_listing_images"
     )
     .eq("id", siteId)
     .maybeSingle();
@@ -180,10 +180,36 @@ export const POST: APIRoute = async ({ request }) => {
   heroImagesByCity[marketCity] =
     cleanHeroImages(body?.hero_images);
 
+  // hero-pick-v2: picking a hero photo here is the newest choice, so drop any featured-home "Use as hero" for this market
+  // (that one otherwise wins on the homepage). The featured home's card photo is kept.
+  const slug = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const heroOverride = () => {
+    const d: any = data || {};
+    const out: any = {};
+    const parse = (v: any) => { try { return typeof v === "string" ? JSON.parse(v || "{}") : v && typeof v === "object" ? { ...v } : {}; } catch { return {}; } };
+    if (slug(marketCity) === slug(d.primary_city || d.city)) {
+      const fi = parse(d.featured_listing_images);
+      if (fi.hero) { delete fi.hero; out.featured_listing_images = fi; }
+    }
+    if (Array.isArray(d.secondary_markets)) {
+      let changed = false;
+      const sm = d.secondary_markets.map((m: any) => {
+        if (slug(m?.city) !== slug(marketCity)) return m;
+        const im = parse(m?.images);
+        if (!im.hero) return m;
+        delete im.hero; changed = true;
+        return { ...m, images: im };
+      });
+      if (changed) out.secondary_markets = sm;
+    }
+    return out;
+  };
+
   const { error: updateError } = await supabase
     .from("sites")
     .update({
       hero_images_by_city: heroImagesByCity,
+      ...heroOverride(),
     })
     .eq("id", siteId);
 
