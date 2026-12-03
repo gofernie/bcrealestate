@@ -70,7 +70,7 @@ export const GET: APIRoute = async ({ url }) => {
   const { data, error } = await supabase
     .from("sites")
     .select(
-      "id, city, primary_city, secondary_markets, hero_images_by_city, featured_listing_images"
+      "id, city, secondary_markets, hero_images_by_city"
     )
     .eq("id", siteId)
     .maybeSingle();
@@ -156,7 +156,7 @@ export const POST: APIRoute = async ({ request }) => {
   const { data: site, error: loadError } =
     await supabase
       .from("sites")
-      .select("hero_images_by_city")
+      .select("hero_images_by_city, city, primary_city, secondary_markets, featured_listing_images")
       .eq("id", siteId)
       .maybeSingle();
 
@@ -184,7 +184,7 @@ export const POST: APIRoute = async ({ request }) => {
   // (that one otherwise wins on the homepage). The featured home's card photo is kept.
   const slug = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const heroOverride = () => {
-    const d: any = data || {};
+    const d: any = site || {};
     const out: any = {};
     const parse = (v: any) => { try { return typeof v === "string" ? JSON.parse(v || "{}") : v && typeof v === "object" ? { ...v } : {}; } catch { return {}; } };
     if (slug(marketCity) === slug(d.primary_city || d.city)) {
