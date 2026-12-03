@@ -60,8 +60,15 @@ const lotOf = (r: any) => num(r?.lot_size_sqft) ?? (num(r?.lot_size_acres) ? Num
 
 // cma-history-v1: 17 years of VIREB sold data (Matrix "cma sold" exports, table cma_sales) for Nanaimo + Lantzville.
 // Used for the subject's full sale history, filling in missing home details, and long-range "value since".
-const CMA_SALES_CITIES = new Set(["nanaimo", "lantzville", "cassidy"]);
-const hasCmaSales = (city: string) => cityGroup(city).some((c) => CMA_SALES_CITIES.has(c));
+// cma-pq-v1: cma_sales now holds two VIREB areas, told apart by the Sub Area prefix ("Na ..." Nanaimo, "PQ ..." Parksville-Qualicum).
+const NA = { prefix: "Na", label: "Nanaimo", first: "2009-01" }, PQ = { prefix: "PQ", label: "Parksville-Qualicum", first: "2010-01" };
+const CMA_REGIONS: Record<string, typeof NA> = {
+  nanaimo: NA, lantzville: NA, cassidy: NA,
+  parksville: PQ, "qualicum beach": PQ, "nanoose bay": PQ, "french creek": PQ, bowser: PQ, "deep bay": PQ, "qualicum bay": PQ,
+  errington: PQ, coombs: PQ, hilliers: PQ, "whiskey creek": PQ, "little qualicum": PQ,
+};
+const cmaRegion = (city: string) => cityGroup(city).map((c) => CMA_REGIONS[c]).find(Boolean) || null;
+const hasCmaSales = (city: string) => !!cmaRegion(city);
 const SUBTYPE: Record<string, string> = { house: "Single Family Detached", condo: "Condo Apartment", townhouse: "Row/Townhouse", mobile: "Manufactured Home" };
 function addrParts(a: any) {
   const s = cleanAddr(a).toUpperCase().replace(/[#,.]/g, " ").replace(/\s+/g, " ").trim();
@@ -74,25 +81,26 @@ function addrParts(a: any) {
   return n ? { unit: "", num: n[1], street: n[2] } : null;
 }
 /** Every recorded sale of this address in cma_sales, newest first. */
-async function cmaSalesFor(address: any): Promise<any[]> {
-  const p = addrParts(address); if (!p) return [];
+async function cmaSalesFor(address: any, city: string): Promise<any[]> {
+  const p = addrParts(address), reg = cmaRegion(city); if (!p || !reg) return [];
   const word = p.street.split(" ").find((w) => /^[A-Z]{2,}$/.test(w)) || p.street.split(" ")[0];
   const { data, error } = await db().from("cma_sales")
     .select("mls_no, address, unit_number, street_number, property_sub_type, sub_area, date_sold, price_sold, price_list, days_on_market, fin_sqft_total, beds, baths, year_built, lot_size_sqft, assessed_value, assessed_year")
-    .ilike("address", `%${p.num} ${word}%`).order("date_sold", { ascending: false }).limit(60);
+    .ilike("address", `%${p.num} ${word}%`).ilike("sub_area", `${reg.prefix} %`).order("date_sold", { ascending: false }).limit(60);
   if (error) { console.error("cma_sales lookup failed:", error.message); return []; }
   const u = p.unit.replace(/^0+/, "");
   return (data || []).filter((r: any) => str(r.street_number).toUpperCase() === p.num && str(r.unit_number).toUpperCase().replace(/^0+/, "") === u);
 }
 /** Smoothed median $/sqft for a sub-type: the latest month, plus any months asked for (YYYY-MM). */
-async function cmaIndex(subType: string, months: string[]) {
+async function cmaIndex(subType: string, months: string[], city: string) {
+  const reg = cmaRegion(city); if (!reg) return null;
   // cma-index-v2: sales-weighted trailing average so a thin month can't swing "today by index"
   const sb = db();
   const span = /detached/i.test(subType) ? 3 : 12;
   const want = [...new Set(months)].filter(Boolean).sort();
   const startM = want.length ? want[0] : iso(new Date(Date.now() - 400 * DAY)).slice(0, 7);
   const sd = new Date(startM + "-01T00:00:00Z"); sd.setUTCMonth(sd.getUTCMonth() - span - 1);
-  const rows = await pageAll((a2, b2) => sb.from("cma_market_index").select("month, median_ppsf, sample_size").eq("property_sub_type", subType).gte("month", iso(sd).slice(0, 7) + "-01").order("month").range(a2, b2));
+  const rows = await pageAll((a2, b2) => sb.from("cma_market_index_region").select("month, median_ppsf, sample_size").eq("region", reg.prefix.toLowerCase()).eq("property_sub_type", subType).gte("month", iso(sd).slice(0, 7) + "-01").order("month").range(a2, b2));
   const pts = rows.map((r: any) => ({ m: String(r.month).slice(0, 7), v: Number(r.median_ppsf), n: Number(r.sample_size) || 0 })).filter((p: any) => p.v > 0 && p.n >= 1);
   if (!pts.length) return null;
   const mi = (m: string) => { const [y, mo] = m.split("-").map(Number); return y * 12 + mo - 1; };
@@ -108,10 +116,10 @@ async function cmaIndex(subType: string, months: string[]) {
 async function addHistory(city: string, s: Subject | null): Promise<Subject | null> {
   if (!s || !s.address || !hasCmaSales(city)) return s;
   try {
-    const rows = await cmaSalesFor(s.address);
+    const rows = await cmaSalesFor(s.address, city);
     if (!rows.length) return s;
     const subType = str(rows[0].property_sub_type) || SUBTYPE[s.family] || "";
-    const idx = subType ? await cmaIndex(subType, rows.map((r) => String(r.date_sold).slice(0, 7))) : null;
+    const idx = subType ? await cmaIndex(subType, rows.map((r) => String(r.date_sold).slice(0, 7)), city) : null;
     const history = rows.map((r: any) => {
       const then = idx?.at(String(r.date_sold).slice(0, 7)), f = idx && then ? idx.now / then : null;
       return { mls: str(r.mls_no), date: String(r.date_sold).slice(0, 10), price: Number(r.price_sold), listPrice: num(r.price_list), dom: r.days_on_market ?? null,
@@ -122,7 +130,7 @@ async function addHistory(city: string, s: Subject | null): Promise<Subject | nu
       ...s,
       sqft: s.sqft || num(x.fin_sqft_total), beds: s.beds || num(x.beds), baths: s.baths || num(x.baths),
       year: s.year || num(x.year_built), lot: s.lot || num(x.lot_size_sqft),
-      history, historyIndex: idx ? { name: `Nanaimo ${subType} $/sq ft`, asOf: idx.asOf } : null,
+      history, historyIndex: idx ? { name: `${cmaRegion(city)?.label} ${subType} $/sq ft`, asOf: idx.asOf } : null,
       assessed: num(x.assessed_value) ? { value: Number(x.assessed_value), year: num(x.assessed_year) } : null,
     } as Subject;
   } catch (e: any) { console.error("CMA history failed:", e?.message || e); return s; }
@@ -255,7 +263,7 @@ async function findSubjectRaw(city: string, q: { mls?: string; address?: string 
   }
   // cma-history-v1: sold before the feed cache started? cma_sales goes back to 2009 (Nanaimo).
   if (hasCmaSales(city)) {
-    const hit = (await cmaSalesFor(addr))[0];
+    const hit = (await cmaSalesFor(addr, city))[0];
     if (hit) return { subject: { address: cleanAddr(hit.address), type: hit.property_sub_type, family: familyOf(hit.property_sub_type),
       area: nearby?.area || null, lat: nearby?.lat || null, lng: nearby?.lng || null,
       sqft: num(hit.fin_sqft_total), beds: num(hit.beds), baths: num(hit.baths), year: num(hit.year_built), lot: num(hit.lot_size_sqft), status: "sold" } as Subject, matches: [] };
@@ -452,7 +460,7 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
       const ids = [...new Set([str(s.mls), ...picked.map((c: any) => str(c.mls))].filter(Boolean))];
       const { data: lr } = await sb.from("cma_sales").select("mls_no, building_style, levels_in_unit, garage_spaces, unit_number, complex_name, view").in("mls_no", ids);
       lay = new Map((lr || []).map((r: any) => [str(r.mls_no), r]));
-      sRow = lay.get(str(s.mls)) || (s.address ? (await cmaSalesFor(s.address))[0] : null) || null;
+      sRow = lay.get(str(s.mls)) || (s.address ? (await cmaSalesFor(s.address, city))[0] : null) || null;
     } catch { lay = null; sRow = null; }
   }
   const layoutOf = (r: any) => {
@@ -596,8 +604,8 @@ export async function valueSince(city: string, family: Family, month: string, pr
   const index = await loadIndex(city, family === "other" || family === "multi" ? "house" : family);
   // cma-history-v1: before the sold index starts (or no index), use the cma_sales $/sq ft index back to 2009
   if ((!index || month < index.first) && hasCmaSales(city) && SUBTYPE[family === "other" ? "house" : family]) {
-    const sub = SUBTYPE[family === "other" ? "house" : family], li = await cmaIndex(sub, [month]), then = li?.at(month);
-    if (li && then) { const f = li.now / then; return { ticker: `Nanaimo ${sub} $/sq ft`, first: "2009-01", asOf: li.asOf, month, price, factor: f, value: Math.round((price * f) / 1000) * 1000, change: Math.round((f - 1) * 1000) / 10 }; }
+    const sub = SUBTYPE[family === "other" ? "house" : family], li = await cmaIndex(sub, [month], city), then = li?.at(month);
+    if (li && then) { const f = li.now / then; return { ticker: `${cmaRegion(city)?.label} ${sub} $/sq ft`, first: cmaRegion(city)?.first, asOf: li.asOf, month, price, factor: f, value: Math.round((price * f) / 1000) * 1000, change: Math.round((f - 1) * 1000) / 10 }; }
   }
   if (!index) return { error: "No sold index for this city." };
   if (month < index.first) return { error: `The index only goes back to ${index.first}.`, first: index.first };

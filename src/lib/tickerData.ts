@@ -96,7 +96,7 @@ export async function loadTickerData(city: string) {
       s: r.sale_to_list == null ? null : Number(r.sale_to_list),
       m: r.sold_dom,
       t: !!r.thin,
-      p: d === prevMonth, x: r.method === "median",
+      p: d === prevMonth, x: r.method === "median" || r.method === "matrix", /* cma-ticker-v2 */
     });
   }
 
