@@ -249,6 +249,11 @@ export const normalizeType = (listing: any) => {
     "cedar grove"
   ];
 
+  // land-style-v1: MLS style "Land" (Matrix class RLND) is a lot, whatever else the record says
+  if (/\bland\b/.test(styleText)) {
+    return "land";
+  }
+
   if (
     FORCE_HOUSE_STREETS.some((street) =>
       address.includes(street)
