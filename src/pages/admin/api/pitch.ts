@@ -5,6 +5,7 @@ import { findSubject, runCma, summarize, blindCma } from "../../../lib/cma";
 import { readCondition } from "../../../lib/cmaVision";
 import { sbAdmin, keysFor, normEmailX } from "../../../lib/crm";
 import { signCrmDemo } from "../../../lib/crmDemo";
+import { CITY_FETCH_GROUPS } from "../../../lib/listings/refreshListingMarket";
 export const prerender = false;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,16 +47,29 @@ async function siteInfo(sb: any, siteId: string) {
   return { site, agent, city, domain: String(site.domain || "").replace(/^www\./, "") };
 }
 
+// pitch-market-city-v1: a town without its own market (Qualicum North, Errington, Lantzville...) is valued in the market
+// it belongs to (Parksville, Nanaimo), same as the CMA page and the sold index; otherwise it gets a thin, widened comp search
+async function marketOf(sb: any, c: string) {
+  const { data: own } = await sb.from("market_indexes").select("ticker").eq("city", c).is("prop_type", null).is("area_slug", null).is("parent_ticker", null).limit(1);
+  if (own?.length) return c;
+  if (c === "lantzville") return "nanaimo";
+  const name = c.replace(/-/g, " ");
+  for (const [key, towns] of Object.entries(CITY_FETCH_GROUPS)) {
+    if ((towns as string[]).some((t) => t.toLowerCase() === name || t.toLowerCase().replace(/\//g, " ").split(" ").join("-") === c)) return key.replace(/\s+/g, "-");
+  }
+  return c;
+}
+
 // pitch-city-v1: value a listing in its OWN city (a Duncan agent's Nanaimo listing uses Nanaimo sales)
 async function listingCity(sb: any, mls: string, fallback: string) {
   const slug = (v: any) => String(v || "").toLowerCase().trim().replace(/\s+/g, "-");
   try {
     const { data: lr } = await sb.from("listing_rows").select("normalized_city, city").eq("mls_number", mls).limit(1);
     const c = slug(lr?.[0]?.normalized_city || lr?.[0]?.city);
-    if (c) return c;
+    if (c) return await marketOf(sb, c);
     const { data: sl } = await sb.from("sold_listings").select("city").eq("mls_number", mls).limit(1);
     const c2 = slug(sl?.[0]?.city);
-    if (c2) return c2;
+    if (c2) return await marketOf(sb, c2);
   } catch {}
   return fallback;
 }
@@ -190,12 +204,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const soldValue = read
         ? `To keep it honest, it only used sales from before yours. Comps alone put it around ${k(base)}. Then click "Let AI check the condition" at the top. The AI reviews the listing photos and write-up, ${saw}and lands it at about ${k(withCond)}. ${soldLine} Curious whether that matches what you remember about the house.`
         : `To keep it honest, it only used sales from before yours. Comps alone put it around ${k(base)}. ${soldLine} Click "Let AI check the condition" at the top and the AI adjusts for condition from the listing photos. Curious whether that matches what you remember about the house.`;
-      const subject = soldMode ? `How my valuation tool did on ${addr}` : `Ran your ${addr.replace(/^\d+\s+/, "")} listing through something I'm building`;
+      let subject = soldMode ? `How my valuation tool did on ${addr}` : `Ran your ${addr.replace(/^\d+\s+/, "")} listing through something I'm building`;
       const intro = soldMode
         ? `I've been building a valuation tool and wanted to see how it does on a real sale, so I ran ${addr}, which you sold${soldWhen ? ` in ${soldWhen}` : ""}:`
         : `I ran your listing at ${addr} through a valuation tool I've been building:`;
       // pitch-email-v2: skimmable: short personal opening, then **bold** mini-headings with bullets
-      const body = `Hi ${first},
+      let body = `Hi ${first},
 
 ${intro}
 
@@ -224,6 +238,54 @@ ${crmUrl}
 It's all still in beta while I wait on VIREB approval and finish the company setup, so it's private for now (hence the password). That's why your honest take matters so much right now, especially on the numbers.
 
 Chris`;
+      // pitch-video-v1: "Lead with their market video" version (for agents who already post market stats)
+      if (b.style === "video") {
+        const cityName = si.city.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+        let stats = "";
+        try {
+          const { data: ix } = await sb.from("market_indexes").select("ticker").eq("city", si.city).is("prop_type", null).is("area_slug", null).is("parent_ticker", null).limit(1);
+          const tk = ix?.[0]?.ticker;
+          if (tk) {
+            const now = new Date(), thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+            const { data: mm } = await sb.from("market_months").select("month, sold_count, sale_to_list").eq("ticker", tk).lt("month", thisMonth).order("month", { ascending: false }).limit(13);
+            const done = (mm || []).slice(1, 13); // skip the latest month (sales still being reported)
+            const sales = done.reduce((t: number, r: any) => t + (Number(r.sold_count) || 0), 0);
+            const stl = Number(done[0]?.sale_to_list) || 0;
+            if (sales > 0) stats = `It pulls from a live index of the ${cityName} market: ${sales.toLocaleString("en-CA")} sales in the last 12 months${stl ? `, homes selling at about ${Math.round(stl * 100)}% of asking` : ""}, and where prices are heading.`;
+          }
+        } catch {}
+        subject = `Your ${cityName} market update, as a video`;
+        body = `Hi ${first},
+
+I see you post ${cityName} market updates, so I made you a version that moves. It's a short market video for Reels and Facebook, branded to you, made in about a minute:
+
+${featureLinks["Social posts and videos"]}
+
+${stats ? stats + " " : ""}Pick a date range on the chart, hit Make content, and it builds the video, the numbers and the caption for you. Your next market post is a click, not a screenshot.
+
+**Where it helps**
+• Your market post, but with a trend line and your branding, so people share it.
+• Same tool does square image posts, plus New listing and Just sold videos.
+
+**Your demo site**
+https://${si.domain}${pw ? `\nPassword: ${pw}` : ""}
+
+**What's behind the scenes**
+• Valuations: I ran ${soldMode ? `${addr}, which you sold,` : `your ${addr} listing`} through it. ${(soldMode ? soldValue : valueLine).replace(/\s+/g, " ").trim()}
+${valuationUrl}
+• Local guides: answer a few questions about your area and the AI writes a polished article. Unique local content is what Google rewards, and the portals can't copy it.
+• CRM email builder: suggests a topic for each client and drops in market stats and graphs with a click.
+• Shortlists: hand-pick homes and send them as a private web page instead of a pile of links.
+• Sessions: see what each buyer actually looked at (which homes, how many photos, how long, what they skipped).
+
+**Try the CRM now**
+This link signs you in as your own contact${soldMode ? "" : ", set up as the seller of your listing"}. Send yourself an email and see what your clients would get:
+${crmUrl}
+
+It's all still in beta while I wait on VIREB approval, so it's private for now (hence the password). That's why your honest take matters. Would you post the video?
+
+Chris`;
+      }
       return json({ ok: true, to: email, subject, body, links: featureLinks, valuationUrl, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
@@ -295,7 +357,8 @@ Chris`;
       // pitch-log-v1: remember who got a demo (opens, clicks and demo sign-ins are filled in later)
       try {
         const pl: any = b.pitch || {};
-        if (UUID.test(String(pl.site_id || ""))) {
+        const selfTest = [env("DEFAULT_AGENT_EMAIL") || "chris@crump.ca", "chris@crump.ca"].map((x) => x.toLowerCase()).includes(String(to).toLowerCase()); // pitch-log-v3: tests sent to yourself aren't logged
+        if (!selfTest && UUID.test(String(pl.site_id || ""))) {
           const { data: st } = await sb.from("sites").select("domain").eq("id", pl.site_id).maybeSingle();
           await sb.from("agent_pitches").insert({ site_id: pl.site_id, domain: String(st?.domain || "") || null, agent_name: String(pl.name || "").slice(0, 120) || null, sent_to: to, subject, mls: String(pl.mls || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || null, address: String(pl.address || "").slice(0, 200) || null, report_url: /^https:\/\//.test(String(pl.report_url || "")) ? String(pl.report_url).slice(0, 300) : null, channel: "email", provider_id: j.id || null });
         }
