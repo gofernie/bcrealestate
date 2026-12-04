@@ -490,7 +490,17 @@ const tape = [
     const seriesRaw: Record<string, any[]> = (parsed.series || {}) as any; /* thin-smooth-v1 */
     /* ticker-perf-v1: smooth a ticker's series only when it is first shown, not every ticker up front */
     function smoothOne(k: string): Pt[] {
-      const arr = seriesRaw[k] || [];
+      /* spike-filter-v2: a jump of up to a week that comes straight back (partial nightly refreshes) is bridged between its neighbours */
+      const arr = (seriesRaw[k] || []).map((p: any) => ({ ...p }));
+      for (let i = 1; i < arr.length - 1; i++) {
+        const b = arr[i - 1].v; if (b == null || arr[i].v == null || Math.abs(arr[i].v / b - 1) <= 0.04) continue;
+        let end = -1;
+        for (let j = i + 1; j < arr.length && j <= i + 7; j++) { const v = arr[j].v; if (v == null) continue; if (Math.abs(v / b - 1) <= 0.03) { end = j; break; } if (Math.abs(v / b - 1) <= 0.04) break; }
+        if (end < 0) continue; // never came back: a real move
+        const e = arr[end].v, n = end - i + 1;
+        for (let j = i; j < end; j++) arr[j] = { ...arr[j], v: arr[j].v == null ? null : b + ((e - b) * (j - i + 1)) / n, raw: arr[j].v };
+        i = end - 1;
+      }
       const ts = arr.map((p: any) => Date.parse(p.d));
       const s1 = arr.map((p: any, i: number) => {
         if (p.v == null) return p;
