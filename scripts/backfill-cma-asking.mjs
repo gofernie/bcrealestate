@@ -2,6 +2,8 @@
 //   node --env-file=.env scripts/backfill-cma-asking.mjs nanaimo Na --dry-run     compare with Nanaimo's existing old ticks
 //   node --env-file=.env scripts/backfill-cma-asking.mjs parksville PQ --dry-run  preview
 //   node --env-file=.env scripts/backfill-cma-asking.mjs parksville PQ            write (only weeks before the feed's ticks start)
+//   node --env-file=.env scripts/backfill-cma-asking.mjs parksville PQ --replace-before=2024-09-01 [--dry-run]
+//     cma-asking-v3: replace thin estimated weeks before that date, spliced so the level joins the full-market history after it
 // A listing is on the market from Date Listed until it goes firm (Date Pending). Asking price = original price for the
 // first half of its time on market, then the final list price. Only sold listings are in the exports, so this reads lower
 // than a full rebuild would (unsold listings tend to be priced higher); the dry run shows by how much.
@@ -10,6 +12,7 @@ const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const [cityKey, prefix] = args.filter(a => !a.startsWith('--'));
 const FROM = (args.find(a => a.startsWith('--from=')) || '--from=2016-01-03').slice(7);
+const REPLACE_BEFORE = (args.find(a => a.startsWith('--replace-before=')) || '').slice(17) || null;
 const sb = createClient(process.env.SUPABASE_URL || process.env.PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 async function all(build) { const out = []; for (let a = 0; ; a += 1000) { const { data, error } = await build(a, a + 999); if (error) throw new Error(error.message); out.push(...data); if (data.length < 1000) return out; } }
 const median = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); if (!s.length) return null; const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
@@ -71,8 +74,24 @@ for (const era of ['old backfill', 'feed']) { const rs = cmp.map(row).filter(x =
 // cma-asking-v2: only fill weeks before each ticker's existing history starts (the 2024+ backfill is full-market board data)
 const firstOf = new Map(); for (const r of stored) if (!firstOf.has(r.ticker) || r.day < firstOf.get(r.ticker)) firstOf.set(r.ticker, r.day);
 const compFirst = firstOf.get(comp.ticker) || iso(Date.now());
-const writes = out.filter(r => r.day < compFirst && r.day < (firstOf.get(r.ticker) || compFirst) && !st.has(`${r.ticker}|${r.day}`));
-console.log(`\n${writes.length} weekly rows to write (${writes.map(r => r.day).sort()[0] || '-'} to ${writes.map(r => r.day).sort().at(-1) || '-'}, before existing history from ${compFirst}).`);
+let writes = out.filter(r => r.day < compFirst && r.day < (firstOf.get(r.ticker) || compFirst) && !st.has(`${r.ticker}|${r.day}`));
+if (REPLACE_BEFORE) {
+  // cma-asking-v3: sold-only listings read lower than the full market, so scale each ticker by the median stored/rebuilt
+  // ratio over the year after the join (where stored history is full board data), then overwrite only estimated rows.
+  const joinEnd = iso(t(REPLACE_BEFORE) + 365 * DAY);
+  const ratio = new Map();
+  for (const tk of tickers) {
+    const rs = out.filter(r => r.ticker === tk.ticker && r.day >= REPLACE_BEFORE && r.day < joinEnd && r.ask_index)
+      .map(r => { const s = st.get(`${r.ticker}|${r.day}`); return s?.ask_index ? Number(s.ask_index) / r.ask_index : null; }).filter(Number.isFinite);
+    ratio.set(tk.ticker, rs.length >= 8 ? median(rs) : null);
+  }
+  console.log('\nSplice ratio (full market / sold-only) by ticker:'); console.table(tickers.map(tk => ({ ticker: tk.ticker, ratio: ratio.get(tk.ticker) == null ? 'skip (no overlap)' : +ratio.get(tk.ticker).toFixed(3) })));
+  writes = out.filter(r => r.day < REPLACE_BEFORE && ratio.get(r.ticker) != null && (!st.has(`${r.ticker}|${r.day}`) || st.get(`${r.ticker}|${r.day}`).backfilled))
+    .map(r => ({ ...r, ask_index: r.ask_index == null ? null : Math.round(r.ask_index * ratio.get(r.ticker)) }));
+  const show = writes.filter(r => r.ticker === comp.ticker && r.day.endsWith('-01') === false).filter((r, i, a) => i % Math.max(1, Math.floor(a.length / 12)) === 0 || i === a.length - 1);
+  console.log(`\n${comp.ticker} rebuilt weeks (sample):`); console.table(show.map(r => ({ day: r.day, ask: r.ask_index, actives: r.actives })));
+}
+console.log(`\n${writes.length} weekly rows to write (${writes.map(r => r.day).sort()[0] || '-'} to ${writes.map(r => r.day).sort().at(-1) || '-'}${REPLACE_BEFORE ? `, replacing estimated weeks before ${REPLACE_BEFORE}` : `, before existing history from ${compFirst}`}).`);
 if (dryRun) { console.log('Dry run, nothing written.'); process.exit(0); }
 for (let i = 0; i < writes.length; i += 500) { const { error } = await sb.from('market_ticks').upsert(writes.slice(i, i + 500), { onConflict: 'ticker,day' }); if (error) throw new Error(error.message); }
 console.log('Done.');

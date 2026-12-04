@@ -492,6 +492,18 @@ const tape = [
     function smoothOne(k: string): Pt[] {
       /* spike-filter-v2: a jump of up to a week that comes straight back (partial nightly refreshes) is bridged between its neighbours */
       const arr = (seriesRaw[k] || []).map((p: any) => ({ ...p }));
+      /* thin-history-v1: rebuilt history only has the listings still on file, so it thins out going back. Start the asking
+         line after the last estimated week with under 10% of today's typical active count (the sold line carries older years). */
+      {
+        const med = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return a.length ? a[a.length >> 1] : 0; };
+        const liveA = arr.filter((p: any) => !p.b && p.a != null).map((p: any) => p.a);
+        const ref = liveA.length ? med(liveA) : med(arr.slice(-8).map((p: any) => p.a).filter((a: any) => a != null));
+        let k = -1;
+        if (ref > 0) for (let i = 0; i < arr.length; i++) if (arr[i].b && arr[i].a != null && arr[i].a < Math.max(20, ref * 0.1)) k = i; /* cma-asking-v3: Matrix-rebuilt weeks count sold listings only, so a lower bar */
+        if (k >= 0 && k < arr.length - 2) arr.splice(0, k + 1);
+      }
+      /* lead-trim-v1: the first rebuilt week has thin listing records; drop leading estimated points that sit >3% off the next one */
+      while (arr.length > 2 && arr[0].b && arr[0].v != null && arr[1].v != null && Math.abs(arr[0].v / arr[1].v - 1) > 0.03) arr.shift();
       for (let i = 1; i < arr.length - 1; i++) {
         const b = arr[i - 1].v; if (b == null || arr[i].v == null || Math.abs(arr[i].v / b - 1) <= 0.04) continue;
         let end = -1;
@@ -501,11 +513,21 @@ const tape = [
         for (let j = i; j < end; j++) arr[j] = { ...arr[j], v: arr[j].v == null ? null : b + ((e - b) * (j - i + 1)) / n, raw: arr[j].v };
         i = end - 1;
       }
+      /* tail-guard-v1: the newest nightly point can't be checked against tomorrow yet, so if it jumps >4% off the
+         median of the previous week (a partial nightly refresh), hold the last good value until the move is confirmed */
+      {
+        const li = arr.length - 1;
+        const prev = arr.slice(Math.max(0, li - 7), li).map((p: any) => p.v).filter((v: any) => v != null).sort((x: number, y: number) => x - y);
+        if (li > 0 && arr[li].v != null && prev.length >= 3) {
+          const med = prev[prev.length >> 1];
+          if (Math.abs(arr[li].v / med - 1) > 0.04) arr[li] = { ...arr[li], v: arr[li - 1].v ?? med, raw: arr[li].v };
+        }
+      }
       const ts = arr.map((p: any) => Date.parse(p.d));
       const s1 = arr.map((p: any, i: number) => {
         if (p.v == null) return p;
         const a = p.a ?? 99;
-        const days = a >= 30 ? 0 : a >= 15 ? 28 : 56;
+        const days = a >= 30 ? 7 : a >= 15 ? 28 : 56; /* nightly-smooth-v1: 7-day median even on big indexes, to take out night-to-night noise */
         if (!days) return p;
         const half = days * 43200000;
         const vs: number[] = [];
