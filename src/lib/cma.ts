@@ -153,6 +153,7 @@ export type Subject = {
   sqft?: number | null; beds?: number | null; baths?: number | null; year?: number | null; lot?: number | null;
   lat?: number | null; lng?: number | null; waterfront?: boolean | null; listPrice?: number | null; status?: string | null; image?: string | null; lastSold?: { price: number; date: string } | null; project?: string[];
   history?: any[]; historyIndex?: { name: string; asOf: string } | null; assessed?: { value: number; year: number | null } | null; // cma-history-v1
+  pending?: { mls: string | null; date: string | null; listPrice: number | null; dom: number | null } | null; // cma-pending-v1: never carries a price
 };
 
 const ROW_COLS = "mls_number, address, image_url, description, normalized_type, normalized_area, area, normalized_city, city, beds, baths, sqft, year_built, lot_size_sqft, lot_size_acres, waterfront, ocean_view, lat, lng, price, status, listed_at";
@@ -210,10 +211,31 @@ async function enrichSubject(s: Subject | null): Promise<Subject | null> {
   };
 }
 
+// cma-pending-v1: an off-market listing that isn't in the sold data yet may be a pending sale.
+// Ask the board feed for its status; show it as pending with the asking price only. The agreed price is never read or passed on.
+const PENDING_STATUSES = new Set(["Sc", "Pnd", "Pc"]);
+async function addPending(s: Subject | null): Promise<Subject | null> {
+  if (!s || !s.mls || !s.status || s.status === "A" || s.status === "sold" || s.status === "S") return s;
+  if ((s.history || []).some((h: any) => str(h.mls) === str(s.mls))) return s; // already closed and in the sold data
+  const key = import.meta.env.REPLIERS_API_KEY; if (!key) return s;
+  try {
+    const r = await fetch(`https://api.repliers.io/listings?mlsNumber=${encodeURIComponent(String(s.mls))}&status=U`, { headers: { "REPLIERS-API-KEY": key } });
+    if (!r.ok) return s;
+    const j: any = await r.json();
+    const x = (j.listings || []).find((l: any) => str(l.mlsNumber) === str(s.mls));
+    if (!x || !PENDING_STATUSES.has(str(x.lastStatus))) return s;
+    const t = x.timestamps || {};
+    const date = String(t.unavailableDate || t.listingUpdated || x.updatedOn || "").slice(0, 10) || null;
+    let dom = x.daysOnMarket != null && x.daysOnMarket !== "" ? Number(x.daysOnMarket) : null;
+    if ((dom == null || !Number.isFinite(dom)) && x.listDate && date) dom = Math.round((Date.parse(date) - Date.parse(String(x.listDate).slice(0, 10))) / DAY);
+    return { ...s, pending: { mls: str(x.mlsNumber) || null, date, listPrice: num(x.listPrice) || s.listPrice || null, dom: Number.isFinite(dom as number) ? dom : null } };
+  } catch (e: any) { console.error("CMA pending check failed:", e?.message || e); return s; }
+}
+
 /** Find the subject home by MLS number or address. Returns matches to pick from when the address is ambiguous. */
 export async function findSubject(city: string, q: { mls?: string; address?: string }) {
   const r: any = await findSubjectRaw(city, q);
-  if (r.subject) r.subject = await addHistory(city, await enrichSubject(r.subject)); // cma-history-v1
+  if (r.subject) r.subject = await addPending(await addHistory(city, await enrichSubject(r.subject))); // cma-history-v1, cma-pending-v1
   return r;
 }
 async function findSubjectRaw(city: string, q: { mls?: string; address?: string }) {
@@ -600,12 +622,35 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
 }
 
 /** cma-since-v1: what a past purchase price would be worth today, moved by the city's sold index. */
+// cma-byprice-v1: plain median sale price, then vs now, from the same Matrix sales. Same trailing window as the $/sq ft index.
+async function medianPriceMove(city: string, sub: string, month: string, asOf: string) {
+  const reg = cmaRegion(city); if (!reg) return null;
+  const span = /detached/i.test(sub) ? 3 : 12;
+  const win = (m: string) => { const e = new Date(m + "-01T00:00:00Z"); e.setUTCMonth(e.getUTCMonth() + 1); const s = new Date(e); s.setUTCMonth(s.getUTCMonth() - span); return [iso(s), iso(e)]; };
+  const med = async (m: string) => {
+    const [a, b] = win(m);
+    const rows = await pageAll((x, y) => db().from("cma_sales").select("price_sold").ilike("sub_area", `${reg.prefix} %`).eq("property_sub_type", sub).gte("date_sold", a).lt("date_sold", b).range(x, y));
+    const v = rows.map((r: any) => Number(r.price_sold)).filter((n) => n > 10000).sort((p, q) => p - q);
+    if (v.length < (span === 3 ? 10 : 15)) return null;
+    return { median: v.reduce((s, x) => s + x, 0) / v.length, n: v.length }; // cma-byprice-v2: average sale price (field name kept)
+  };
+  const [then, now] = await Promise.all([med(month), med(asOf)]);
+  if (!then || !now) return null;
+  return { then: Math.round(then.median), now: Math.round(now.median), nThen: then.n, nNow: now.n, factor: now.median / then.median };
+}
+
 export async function valueSince(city: string, family: Family, month: string, price: number) {
   const index = await loadIndex(city, family === "other" || family === "multi" ? "house" : family);
   // cma-history-v1: before the sold index starts (or no index), use the cma_sales $/sq ft index back to 2009
-  if ((!index || month < index.first) && hasCmaSales(city) && SUBTYPE[family === "other" ? "house" : family]) {
+  // cma-since-match-v1: use the same $/sq ft index as the sale-history table whenever it exists, so the two figures agree
+  if (hasCmaSales(city) && SUBTYPE[family === "other" ? "house" : family]) {
     const sub = SUBTYPE[family === "other" ? "house" : family], li = await cmaIndex(sub, [month], city), then = li?.at(month);
-    if (li && then) { const f = li.now / then; return { ticker: `${cmaRegion(city)?.label} ${sub} $/sq ft`, first: cmaRegion(city)?.first, asOf: li.asOf, month, price, factor: f, value: Math.round((price * f) / 1000) * 1000, change: Math.round((f - 1) * 1000) / 10 }; }
+    if (li && then) {
+      const f = li.now / then;
+      const mp = await medianPriceMove(city, sub, month, li.asOf).catch(() => null);
+      const byPrice = mp ? { ...mp, value: Math.round((price * mp.factor) / 1000) * 1000, change: Math.round((mp.factor - 1) * 1000) / 10 } : null;
+      return { ticker: `${cmaRegion(city)?.label} ${sub} $/sq ft`, first: cmaRegion(city)?.first, asOf: li.asOf, month, price, factor: f, value: Math.round((price * f) / 1000) * 1000, change: Math.round((f - 1) * 1000) / 10, byPrice };
+    }
   }
   if (!index) return { error: "No sold index for this city." };
   if (month < index.first) return { error: `The index only goes back to ${index.first}.`, first: index.first };

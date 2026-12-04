@@ -53,7 +53,7 @@ const tickers = [comp, ...(kids || [])];
 
 // 2. sales
 const sales = (await all((a, b) => sb.from('cma_sales')
-  .select('date_sold, date_pending, price_sold, price_list, days_on_market, property_sub_type, sub_area')
+  .select('date_sold, date_pending, price_sold, price_list, days_on_market, property_sub_type, sub_area, fin_sqft_total')
   .ilike('sub_area', `${prefix} %`).not('date_sold', 'is', null).gt('price_sold', 10000).range(a, b)))
   .filter(r => FAMILY[r.property_sub_type])
   .map(r => ({ ...r, completed: r.date_sold, date_sold: r.date_pending || r.date_sold })); // date by firm date
@@ -67,7 +67,7 @@ const thisMonth = new Date().toISOString().slice(0, 7);
 const first = ym(sales.map(r => r.date_sold).sort()[0]);
 const matrixEnd = addM(ym(sales.map(r => r.completed).sort().at(-1)), -2); // Matrix wins through 3 months before the export
 
-const writes = [], report = [];
+const writes = [], report = [], built = new Map(); // cma-ticker-v4: every computed row, for the composite blend
 for (const t of tickers) {
   let rows = sales;
   if (t.prop_type) rows = rows.filter(r => FAMILY[r.property_sub_type].includes(String(t.prop_type).toLowerCase()));
@@ -82,12 +82,16 @@ for (const t of tickers) {
     if (!win.length) continue;
     const row = {
       ticker: t.ticker, month: `${m}-01`, method: 'matrix',
-      sold_index: Math.round(median(win.map(r => Number(r.price_sold)))),
+      // cma-ticker-v4: same formula as build_market_months: $/sq ft x ref_sqft when the ticker has one, else median price
+      sold_index: Math.round(t.ref_sqft
+        ? median(win.filter(r => Number(r.fin_sqft_total) >= 300 && Number(r.fin_sqft_total) <= 10000).map(r => Number(r.price_sold) / Number(r.fin_sqft_total))) * Number(t.ref_sqft)
+        : median(win.map(r => Number(r.price_sold)))),
       sold_count: (byMonth.get(m) || []).length,
       sale_to_list: median(win.filter(r => r.price_list > 0).map(r => r.price_sold / r.price_list)),
       sold_dom: ((d) => d == null ? null : Math.round(d))(median(win.filter(r => r.days_on_market != null).map(r => Number(r.days_on_market)))),
       thin: win.length < (t.min_sales ?? 5),
     };
+    built.set(`${t.ticker}|${m}`, row);
     const e = ex.get(`${t.ticker}|${m}`);
     if (e && !['median', 'matrix'].includes(e.method)) overlap.push([m, e.sold_count, row.sold_count]);
     if (m >= feedStart || (feedWins && e && !['median', 'matrix'].includes(e.method))) continue;
@@ -96,7 +100,21 @@ for (const t of tickers) {
   report.push({ ticker: t.ticker, type: t.prop_type || '', area: t.area_slug || '', sales: rows.length, matrix_to: addM(feedStart, -1), months_written: n,
     'overlap feed/cma count (last 3 mo)': overlap.slice(-3).map(o => `${o[0]} ${o[1]}/${o[2]}`).join('  ') });
 }
+// cma-ticker-v4: composites are a weighted blend of their type tickers (not thin), same as build_market_months
+const typeKids = (kids || []).filter(k => k.prop_type && !k.area_slug);
+if (typeKids.length) for (const w of writes) {
+  if (w.ticker !== comp.ticker) continue;
+  let sum = 0, wt = 0;
+  for (const k of typeKids) { const r = built.get(`${k.ticker}|${ym(w.month)}`); if (r && r.sold_index && !r.thin) { sum += r.sold_index * Number(k.weight || 0); wt += Number(k.weight || 0); } }
+  if (wt > 0) w.sold_index = Math.round(sum / wt);
+}
 console.table(report);
+// cma-ticker-v4: check the seam: last Matrix months vs the feed months after them
+for (const tk of [comp, ...typeKids]) {
+  const mx = writes.filter(w => w.ticker === tk.ticker).sort((x, y) => x.month < y.month ? -1 : 1).slice(-3).map(w => `${ym(w.month)} ${w.sold_index}`);
+  const fd = existing.filter(r => r.ticker === tk.ticker && !['median', 'matrix'].includes(r.method) && ym(r.month) > (mx.length ? mx.at(-1).slice(0, 7) : '')).sort((x, y) => x.month < y.month ? -1 : 1).slice(0, 3).map(r => `${ym(r.month)} ${Math.round(r.sold_index)}`);
+  console.log(`seam ${tk.ticker}: matrix ${mx.join(', ')}  |  feed ${fd.join(', ')}`);
+}
 const missingAreas = (kids || []).filter(k => k.area_slug).filter(k => !report.find(r => r.ticker === k.ticker && r.sales));
 if (missingAreas.length) console.log(`Area slugs in ${prefix} sales: ${[...areaSlugs].sort().join(', ')}`);
 console.log(`\n${writes.length} rows to write (method 'matrix'), Matrix wins through ${addM(writes.map(w => ym(w.month)).sort().at(-1) || first, 0)}.`);
