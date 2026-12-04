@@ -50,12 +50,12 @@ async function siteInfo(sb: any, siteId: string) {
 // pitch-market-city-v1: a town without its own market (Qualicum North, Errington, Lantzville...) is valued in the market
 // it belongs to (Parksville, Nanaimo), same as the CMA page and the sold index; otherwise it gets a thin, widened comp search
 async function marketOf(sb: any, c: string) {
-  const { data: own } = await sb.from("market_indexes").select("ticker").eq("city", c).is("prop_type", null).is("area_slug", null).is("parent_ticker", null).limit(1);
-  if (own?.length) return c;
+  // pitch-market-city-v2: the town groups win first (a stray index row for "qualicum-north" kept it in its own thin market)
   if (c === "lantzville") return "nanaimo";
   const name = c.replace(/-/g, " ");
+  if (CITY_FETCH_GROUPS[name] || CITY_FETCH_GROUPS[c]) return c; // already a market of its own (parksville, duncan...)
   for (const [key, towns] of Object.entries(CITY_FETCH_GROUPS)) {
-    if ((towns as string[]).some((t) => t.toLowerCase() === name || t.toLowerCase().replace(/\//g, " ").split(" ").join("-") === c)) return key.replace(/\s+/g, "-");
+    if ((towns as string[]).some((t) => { const tl = t.toLowerCase(); return tl === name || tl.replace(/\//g, " ").split(/\s+/).join("-") === c; })) return key.replace(/\s+/g, "-");
   }
   return c;
 }

@@ -468,7 +468,8 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
       if (st.lot && useLot && s.lot && c.lot && (c.lot / s.lot > st.lot || s.lot / c.lot > st.lot)) return false;
       if (fam === "land" && s.lot && c.lot && Math.abs(Math.log(c.lot / s.lot)) > (step < 2 ? 0.7 : 1.2)) return false;
       if (!st.km) return true;
-      if (s.lat && s.lng && c.lat && c.lng) return km(s.lat, s.lng, c.lat, c.lng) <= st.km || (step < 2 && sameArea(c));
+      // cma-area-reach-v1: 'same area' only stretches the radius 1.5x; a big rural area (Qualicum North) otherwise pulled in sales 9 km away
+      if (s.lat && s.lng && c.lat && c.lng) { const d = km(s.lat, s.lng, c.lat, c.lng); return d <= st.km || (step < 2 && sameArea(c) && d <= st.km * 1.5); }
       return step < 2 ? sameArea(c) : true;
     });
     if (picked.length >= 5) break;
