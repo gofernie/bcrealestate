@@ -15,7 +15,11 @@ const TOOLS = [
       type: { type: "string", description: "house, condo, townhouse, mobile, land (optional)" },
       area: { type: "string", description: "neighbourhood name, partial is fine (optional)" },
       min_beds: { type: "number" }, max_price: { type: "number" }, min_price: { type: "number" },
-      waterfront: { type: "boolean" } }, required: ["city"] } },
+      waterfront: { type: "boolean" },
+      sort: { type: "string", enum: ["newest", "price_low", "price_high"], description: "default newest" },
+      offset: { type: "number", description: "skip this many, for 'show me more' (5, 10, ...)" } }, required: ["city"] } },
+  { name: "area_breakdown", description: "Which neighbourhoods currently have matching homes for sale, with a count and price range for each. Use for 'which areas have mobiles under $300K' or 'where are the cheapest condos'.",
+    input_schema: { type: "object", properties: { city: { type: "string" }, type: { type: "string" }, min_beds: { type: "number" }, max_price: { type: "number" }, min_price: { type: "number" } }, required: ["city"] } },
   { name: "get_listing", description: "Full facts for one listing by MLS number or street address (taxes, strata fees, lot, year built, open house, description).",
     input_schema: { type: "object", properties: { mls: { type: "string" }, address: { type: "string" } } } },
   { name: "market_snapshot", description: "Live numbers for a city (and optional home type): how many for sale, median and range of asking prices.",
@@ -31,16 +35,30 @@ const brief = (r: any) => ({ mls: r.mls_number, url: `/${String(r.normalized_cit
 
 async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any> {
   if (name === "search_listings") {
-    let q = sb.from("listing_rows").select(COLS).eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 0);
+    let q = sb.from("listing_rows").select(COLS).eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000);
     if (input.type) q = q.ilike("normalized_type", `%${String(input.type).toLowerCase()}%`);
     if (input.area) q = q.ilike("normalized_area", `%${String(input.area)}%`);
     if (input.min_beds) q = q.gte("beds", Number(input.min_beds));
     if (input.max_price) q = q.lte("price", Number(input.max_price));
     if (input.min_price) q = q.gte("price", Number(input.min_price));
     if (input.waterfront) q = q.eq("waterfront", true);
-    const { data } = await q.order("listed_at", { ascending: false }).limit(6);
+    const off = Math.max(0, Math.floor(Number(input.offset) || 0));
+    q = input.sort === "price_low" ? q.order("price", { ascending: true }) : input.sort === "price_high" ? q.order("price", { ascending: false }) : q.order("listed_at", { ascending: false });
+    const { data } = await q.range(off, off + 5);
     const rows = (data || []).slice(0, 5);
-    return { results: rows.map(brief), note: (data || []).length > 5 ? "There are more than 5; offer to narrow it down (area, price, beds)." : undefined };
+    return { results: rows.map(brief), showing: rows.length ? `${off + 1} to ${off + rows.length}` : "none", more: (data || []).length > 5 ? `Yes. For the next ones call again with offset ${off + 5}.` : "No, that's all of them." };
+  }
+  if (name === "area_breakdown") {
+    let q = sb.from("listing_rows").select("price, normalized_area").eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000).limit(3000);
+    if (input.type) q = q.ilike("normalized_type", `%${String(input.type).toLowerCase()}%`);
+    if (input.min_beds) q = q.gte("beds", Number(input.min_beds));
+    if (input.max_price) q = q.lte("price", Number(input.max_price));
+    if (input.min_price) q = q.gte("price", Number(input.min_price));
+    const { data } = await q;
+    const by: Record<string, number[]> = {};
+    for (const r of data || []) (by[String(r.normalized_area || "Other")] ||= []).push(Number(r.price));
+    const areas = Object.entries(by).map(([area, ps]) => ({ area, count: ps.length, from: money(Math.min(...ps)), to: money(Math.max(...ps)) })).sort((a, b) => b.count - a.count);
+    return areas.length ? { total: (data || []).length, areas } : { error: "Nothing matching is for sale right now." };
   }
   if (name === "get_listing") {
     let q = sb.from("listing_rows").select(COLS + ", description, listed_at, building_name, raw");
@@ -56,7 +74,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
       details: JSON.stringify(raw?.details || {}).slice(0, 1500), description: String(r.description || "").slice(0, 1500) };
   }
   if (name === "market_snapshot") {
-    let q = sb.from("listing_rows").select("price").eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 0).limit(3000);
+    let q = sb.from("listing_rows").select("price").eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000).limit(3000);
     if (input.type) q = q.ilike("normalized_type", `%${String(input.type).toLowerCase()}%`);
     const { data } = await q;
     const ps = (data || []).map((x: any) => Number(x.price)).sort((a: number, b: number) => a - b);
@@ -87,6 +105,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
     }
     // the agent hears about it as a lead
     await fetch(`${ctx.origin}/api/intent-lead`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source: "site_chat_list", name: input.name || "", email, phone: input.phone || "", question: "Asked the chat assistant to send them these homes", message: "Sent from the chat assistant:\n\n" + lines.join("\n\n"), city: ctx.city, site_id: ctx.siteId }) }).catch(() => null);
+    if (sent) (ctx.done ||= []).push(`sent the list of ${rows.length} home${rows.length === 1 ? "" : "s"} (${rows.map((h: any) => h.address).join(", ")}) to ${[email.includes("@") ? email : "", phone.length >= 10 ? input.phone : ""].filter(Boolean).join(" and ")}`);
     return sent ? { ok: true, sent_to: email || input.phone } : { error: "Couldn't send it just now." };
   }
   if (name === "request_follow_up") {
@@ -95,6 +114,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
       source: "site_chat_bot", name: input.name, email: input.email || "", phone: input.phone || "", question: input.question,
       message: `${input.question}\n\nFrom the chat assistant on ${ctx.host}${ctx.page ? ctx.page : ""}`, city: ctx.city, site_id: ctx.siteId }) }).catch(() => null);
     ctx.leadSent = !!r?.ok;
+    if (ctx.leadSent) (ctx.done ||= []).push(`passed their question to ${ctx.agent} (${input.name}, ${input.email || input.phone})`);
     return ctx.leadSent ? { ok: true } : { error: "Couldn't send it just now." };
   }
   return { error: "Unknown tool" };
@@ -113,12 +133,16 @@ Rules:
 - To pass a question along: ask for their name and an email or phone, and say ${agent} will use it to reply about this question. Only call request_follow_up after they've given these and agreed. Then confirm it's sent.
 - If asked whether you're a person: you're an automated assistant, not ${agent}.
 - Be brief and friendly: 1 to 3 short sentences, or a short list of homes. Plain text, no markdown headings or bold. Canadian spelling.
+- Never say you sent, saved or did something unless the tool result for it says ok. Things already done in earlier replies are marked "(Already done in this reply, confirmed: ...)": they really happened, so never correct or redo them unless the visitor asks again.
+- Asking prices under $10,000 are data errors; ignore them.
+- For "show me more", call search_listings again with the next offset. For "which areas", use area_breakdown and list each area with its count and price range.
 - After showing homes, offer once to send the list to their email or phone so they have it (and ${agent} can help). If they give one, call send_list with those MLS numbers, then confirm.
 - Every home you mention gets a link using its url from the tools, written exactly like [#205 4971 Songbird Pl](/nanaimo/listing/1055230). For lists, one home per line: "- [address](url) · $price · 2 bed, 2 bath · area". Never make up a url.`;
   const messages: any[] = [];
   for (const m of o.history.slice(-16)) {
     const role = m.sender === "agent" ? "user" : "assistant";
-    const text = m.sender === "chris" ? `(${agent} replied personally:) ${m.body}` : m.body;
+    const body = String(m.body || "").replace(/\n?⟦done: ([^⟧]*)⟧/g, "\n(Already done in this reply, confirmed: $1. Don't redo it or say otherwise.)");
+    const text = m.sender === "chris" ? `(${agent} replied personally:) ${body}` : body;
     if (messages.length && messages[messages.length - 1].role === role) messages[messages.length - 1].content += "\n" + text;
     else messages.push({ role, content: text });
   }
@@ -130,7 +154,12 @@ Rules:
     if (!res?.ok || !j) { console.error("site bot", res?.status, j?.error?.message); return null; }
     logAi({ site_id: o.site.id, kind: "site-chat-bot", model: MODEL(), usage: j.usage });
     const uses = (j.content || []).filter((c: any) => c.type === "tool_use");
-    if (!uses.length || j.stop_reason !== "tool_use") return (j.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n").trim() || null;
+    if (!uses.length || j.stop_reason !== "tool_use") {
+      const out = (j.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n").trim();
+      if (!out) return null;
+      // what actually happened is kept with the reply (hidden from the visitor) so later replies know it's done
+      return ctx.done?.length ? `${out}\n⟦done: ${ctx.done.join("; ").replace(/[⟦⟧]/g, "")}⟧` : out;
+    }
     messages.push({ role: "assistant", content: j.content });
     const results = [];
     for (const u of uses) { let out: any; try { out = await runTool(sb, u.name, u.input || {}, ctx); } catch (e: any) { out = { error: String(e?.message || e) }; } results.push({ type: "tool_result", tool_use_id: u.id, content: JSON.stringify(out).slice(0, 6000) }); }

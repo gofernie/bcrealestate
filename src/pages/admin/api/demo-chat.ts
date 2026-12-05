@@ -49,7 +49,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       const { error } = await sb.from("demo_chat_messages").insert({ site_id: siteId || site.id, host, visitor_id: v, sender: "bot", body: reply });
       if (error) return json({ ok: false, error: error.message }, 500);
     }
-    return json({ ok: true, reply });
+    return json({ ok: true, reply: b.mode === "send" ? reply : reply.replace(/\n?⟦[^⟧]*⟧/g, "") });
   }
   // chat-typing-v1: you're typing in this conversation (the visitor sees bouncing dots for a few seconds)
   if (b.action === "typing") {
