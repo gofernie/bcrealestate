@@ -5,6 +5,9 @@ import { findSubject, runCma, summarize, blindCma } from "../../../lib/cma";
 import { readCondition } from "../../../lib/cmaVision";
 import { sbAdmin, keysFor, normEmailX } from "../../../lib/crm";
 import { signCrmDemo } from "../../../lib/crmDemo";
+import { renderSiteEmail, plainSiteEmail } from "../../../lib/pitchSiteEmail";
+import sharp from "sharp";
+import { signDemoShot } from "../../../lib/demoShot";
 import { CITY_FETCH_GROUPS } from "../../../lib/listings/refreshListingMarket";
 export const prerender = false;
 
@@ -74,6 +77,30 @@ async function listingCity(sb: any, mls: string, fallback: string) {
   return fallback;
 }
 
+// demo-shot-v1: screenshot their demo home page (down to their "Meet your local guide" card) and save it to Supabase.
+// Uses Microlink's free screenshot API; the signed ?__shot= token gets it past the demo password. Null if anything fails.
+async function grabDemoShot(sb: any, siteId: string, domain: string): Promise<string | null> {
+  try {
+    const target = `https://${domain}/?__shot=${encodeURIComponent(signDemoShot(domain))}`;
+    const q = new URLSearchParams({ url: target, screenshot: "true", meta: "false", type: "jpeg", "viewport.width": "1200", "viewport.height": "1110", "viewport.deviceScaleFactor": "1", waitForTimeout: "3000", force: "true" });
+    const mk = env("MICROLINK_API_KEY");
+    const r = await fetch(`https://${mk ? "pro" : "api"}.microlink.io/?${q}`, { headers: mk ? { "x-api-key": mk } : {}, signal: AbortSignal.timeout(45000) });
+    const j: any = await r.json().catch(() => null);
+    const shotUrl = j?.data?.screenshot?.url;
+    if (!r.ok || !shotUrl) { console.error("demo shot", r.status, j?.message || j?.code); return null; }
+    const img = Buffer.from(await (await fetch(shotUrl, { signal: AbortSignal.timeout(30000) })).arrayBuffer());
+    // a near-blank image means it hit the password page (or a blank load), not their site
+    const st = await sharp(img).stats();
+    if (st.channels.slice(0, 3).reduce((t: number, c: any) => t + c.stdev, 0) / 3 < 30) { console.error("demo shot: looks like the password page"); return null; }
+    const buf = await sharp(img).resize({ width: 1200, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+    const path = `pitch-shots/${siteId}-${Date.now()}.jpg`;
+    const ab = new ArrayBuffer(buf.length); new Uint8Array(ab).set(buf);
+    const { error } = await sb.storage.from("public-images").upload(path, ab, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
+    if (error) { console.error("demo shot upload", error.message); return null; }
+    return sb.storage.from("public-images").getPublicUrl(path).data.publicUrl;
+  } catch (e: any) { console.error("demo shot", e?.message); return null; }
+}
+
 async function valueIt(city: string, mls: string): Promise<any> {
   const found: any = await findSubject(city, { mls });
   // sold-pitch-v1: a home that isn't for sale any more is valued blind (only sales before it sold, in sale-date dollars)
@@ -112,6 +139,18 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     // pitch-v2: preview the AI photo read in step 2 (the result is passed back to build, so it isn't paid for twice)
+    // pitch-site-first-v1: a screenshot of their demo home page for the top of the site-first email
+    if (b.action === "shot") {
+      const m = String(b.data || "").match(/^data:image\/(png|jpe?g|webp);base64,(.+)$/);
+      if (!m || !UUID.test(siteId)) return json({ ok: false, error: "Paste or pick an image." }, 400);
+      const buf = await sharp(Buffer.from(m[2], "base64")).resize({ width: 1200, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+      const path = `pitch-shots/${siteId}-${Date.now()}.jpg`;
+      const ab = new ArrayBuffer(buf.length); new Uint8Array(ab).set(buf);
+      const { error } = await sb.storage.from("public-images").upload(path, ab, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
+      if (error) return json({ ok: false, error: "Upload failed: " + error.message }, 500);
+      return json({ ok: true, url: sb.storage.from("public-images").getPublicUrl(path).data.publicUrl });
+    }
+
     if (b.action === "read") {
       if (!mls) return json({ ok: false, error: "No MLS® number." }, 400);
       const rr: any = await readCondition(mls, access);
@@ -286,7 +325,50 @@ It's all still in beta while I wait on VIREB approval, so it's private for now (
 
 Chris`;
       }
-      return json({ ok: true, to: email, subject, body, links: featureLinks, valuationUrl, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
+      // pitch-site-first-v1: "Lead with their demo site": the 30-second search test against their current site first,
+      // then the tools as things to try, then the honest Google part. Rendered by lib/pitchSiteEmail.
+      let shot: string | null = null;
+      if (b.style === "site") {
+        shot = await grabDemoShot(sb, siteId, si.domain);
+        const cityName = si.city.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+        const theirs = /^https?:\/\/[^\s]+$/i.test(String(b.their_search || "").trim()) ? String(b.their_search).trim() : "";
+        const hood = String(s.area || "").replace(/^[A-Za-z]{2}\s+/, "").trim() || "[neighbourhood]";
+        subject = `I built you a website, ${first}`;
+        body = `Hi ${first},
+
+I built a demo website for you. Have a look around. It takes about 2 minutes.
+
+[[SITE]]
+
+## The 30-second test
+> On ${theirs ? `[your current site](${theirs})` : "your current site"}, find a **2 bed condo in ${hood} under [$price]**. Then try it on [this one](https://${si.domain}).
+Most agent sites make buyers fight clunky filters and sign-up walls, so they go back to realtor.ca. On yours, they pick an area, a type and a price, and they're looking at the right homes on a map.
+
+## While you're in there, try these
+• CMA tool: ${soldMode ? `${addr}, which you sold, [valued blind here](${valuationUrl}).` : `Your listing at ${addr}, [valued here](${valuationUrl}).`} Click "Read the photos & description" to have the AI read the photos.
+• CRM: [You're set up as your own contact](${crmUrl}). See which homes each buyer looked at, and for how long.
+• Shortlists: Hand-pick homes and send them as one private page.
+
+## The honest part about Google
+No agent site will outrank realtor.ca for "${cityName} homes for sale." The way you get found is local content only you can write.
+>> Your listing pages are for visitors. | Your guides are for Google.
+**Ideas to write about**
+✓ Areas and home types: an area (${hood}), a home type (condos), or combine them (waterfront in ${hood}). Combined pages are the easiest to rank.
+✓ Buyers: first-time buyers, downsizers, out-of-province movers.
+✓ Right from your site: browse to a listing you like or a market graph, and click its **Make content** button.
+✓ Still stuck? Start a guide and it suggests topics from popular Google searches, and from your own Search Console once your site is live.
+Answer a few questions in your own words, and the AI turns it into a finished page.
+
+## ★ The plan: one guide a week
+Share each one with the social maker. It turns it into a square post or a short video for Instagram and Facebook that links back to your site.
+**A year from now you'll have 50 local pages that nobody else has.**
+
+---
+It's in beta while I finish board approval, so the site is private for now. Every page has a **Feedback** button, so send me questions or anything that bugs you right from that page. Honest feedback is what I'm after.
+
+**Chris Crump**`;
+      }
+      return json({ ok: true, to: email, subject, body, links: featureLinks, style: b.style || "cma", siteDomain: si.domain, shot, valuationUrl, reportUrl, photo: s.image ? String(s.image).replace(/class=small\b/, "class=medium") : null, address: short(s.address), crmUrl, siteUrl: `https://${si.domain}`, numbers: { compsAlone: base, withCondition: withCond, pct, ownWeight: Math.round(ownW * 100), listPrice, comps: comps.length, sold: sold?.price || null }, mode: v.mode, photoRead: !!read });
     }
 
     // pitch-log-v1: the "Who's had a demo" list on the pitch page
@@ -345,8 +427,16 @@ Chris`;
       if (b.links && typeof b.links === "object") for (const [lk, lu] of Object.entries(b.links)) if (typeof lu === "string" && /^https:\/\//.test(lu) && String(lk).length <= 40) fl[String(lk)] = lu;
       const linked = (t: string) => t.replace(/^• ([^:\n]{2,40}):/gm, (m0, l) => (fl[l] ? `• [${l}](${fl[l]}):` : m0));
       text = linked(text);
-      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, (_m, l, u) => { mdLinks.push(`<a href="${u}" style="color:#1f6b60">${l}</a>`); return `\u0001${mdLinks.length - 1}\u0001`; }).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\/|next=cma/.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>").replace(/\u0001(\d+)\u0001/g, (_m, i) => mdLinks[Number(i)] || "")}</div>`;
-      const plainText = text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)");
+      let html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:600px">${photoHtml}${esc(text).replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, (_m, l, u) => { mdLinks.push(`<a href="${u}" style="color:#1f6b60">${l}</a>`); return `\u0001${mdLinks.length - 1}\u0001`; }).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1f6b60;font-weight:bold">${/\/report\/|next=cma/.test(u) ? "Open your valuation &rarr;" : /\/crm-demo/.test(u) ? "Open your CRM demo &rarr;" : u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>`).replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-size:16px;color:#1f2a2a">$1</strong>').replace(/^• ([^:\n]{2,40}):/gm, "&bull; <strong>$1:</strong>").replace(/^• /gm, "&bull; ").replace(/\n/g, "<br>").replace(/\u0001(\d+)\u0001/g, (_m, i) => mdLinks[Number(i)] || "")}</div>`;
+      let plainText = text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\[([^\]\n]{1,60})\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)");
+      if (b.style === "site") { // pitch-site-first-v1
+        const dom = String(b.site_domain || "").toLowerCase();
+        if (!/^[a-z0-9-]+\.bc\.realestate$/.test(dom)) return json({ ok: false, error: "Make the pitch again (no demo site on this draft)." }, 400);
+        const card = { domain: dom, password: env("DEMO_ACCESS_CODE"), shot: /^https:\/\/[a-z0-9.-]+\.supabase\.co\//i.test(String(b.shot || "")) ? String(b.shot) : "" };
+        html = renderSiteEmail(text, card); plainText = plainSiteEmail(text, card);
+        const left = text.match(/\[(\$?[a-z][a-z ]{1,24}|\$price)\](?!\()/i);
+        if (b.action === "send" && left) return json({ ok: false, error: `Fill in ${left[0]} in the message first.` }, 400);
+      }
       if (b.action === "preview") return json({ ok: true, html, from });
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST", headers: { Authorization: `Bearer ${rkey}`, "Content-Type": "application/json" },

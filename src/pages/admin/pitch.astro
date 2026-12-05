@@ -93,7 +93,8 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       <div class="row" style="margin-top:14px">
         <label style="flex:1 1 220px">Agent's name<input id="name" /></label>
         <label style="flex:1 1 280px">Agent's real email<input id="email" type="email" /></label>
-        <label style="flex:0 1 220px">Lead with<select id="style"><option value="cma">Their listing's CMA</option><option value="video">Their market video</option></select></label>
+        <label style="flex:0 1 220px">Lead with<select id="style"><option value="site" selected>Their demo site</option><option value="cma">Their listing's CMA</option><option value="video">Their market video</option></select></label>
+        <label style="flex:1 1 100%" id="ts-wrap">Their current site's search page<input id="theirsearch" type="url" placeholder="https://www.theirsite.ca/listing-search" /><span style="font-weight:400;font-size:12px;color:#6b7676">For the 30-second test: the email links "your current site" here. Remembered per agent.</span></label>
         <button class="btn" id="build" type="button">Make the pitch</button>
       </div>
       <p class="msg" id="m2"></p>
@@ -107,6 +108,10 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
         <label>To<input id="to" type="email" /></label>
         <label>Subject<input id="subject" /></label>
         <div id="photo-prev"></div>
+        <div id="shot-box" hidden style="border:2px dashed #c9c3b5;border-radius:10px;padding:12px;font-size:14px">
+          <b>Screenshot of their demo site</b> (goes at the top of the email). It's grabbed automatically. To use your own instead, open their site, press <b>Win+Shift+S</b>, grab the home page down to their photo card, then click here and press <b>Ctrl+V</b>. Or <input type="file" id="shot-file" accept="image/*" style="display:inline;width:auto" />
+          <div id="shot-prev" style="margin-top:8px"></div>
+        </div>
         <label>Message<textarea id="body"></textarea></label>
       </div>
       <div class="row" style="margin-top:12px;align-items:center">
@@ -278,10 +283,35 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
           showValue();
         }).catch(function (e) { busy($("read"), false, "Try again"); $("m-read").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
       };
+      // pitch-site-first-v1: their current search page (remembered per demo site) and the site screenshot
+      var shotUrl = "";
+      function tsKey() { return "pitch_ts_" + $("site").value; }
+      function tsLoad() { try { $("theirsearch").value = localStorage.getItem(tsKey()) || ""; } catch (e) {} }
+      tsLoad(); $("site").addEventListener("change", tsLoad);
+      $("theirsearch").addEventListener("change", function () { try { localStorage.setItem(tsKey(), $("theirsearch").value.trim()); } catch (e) {} });
+      $("style").addEventListener("change", function () { $("ts-wrap").hidden = $("style").value !== "site"; });
+      function shotUpload(file) {
+        if (!file || !/^image\//.test(file.type)) return;
+        var fr = new FileReader();
+        fr.onload = function () {
+          $("shot-prev").innerHTML = '<span class="msg">Uploading…</span>';
+          api({ action: "shot", site_id: $("site").value, data: fr.result }).then(function (j) {
+            if (!j.ok) { $("shot-prev").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
+            shotUrl = j.url; $("shot-prev").innerHTML = '<img src="' + esc(j.url) + '" alt="" style="width:260px;border:1px solid #dfe3e8;border-radius:8px;display:block" />';
+          }).catch(function (e) { $("shot-prev").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+        };
+        fr.readAsDataURL(file);
+      }
+      $("shot-file").onchange = function () { shotUpload(this.files && this.files[0]); };
+      document.addEventListener("paste", function (e) {
+        if ($("shot-box").hidden) return;
+        var it = [].slice.call((e.clipboardData || {}).items || []).find(function (x) { return /^image\//.test(x.type); });
+        if (it) { e.preventDefault(); shotUpload(it.getAsFile()); }
+      });
       $("build").onclick = function () {
         if (!$("name").value.trim() || !$("email").value.trim()) { $("m2").innerHTML = '<span class="err">Add the agent\'s name and real email.</span>'; return; }
         busy($("build"), true, read ? "Making it…" : "Making it… (the photo read takes about 30 seconds)"); $("m2").textContent = ""; $("s3").hidden = true;
-        api({ action: "build", site_id: $("site").value, mls: $("mls").value.trim(), skip: Object.keys(skip).filter(function (k) { return skip[k]; }), name: $("name").value, email: $("email").value, read: read, cond: cond, ownMode: ownMode, style: $("style").value }).then(function (j) {
+        api({ action: "build", site_id: $("site").value, mls: $("mls").value.trim(), skip: Object.keys(skip).filter(function (k) { return skip[k]; }), name: $("name").value, email: $("email").value, read: read, cond: cond, ownMode: ownMode, style: $("style").value, their_search: $("theirsearch").value.trim() }).then(function (j) {
           busy($("build"), false, "Make the pitch");
           if (!j.ok) { $("m2").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
           var n = j.numbers;
@@ -289,6 +319,10 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
           $("links").innerHTML = (j.valuationUrl && j.valuationUrl !== j.reportUrl ? 'Their CMA in their admin (signs in as them, so incognito): <a href="' + esc(j.valuationUrl) + '" target="_blank">' + esc(j.valuationUrl.slice(0, 80)) + '…</a><br>' : '') + 'CMA report page: <a href="' + esc(j.reportUrl) + '" target="_blank">' + esc(j.reportUrl) + '</a><br>CRM demo (for you to test: it signs that browser in as the agent on their demo site, so use incognito to keep your own login there): <a href="' + esc(j.crmUrl) + '" target="_blank">' + esc(j.crmUrl.slice(0, 80)) + '…</a><br>Site: <a href="' + esc(j.siteUrl) + '" target="_blank">' + esc(j.siteUrl) + "</a>";
           $("to").value = j.to; $("subject").value = j.subject; $("body").value = j.body;
           lastBuild = j; $("photo-opt").hidden = !j.photo;
+          if (j.style === "site") {
+            $("photo-opt").hidden = true; $("shot-box").hidden = false; shotUrl = j.shot || "";
+            $("shot-prev").innerHTML = j.shot ? '<img src="' + esc(j.shot) + '" alt="" style="width:260px;border:1px solid #dfe3e8;border-radius:8px;display:block" /><span class="msg">Grabbed from their demo site. Paste another to replace it.</span>' : '<span class="err">Couldn\'t grab their site automatically. Paste a screenshot instead.</span>';
+          } else { $("shot-box").hidden = true; }
           $("photo-prev").innerHTML = j.photo ? '<img src="' + esc(j.photo) + '" alt="" style="width:180px;border-radius:8px;display:block" />' : "";
           $("s3").hidden = false; $("s3").scrollIntoView({ behavior: "smooth" });
         }).catch(function (e) { busy($("build"), false, "Make the pitch"); $("m2").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
@@ -336,7 +370,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
 
       $("send").onclick = function () {
         busy($("send"), true, "Sending…"); $("m3").textContent = "";
-        api({ action: "send", to: $("to").value, subject: $("subject").value, body: $("body").value, links: lastBuild ? lastBuild.links : null, bcc_me: $("bcc").checked, photo: lastBuild && lastBuild.photo && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? (lastBuild.valuationUrl || lastBuild.reportUrl) : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null, pitch: { site_id: $("site").value, mls: $("mls").value.trim(), name: $("name").value, address: lastBuild ? lastBuild.address : "", report_url: lastBuild ? lastBuild.reportUrl : "" } }).then(function (j) {
+        api({ action: "send", style: lastBuild ? lastBuild.style : "", site_domain: lastBuild ? lastBuild.siteDomain : "", shot: shotUrl, to: $("to").value, subject: $("subject").value, body: $("body").value, links: lastBuild ? lastBuild.links : null, bcc_me: $("bcc").checked, photo: lastBuild && lastBuild.photo && lastBuild.style !== "site" && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? (lastBuild.valuationUrl || lastBuild.reportUrl) : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null, pitch: { site_id: $("site").value, mls: $("mls").value.trim(), name: $("name").value, address: lastBuild ? lastBuild.address : "", report_url: lastBuild ? lastBuild.reportUrl : "" } }).then(function (j) {
           if (!j.ok) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
           $("send").textContent = "Sent ✓"; loadLog(); $("m3").innerHTML = '<span class="ok">Sent to ' + esc($("to").value) + " from " + esc(j.from) + ".</span>";
         }).catch(function (e) { busy($("send"), false, "Send email"); $("m3").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
@@ -345,7 +379,7 @@ const want = String(Astro.url.searchParams.get("site_id") || "");
       // pitch-preview-v1: show the email exactly as it will be sent
       $("preview").onclick = function () {
         busy($("preview"), true, "Loading…");
-        api({ action: "preview", to: $("to").value, subject: $("subject").value, body: $("body").value, links: lastBuild ? lastBuild.links : null, photo: lastBuild && lastBuild.photo && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? (lastBuild.valuationUrl || lastBuild.reportUrl) : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null }).then(function (j) {
+        api({ action: "preview", style: lastBuild ? lastBuild.style : "", site_domain: lastBuild ? lastBuild.siteDomain : "", shot: shotUrl, to: $("to").value, subject: $("subject").value, body: $("body").value, links: lastBuild ? lastBuild.links : null, photo: lastBuild && lastBuild.photo && lastBuild.style !== "site" && $("usephoto").checked ? lastBuild.photo : "", photo_link: lastBuild ? (lastBuild.valuationUrl || lastBuild.reportUrl) : "", photo_alt: lastBuild ? lastBuild.address : "", card: lastBuild ? lastBuild.numbers : null }).then(function (j) {
           busy($("preview"), false, "Preview");
           if (!j.ok) { $("m3").innerHTML = '<span class="err">' + esc(j.error) + "</span>"; return; }
           $("pvw-from").textContent = j.from || ""; $("pvw-to").textContent = $("to").value; $("pvw-sub").textContent = $("subject").value;

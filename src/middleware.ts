@@ -5,6 +5,8 @@ import { createSupabaseServerClient } from "./lib/supabaseServer";
 import { resolveAdminAccess, checkApiAccess, forbiddenPage, isUuid, VIEW_AS_COOKIE, LAST_SITE_COOKIE } from "./lib/adminAccess";
 import { PLATFORM_ADMIN_IDS } from "./lib/guideAccess";
 import { readCrmDemo, crmDemoBlock, CRM_DEMO_COOKIE } from "./lib/crmDemo";
+import { injectDemoFeedback } from "./lib/demoFeedback";
+import { readDemoShot } from "./lib/demoShot";
 
 const tagSafe = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const SHARED_HOSTS = new Set(["bc.realestate"]);
@@ -333,10 +335,15 @@ const handleRequest = defineMiddleware(async (context, next) => {
   if (pathname === "/crm-demo" || pathname === "/crm-demo/") return mainHandler(context, next); // crm-demo-v1: the signed link stands in for the site password
   if (/^\/report\/[0-9a-f-]{36}\/?$/i.test(pathname) || /^\/api\/report-(listing|photoread)\/?$/.test(pathname)) { const r = await mainHandler(context, next); try { r.headers.set("X-Robots-Tag", "noindex, nofollow"); } catch {} return r; } // cma-share-v1: shared CMA reports open without the demo password (unguessable link, noindex)
   const isAsset = /^\/(_astro|_image|fonts|images|img|js|css)(\/|$)/.test(pathname) || /\.(css|js|mjs|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf|map)$/i.test(pathname);
-  const hasAccess = context.cookies.get(DEMO_COOKIE)?.value === code;
+  const shotOk = readDemoShot(context.url.searchParams.get("__shot"), context.url.hostname); // demo-shot-v1
+  const hasAccess = shotOk || context.cookies.get(DEMO_COOKIE)?.value === code;
   if (!hasAccess && !isAsset) return demoGatePage(pathname + search, false);
-  const res = await mainHandler(context, next);
+  let res = await mainHandler(context, next);
   if (res.status >= 500 && isPublicPage(context) && (res.headers.get("content-type") || "").includes("text/html")) return busyPage();
+  // demo-feedback-v1: Feedback button on every HTML page of a demo site
+  if (!shotOk && res.status === 200 && context.request.method === "GET" && (res.headers.get("content-type") || "").includes("text/html")) {
+    try { const h = new Headers(res.headers); h.delete("content-length"); res = new Response(injectDemoFeedback(await res.text()), { status: res.status, statusText: res.statusText, headers: h }); } catch {}
+  }
   try {
     res.headers.set("X-Robots-Tag", "noindex, nofollow");
     const v = res.headers.get("netlify-vary");
