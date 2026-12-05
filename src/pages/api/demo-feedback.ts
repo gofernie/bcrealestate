@@ -1,5 +1,5 @@
 // demo-feedback-v1: receives the Feedback button on agent demo subdomains; saves it and emails Chris.
-// Recipient comes from DEMO_FEEDBACK_TO, falling back to DEFAULT_AGENT_EMAIL.
+// Recipient: DEMO_FEEDBACK_TO, else DEFAULT_AGENT_EMAIL, AGENT_EMAIL or CRON_REPORT_EMAIL (whichever is set).
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 export const prerender = false;
@@ -26,7 +26,7 @@ export const POST: APIRoute = async ({ request, url }) => {
   if (error) console.error("demo-feedback insert", error.message);
 
   const rkey = env("RESEND_API_KEY");
-  const to = env("DEMO_FEEDBACK_TO") || env("DEFAULT_AGENT_EMAIL");
+  const to = env("DEMO_FEEDBACK_TO") || env("DEFAULT_AGENT_EMAIL") || env("AGENT_EMAIL") || env("CRON_REPORT_EMAIL");
   let emailed = false;
   if (rkey && to) {
     const senderDomain = (env("SENDER_ADDRESS") || "notify@bc.realestate").split("@")[1] || "bc.realestate";
