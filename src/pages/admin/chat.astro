@@ -71,7 +71,8 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
   }
   function poll() {
     api({ action: "poll", away: away }).then(function (j) {
-      if (!j.ok) return;
+      if (!j.ok) { setSt(j.error || "Not connected. Refresh"); return; }
+      setSt("");
       threads = j.threads || [];
       var newest = 0, from = "";
       threads.forEach(function (t) { t.messages.forEach(function (m) { if (m.sender === "agent" && m.id > newest) { newest = m.id; from = t.host.split(".")[0] + ": " + m.body; } }); });
@@ -81,7 +82,12 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
       }
       if (!cur && threads[0]) cur = threads[0].key;
       paint();
-    }).catch(function () {});
+    }).catch(function () { setSt("Reconnecting…"); });
+  }
+  // chat-resume-v1: the pill says Online only when the last check-in got through
+  function setSt(problem) {
+    $("st").classList.toggle("away", away || !!problem);
+    $("st-t").textContent = problem || (away ? "Away (visitors see Ask a question)" : "Online");
   }
     $("list").onclick = function (e) { var b = e.target.closest("button[data-k]"); if (!b) return; cur = b.dataset.k; paint(); $("txt").focus(); };
   function send() {
@@ -122,12 +128,21 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
   // chat-mobile-away-v1: on a phone, leaving the page (switching apps, locking it) marks you away straight away,
   // since a phone tab left open in the background would otherwise keep you "online" whenever it wakes up
   var phone = false; try { phone = matchMedia("(pointer:coarse)").matches; } catch (e) {}
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) { paint(); if (phone) poll(); return; }
-    if (phone) { try { navigator.sendBeacon("/admin/api/demo-chat", new Blob([JSON.stringify({ action: "offline" })], { type: "application/json" })); } catch (e) {} }
-  });
-  window.addEventListener("beforeunload", function () { try { navigator.sendBeacon("/admin/api/demo-chat", new Blob([JSON.stringify({ action: "offline" })], { type: "application/json" })); } catch (e) {} });
-  poll(); setInterval(function () { if (!(phone && document.hidden)) poll(); }, 4000);
+  // chat-resume-v1: a phone wakes with its network still coming back and its timers sometimes dead, so one poll on wake
+  // could fail silently and leave you offline until a refresh. On wake: check in now, again at 1.5s and 5s, and restart the heartbeat.
+  var timer = null, lastResume = 0;
+  function startPolling() { clearInterval(timer); timer = setInterval(function () { if (!(phone && document.hidden)) poll(); }, 4000); }
+  function resume() {
+    if (document.hidden || Date.now() - lastResume < 1000) return; lastResume = Date.now();
+    paint(); poll(); setTimeout(poll, 1500); setTimeout(poll, 5000); startPolling();
+  }
+  function goOffline() { try { navigator.sendBeacon("/admin/api/demo-chat", new Blob([JSON.stringify({ action: "offline", at: Date.now() })], { type: "application/json" })); } catch (e) {} }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) resume(); else if (phone) goOffline(); });
+  window.addEventListener("pageshow", function (e) { if (e.persisted) resume(); });
+  window.addEventListener("focus", resume);
+  window.addEventListener("online", resume);
+  window.addEventListener("beforeunload", goOffline);
+  poll(); startPolling();
 })();
 </script>
 </body></html>

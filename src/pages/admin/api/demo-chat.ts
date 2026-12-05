@@ -60,7 +60,10 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     return json({ ok: true });
   }
   if (b.action === "offline") {
-    await sb.from("chat_presence").upsert({ user_id: access.userId, last_seen: null, away: false });
+    // chat-resume-v1: phones can deliver this beacon late (after they wake and check in again), so ignore it
+    // if a heartbeat newer than the moment the page was hidden has already landed
+    const at = Number(b.at) > 0 ? new Date(Number(b.at)).toISOString() : new Date().toISOString();
+    await sb.from("chat_presence").update({ last_seen: null, away: false }).eq("user_id", access.userId).lt("last_seen", at);
     return json({ ok: true });
   }
   return json({ ok: false, error: "Unknown action" }, 400);
