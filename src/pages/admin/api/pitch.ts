@@ -434,7 +434,7 @@ It's in beta while I finish board approval, so the site is private for now. Ever
         if (!/^[a-z0-9-]+\.bc\.realestate$/.test(dom)) return json({ ok: false, error: "Make the pitch again (no demo site on this draft)." }, 400);
         const card = { domain: dom, password: env("DEMO_ACCESS_CODE"), shot: /^https:\/\/[a-z0-9.-]+\.supabase\.co\//i.test(String(b.shot || "")) ? String(b.shot) : "" };
         html = renderSiteEmail(text, card); plainText = plainSiteEmail(text, card);
-        const left = text.match(/\[(\$?[a-z][a-z ]{1,24}|\$price)\](?!\()/i);
+        const left = text.replace(/\[\[SITE\]\]/g, "").match(/\[(\$?[a-z][a-z ]{1,24}|\$price)\](?!\()/i);
         if (b.action === "send" && left) return json({ ok: false, error: `Fill in ${left[0]} in the message first.` }, 400);
       }
       if (b.action === "preview") return json({ ok: true, html, from });
