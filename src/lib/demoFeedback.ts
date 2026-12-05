@@ -140,6 +140,7 @@ const DEMO_FEEDBACK_WIDGET = `
       if(tip&&!cp.classList.contains("open")){tip.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tip.classList.remove("on");},8000);}}
     if(!live&&tip)tip.classList.remove("on");
     wasLive=live;
+    document.body.classList.toggle("lfc-live",live); // demo sites: the separate Feedback button steps aside while live chat is on
     b.classList.toggle("live",live);b.querySelector(".lfb-t").textContent=live?"Chat with "+who:(PUB?"Ask a question":"Feedback");
     var hb=document.querySelector("#lfc-head b");if(hb)hb.textContent=bot?"Ask a question":"Chat with "+who;
     if(tip)tip.textContent="🟢 "+(who==="us"?"We're":who+" is")+" online now. Got a question? Chat live.";
@@ -207,9 +208,9 @@ body:has(#preview-sheet.open) #lfb-btn,body:has(#preview-sheet.open) #lfb-tip,bo
 // site-chat-demo-v1: the beta Feedback button on demo sites, separate from the chat (bottom-right), straight to Chris
 const FEEDBACK_ONLY_WIDGET = `
 <style>
-#lfx-btn{position:fixed;right:16px;bottom:16px;z-index:2147483000;background:#ff4f2e;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(255,79,46,.45);cursor:pointer;animation:lfb-wiggle 1.1s ease-in-out 1.5s 1,lfb-glow 1.1s ease-out 1.5s 1}
+#lfx-btn{position:fixed;left:170px;bottom:16px;z-index:2147483000;background:#ff4f2e;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(255,79,46,.45);cursor:pointer;animation:lfb-wiggle 1.1s ease-in-out 1.5s 1,lfb-glow 1.1s ease-out 1.5s 1}
 #lfx-btn:hover{background:#e63d1c}
-#lfx-panel{position:fixed;right:16px;bottom:64px;z-index:2147483001;width:min(340px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);padding:16px;font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;box-sizing:border-box}
+#lfx-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(340px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);padding:16px;font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;box-sizing:border-box}
 #lfx-panel.open{display:block}
 #lfx-panel h3{margin:0 0 4px;font-size:16px}#lfx-panel p{margin:0 0 10px;color:#5d6868;font-size:13px}
 #lfx-kinds{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
@@ -222,6 +223,8 @@ const FEEDBACK_ONLY_WIDGET = `
 #lfx-send{background:#ff4f2e;color:#fff}#lfx-close{background:#eef1f0;color:#1a1a1a}
 #lfx-msg{font-size:13px;margin-top:6px}
 body:has(#preview-sheet.open) #lfx-btn{display:none!important}
+body.lfc-live #lfx-btn,body.lfc-live #lfx-panel{display:none!important}
+body.is-landscape-gallery-open #lfx-btn{display:none!important}
 @media (prefers-reduced-motion:reduce){#lfx-btn{animation:none}}
 @media print{#lfx-btn,#lfx-panel{display:none!important}}
 </style>
@@ -241,7 +244,17 @@ body:has(#preview-sheet.open) #lfx-btn{display:none!important}
   if(!b||!p)return;
   try{var se=localStorage.getItem("lfb_email");if(se)e.value=se;}catch(_){}
   function tog(o){p.classList.toggle("open",o);b.setAttribute("aria-expanded",o?"true":"false");if(o)setTimeout(function(){t.focus();},0);}
-  b.onclick=function(){tog(!p.classList.contains("open"));};
+  // side-by-side-v1: sit just to the right of the chat button (its label changes width), one panel open at a time
+  var cb=document.getElementById("lfb-btn");
+  function place(){if(!cb)return;var r=cb.getBoundingClientRect();if(r.width)b.style.left=Math.round(r.right+8)+"px";}
+  place();window.addEventListener("resize",place);
+  if(cb&&window.ResizeObserver)new ResizeObserver(place).observe(cb);
+  if(cb)cb.addEventListener("click",function(){tog(false);});
+  b.onclick=function(){var o=!p.classList.contains("open");
+    if(o){var cp=document.getElementById("lfc-panel"),fp=document.getElementById("lfb-panel");
+      if(cp&&cp.classList.contains("open")&&window.__lfc)window.__lfc.toggle();
+      if(fp)fp.classList.remove("open");if(cb)cb.setAttribute("aria-expanded","false");}
+    tog(o);};
   document.getElementById("lfx-close").onclick=function(){tog(false);};
   [].forEach.call(document.querySelectorAll("#lfx-kinds button"),function(x){x.onclick=function(){k=x.getAttribute("data-k");[].forEach.call(document.querySelectorAll("#lfx-kinds button"),function(y){y.classList.toggle("on",y===x);});};});
   s.onclick=function(){

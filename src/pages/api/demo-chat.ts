@@ -79,6 +79,15 @@ export const POST: APIRoute = async ({ request, url }) => {
         else await emailAgent(site.agentEmail, `New chat on ${site.host}`, `${body}\n\nThe assistant is answering. Jump in live: https://${site.host}/admin/chat`);
       } catch {}
     }
+    // bot-cap-v1: at most SITE_BOT_DAILY_CAP assistant replies per visitor per day (default 30), then a hand-off note
+    const cap = Number((import.meta.env as any).SITE_BOT_DAILY_CAP || 30);
+    const { count: botToday } = await sb.from("demo_chat_messages").select("id", { count: "exact", head: true }).eq("host", site.host).eq("visitor_id", v).eq("sender", "bot").gte("created_at", new Date(Date.now() - 86_400_000).toISOString());
+    if ((botToday || 0) >= cap) {
+      const capText = `Thanks for all the questions! To keep going, leave your name and email or phone and ${site.agentName === "us" ? "we'll" : site.agentName + " will"} get back to you.`;
+      const { data: lastBot } = await sb.from("demo_chat_messages").select("body").eq("host", site.host).eq("visitor_id", v).eq("sender", "bot").order("id", { ascending: false }).limit(1);
+      if (lastBot?.[0]?.body !== capText) await sb.from("demo_chat_messages").insert({ site_id: site.id, host: site.host, visitor_id: v, sender: "bot", body: capText });
+      const msgs = await thread(sb, site.id, site.host, v); return json({ ok: true, online, messages: msgs, thumbs: await thumbsFor(sb, msgs).catch(() => ({})) });
+    }
     try {
       const hist = await thread(sb, site.id, site.host, v);
       const reply = await botReply(sb, { site: { ...site, name: site.agentName }, history: hist, page: String(b.page || ""), origin: url.origin });
