@@ -1,0 +1,105 @@
+---
+// demo-chat-v1: live chat with agents on their demo sites. While this page is open you show as online on every demo site.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+export const prerender = false;
+const access: any = (Astro.locals as any).adminAccess || null;
+if (!access?.isPlatformAdmin) return Astro.redirect("/admin");
+---
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex, nofollow" /><title>Chat · Locus Admin</title>
+<style is:inline>
+  .cw { max-width: 1000px; margin: 0 auto; padding: 24px 20px 40px; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a2a; }
+  .cw h1 { margin: 0 0 4px; } .sub { color: #5d6868; margin: 0 0 16px; }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  .st { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; padding: 8px 14px; border-radius: 999px; background: #e8f6ee; color: #17663a; }
+  .st.away { background: #f1efe9; color: #6b6558; } .st i { width: 10px; height: 10px; border-radius: 50%; background: #22a55a; display: inline-block; } .st.away i { background: #b8b2a3; }
+  .btn { background: #2f6f73; color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font: inherit; font-weight: 700; cursor: pointer; } .btn.ghost { background: #eef3f2; color: #1f2a2a; }
+  .grid { display: grid; grid-template-columns: 280px 1fr; gap: 14px; min-height: 60vh; }
+  .list, .conv { background: #fff; border: 1px solid #e4e0d6; border-radius: 12px; overflow: hidden; }
+  .list button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid #efebe2; background: #fff; padding: 12px 14px; font: inherit; cursor: pointer; }
+  .list button.on { background: #f3f7f5; } .list b { display: block; } .list span { font-size: 13px; color: #5d6868; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list .new { display: inline-block; background: #ff4f2e; color: #fff; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
+  .conv { display: flex; flex-direction: column; } .msgs { flex: 1; padding: 14px; overflow: auto; max-height: 60vh; display: flex; flex-direction: column; gap: 8px; }
+  .m { max-width: 75%; padding: 8px 12px; border-radius: 12px; line-height: 1.45; white-space: pre-wrap; } .m.agent { background: #f1efe9; align-self: flex-start; } .m.chris { background: #2f6f73; color: #fff; align-self: flex-end; }
+  .m small { display: block; font-size: 11px; opacity: .65; margin-top: 3px; } .pg { font-size: 12px; color: #5d6868; align-self: center; }
+  .rep { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #efebe2; } .rep textarea { flex: 1; font: inherit; padding: 9px 11px; border: 1px solid #d6d1c4; border-radius: 8px; min-height: 44px; resize: vertical; }
+  .empty { padding: 30px; color: #5d6868; text-align: center; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+</style></head>
+<body style="margin:0;background:#f6f3ec">
+  <AdminTopNav />
+  <main class="cw">
+    <h1>Chat</h1>
+    <p class="sub">While this page is open, agents on their demo sites see "Chat with Chris · online" and can message you live. Close it (or click Go away) and the button goes back to the feedback form.</p>
+    <div class="bar">
+      <span class="st" id="st"><i></i><span id="st-t">Online</span></span>
+      <button class="btn ghost" id="away" type="button">Go away</button>
+      <button class="btn ghost" id="notif" type="button">Turn on pop-up alerts</button>
+    </div>
+    <div class="grid">
+      <div class="list" id="list"><div class="empty">No chats yet.</div></div>
+      <div class="conv"><div class="msgs" id="msgs"><div class="empty">Pick a conversation.</div></div>
+        <div class="rep"><textarea id="txt" placeholder="Reply… (Enter to send, Shift+Enter for a new line)"></textarea><button class="btn" id="send" type="button">Send</button></div></div>
+    </div>
+  </main>
+<script is:inline>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var away = false, threads = [], cur = null, lastAgentId = Number(localStorage.getItem("chat_last_agent") || 0), seen = JSON.parse(localStorage.getItem("chat_seen") || "{}");
+  function api(b) { return fetch("/admin/api/demo-chat", { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify(b) }).then(function (r) { return r.json(); }); }
+  function when(t) { var d = new Date(t); return d.toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
+  function beep() { try { var a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.setValueAtTime(.15, a.currentTime); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + .4); o.start(); o.stop(a.currentTime + .4); } catch (e) {} }
+  function unread(t) { var s = seen[t.key] || 0; return t.messages.filter(function (m) { return m.sender === "agent" && m.id > s; }).length; }
+  function paint() {
+    var total = 0;
+    $("list").innerHTML = threads.length ? threads.map(function (t) {
+      var last = t.messages[t.messages.length - 1], n = unread(t); total += n;
+      return '<button type="button" data-k="' + esc(t.key) + '" class="' + (cur === t.key ? "on" : "") + '"><b>' + esc(t.host.split(".")[0]) + (n ? '<span class="new">' + n + "</span>" : "") + "</b><span>" + esc((last.sender === "chris" ? "You: " : "") + last.body) + "</span><span>" + esc(when(last.created_at)) + "</span></button>";
+    }).join("") : '<div class="empty">No chats yet.</div>';
+    document.title = (total ? "(" + total + ") " : "") + "Chat · Locus Admin";
+    var t = threads.find(function (x) { return x.key === cur; });
+    if (t) {
+      var box = $("msgs"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+      box.innerHTML = '<div class="pg">' + esc(t.host) + " · " + esc((t.messages.filter(function (m) { return m.page; }).pop() || {}).page || "") + "</div>" + t.messages.map(function (m) { return '<div class="m ' + m.sender + '">' + esc(m.body) + "<small>" + esc(when(m.created_at)) + "</small></div>"; }).join("");
+      if (atEnd || !box.dataset.k || box.dataset.k !== cur) box.scrollTop = box.scrollHeight;
+      box.dataset.k = cur;
+      if (!document.hidden) { seen[t.key] = t.messages[t.messages.length - 1].id; localStorage.setItem("chat_seen", JSON.stringify(seen)); }
+    }
+  }
+  function poll() {
+    api({ action: "poll", away: away }).then(function (j) {
+      if (!j.ok) return;
+      threads = j.threads || [];
+      var newest = 0, from = "";
+      threads.forEach(function (t) { t.messages.forEach(function (m) { if (m.sender === "agent" && m.id > newest) { newest = m.id; from = t.host.split(".")[0] + ": " + m.body; } }); });
+      if (newest > lastAgentId) {
+        if (lastAgentId) { beep(); try { if (Notification.permission === "granted" && document.hidden) new Notification("Chat from " + from.split(":")[0], { body: from.slice(from.indexOf(":") + 2) }); } catch (e) {} }
+        lastAgentId = newest; localStorage.setItem("chat_last_agent", String(newest));
+      }
+      if (!cur && threads[0]) cur = threads[0].key;
+      paint();
+    }).catch(function () {});
+  }
+    $("list").onclick = function (e) { var b = e.target.closest("button[data-k]"); if (!b) return; cur = b.dataset.k; paint(); $("txt").focus(); };
+  function send() {
+    var t = threads.find(function (x) { return x.key === cur; }), body = $("txt").value.trim();
+    if (!t || !body) return;
+    $("send").disabled = true;
+    api({ action: "reply", host: t.host, v: t.v, body: body }).then(function (j) { $("send").disabled = false; if (j.ok) { $("txt").value = ""; poll(); } else alert(j.error || "Couldn't send"); }).catch(function () { $("send").disabled = false; });
+  }
+  $("send").onclick = send;
+  $("txt").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  $("away").onclick = function () { away = !away; $("st").classList.toggle("away", away); $("st-t").textContent = away ? "Away (agents see the feedback form)" : "Online"; $("away").textContent = away ? "I'm back" : "Go away"; poll(); };
+  // demo-chat-v1: the button asks for permission, then sends a test alert so you can see one
+  $("notif").onclick = function () { try { Notification.requestPermission().then(function (p) {
+    if (p === "granted") { $("notif").textContent = "Send a test alert"; new Notification("Test alert from Locus chat", { body: "This is what a new chat message looks like." }); }
+    else $("notif").textContent = "Alerts blocked in this browser";
+  }); } catch (e) {} };
+  try { if (Notification.permission === "granted") $("notif").textContent = "Send a test alert"; } catch (e) {}
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) paint(); });
+  window.addEventListener("pagehide", function () { try { navigator.sendBeacon("/admin/api/demo-chat", new Blob([JSON.stringify({ action: "offline" })], { type: "application/json" })); } catch (e) {} });
+  poll(); setInterval(poll, 4000);
+})();
+</script>
+</body></html>

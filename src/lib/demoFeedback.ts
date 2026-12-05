@@ -27,9 +27,37 @@ const DEMO_FEEDBACK_WIDGET = `
 #lfb-send{background:#ff4f2e;color:#fff}
 #lfb-close{background:#eef1f0;color:#1a1a1a}
 #lfb-msg{font-size:13px;margin-top:6px}
-@media print{#lfb-btn,#lfb-panel{display:none!important}}
+#lfb-btn .lfb-dot{display:none;width:9px;height:9px;border-radius:50%;background:#3ee07a;margin-right:7px;box-shadow:0 0 0 2px rgba(255,255,255,.7)}
+#lfb-btn.live .lfb-dot{display:inline-block;animation:lfb-dot 1.4s ease-in-out infinite}
+#lfb-btn.live{background:#16a34a;box-shadow:0 4px 16px rgba(22,163,74,.45)}
+#lfb-btn.live:hover{background:#12873d}
+#lfb-btn.lfb-hop{animation:lfb-wiggle 1.1s ease-in-out .2s 3,lfb-glowg 1.1s ease-out .2s 3}
+@keyframes lfb-dot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(1.35)}}
+@keyframes lfb-glowg{0%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,.6)}70%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 16px rgba(22,163,74,0)}100%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,0)}}
+#lfb-tip{position:fixed;left:16px;bottom:66px;z-index:2147483000;background:#fff;color:#1a1a1a;border-radius:10px;padding:9px 12px;font:600 13px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.18);max-width:240px;display:none;cursor:pointer}
+#lfb-tip:after{content:"";position:absolute;left:22px;bottom:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#fff}
+#lfb-tip.on{display:block;animation:lfb-tipin .25s ease-out}
+@keyframes lfb-tipin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#lfb-btn.lfb-hop,#lfb-btn.live .lfb-dot{animation:none}}
+#lfb-btn .lfb-n{display:none;margin-left:7px;background:#fff;color:#ff4f2e;border-radius:999px;padding:1px 6px;font-size:12px}
+#lfb-btn .lfb-n.on{display:inline-block}
+#lfc-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(340px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;overflow:hidden}
+#lfc-panel.open{display:flex;flex-direction:column}
+#lfc-head{background:#16a34a;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center}
+#lfc-head b{font-size:15px}#lfc-head span{font-size:12px;opacity:.9;display:block}
+#lfc-x{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:5px 9px;cursor:pointer;font:inherit}
+#lfc-msgs{height:min(320px,50vh);overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px;background:#faf9f7}
+.lfc-m{max-width:80%;padding:7px 11px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word}
+.lfc-m.agent{align-self:flex-end;background:#16a34a;color:#fff}.lfc-m.chris{align-self:flex-start;background:#eceae5}
+.lfc-hi{color:#5d6868;font-size:13px;text-align:center;margin:6px 0}
+#lfc-form{display:flex;gap:6px;padding:10px;border-top:1px solid #eee}
+#lfc-in{flex:1;outline-color:#16a34a;border:1px solid #cfd6d3;border-radius:8px;padding:8px;font:inherit;resize:none;height:40px;box-sizing:border-box}
+#lfc-go{background:#16a34a;color:#fff;border:0;border-radius:8px;padding:0 14px;font:600 14px system-ui,sans-serif;cursor:pointer}
+@media print{#lfb-btn,#lfb-panel,#lfc-panel{display:none!important}}
 </style>
-<button id="lfb-btn" type="button" aria-expanded="false" aria-controls="lfb-panel">Feedback</button>
+<button id="lfb-btn" type="button" aria-expanded="false" aria-controls="lfb-panel"><span class="lfb-dot"></span><span class="lfb-t">Feedback</span><span class="lfb-n"></span></button>
+<div id="lfb-tip" role="status">🟢 Chris is online now. Got a question? Chat live.</div>
+<div id="lfc-panel" role="dialog" aria-label="Chat with Chris"><div id="lfc-head"><div><b>Chat with Chris</b><span id="lfc-sub">Online now</span></div><button id="lfc-x" type="button">Close</button></div><div id="lfc-msgs"></div><form id="lfc-form"><textarea id="lfc-in" maxlength="2000" placeholder="Type a message…"></textarea><button id="lfc-go" type="submit">Send</button></form></div>
 <div id="lfb-panel" role="dialog" aria-label="Send feedback">
   <h3>Questions or feedback?</h3>
   <p>Goes straight to Chris. The page you're on is attached automatically.</p>
@@ -49,7 +77,7 @@ const DEMO_FEEDBACK_WIDGET = `
   if(!b||!p)return;
   try{var se=localStorage.getItem("lfb_email");if(se)e.value=se;}catch(_){}
   function tog(o){p.classList.toggle("open",o);b.setAttribute("aria-expanded",o?"true":"false");if(o)setTimeout(function(){t.focus();},0);}
-  b.addEventListener("click",function(){tog(!p.classList.contains("open"));});
+  b.addEventListener("click",function(){if(window.__lfc&&window.__lfc.live){window.__lfc.toggle();return;}tog(!p.classList.contains("open"));});
   document.getElementById("lfb-close").addEventListener("click",function(){tog(false);});
   p.querySelectorAll(".lfb-kinds button").forEach(function(x){x.addEventListener("click",function(){k=x.getAttribute("data-k");p.querySelectorAll(".lfb-kinds button").forEach(function(y){y.classList.toggle("on",y===x);});});});
   s.addEventListener("click",function(){
@@ -62,5 +90,50 @@ const DEMO_FEEDBACK_WIDGET = `
       .catch(function(err){m.textContent=(err&&err.message)||"Couldn't send. Try again.";})
       .finally(function(){s.disabled=false;});
   });
+})();
+// demo-chat-v1: when Chris is online (/admin/chat open), the button becomes a live chat
+(function(){
+  var b=document.getElementById("lfb-btn"),cp=document.getElementById("lfc-panel"),box=document.getElementById("lfc-msgs"),inp=document.getElementById("lfc-in"),fp=document.getElementById("lfb-panel");
+  if(!b||!cp)return;
+  var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("lfc_vid",vid);}}catch(_){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);}
+  var msgs=[],live=false,wasLive=false,tipT=null,timer=null,seen=0;try{seen=Number(localStorage.getItem("lfc_seen")||0);}catch(_){}
+  var esc=function(t){return String(t).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});};
+  function paint(){
+    var end=box.scrollHeight-box.scrollTop-box.clientHeight<40;
+    box.innerHTML='<div class="lfc-hi">'+(live?"Chris is online. Ask anything about your demo site.":"Chris is away right now. Your message is saved and he'll reply here.")+'</div>'+msgs.map(function(m){return '<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+esc(m.body)+'</div>';}).join("");
+    if(end)box.scrollTop=box.scrollHeight;
+    document.getElementById("lfc-sub").textContent=live?"Online now":"Away · replies come here";
+    var last=msgs.length?msgs[msgs.length-1].id:0,unread=(!live||cp.classList.contains("open"))?0:msgs.filter(function(m){return m.sender==="chris"&&m.id>seen;}).length;
+    if(cp.classList.contains("open")&&last>seen){seen=last;try{localStorage.setItem("lfc_seen",String(seen));}catch(_){}}
+    var n=b.querySelector(".lfb-n");n.textContent=unread?String(unread):"";n.classList.toggle("on",!!unread);
+    // offline: back to the plain Feedback form (an open chat window closes)
+    // demo-chat-v3: when Chris comes online, the button turns green, hops 3 times and says so
+    var tip=document.getElementById("lfb-tip");
+    if(live&&!wasLive){b.classList.remove("lfb-hop");void b.offsetWidth;b.classList.add("lfb-hop");
+      if(tip&&!cp.classList.contains("open")){tip.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tip.classList.remove("on");},8000);}}
+    if(!live&&tip)tip.classList.remove("on");
+    wasLive=live;
+    b.classList.toggle("live",live);b.querySelector(".lfb-t").textContent=live?"Chat with Chris":"Feedback";
+    window.__lfc.live=live;
+    if(!live&&cp.classList.contains("open")){cp.classList.remove("open");b.setAttribute("aria-expanded","false");}
+  }
+  function load(){fetch("/api/demo-chat?v="+encodeURIComponent(vid),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.json();}).then(function(j){live=!!j.online;msgs=j.messages||[];
+    // demo-chat-v2: Chris started (or answered) a chat while it was closed: pop it open
+    var lastChris=0;msgs.forEach(function(m){if(m.sender==="chris"&&m.id>lastChris)lastChris=m.id;});
+    var popped=0;try{popped=Number(localStorage.getItem("lfc_popped")||0);}catch(_){}
+    if(lastChris>Math.max(seen,popped)&&!cp.classList.contains("open")){try{localStorage.setItem("lfc_popped",String(lastChris));}catch(_){}paint();window.__lfc.toggle();return;}
+    paint();}).catch(function(){});}
+  function schedule(){clearInterval(timer);timer=setInterval(load,cp.classList.contains("open")?3000:15000);}
+  window.__lfc={live:false,toggle:function(){var o=!cp.classList.contains("open");cp.classList.toggle("open",o);if(fp)fp.classList.remove("open");b.setAttribute("aria-expanded",o?"true":"false");if(o){box.scrollTop=box.scrollHeight;setTimeout(function(){inp.focus();},0);}paint();schedule();}};
+  document.getElementById("lfc-x").onclick=function(){window.__lfc.toggle();};
+  var tipEl=document.getElementById("lfb-tip");if(tipEl)tipEl.onclick=function(){tipEl.classList.remove("on");if(!cp.classList.contains("open"))window.__lfc.toggle();};
+  b.addEventListener("click",function(){if(tipEl)tipEl.classList.remove("on");});
+  document.getElementById("lfc-form").onsubmit=function(e){e.preventDefault();var t=inp.value.trim();if(!t)return;inp.value="";msgs.push({id:1e15,sender:"agent",body:t});paint();box.scrollTop=box.scrollHeight;
+    fetch("/api/demo-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({v:vid,message:t,page:location.pathname+location.search})}).then(function(r){return r.json();}).then(function(j){if(j.messages){msgs=j.messages;paint();}}).catch(function(){});};
+  inp.addEventListener("keydown",function(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();document.getElementById("lfc-form").requestSubmit();}});
+  // check straight away when they come back to the tab (background tabs only check about once a minute)
+  document.addEventListener("visibilitychange",function(){if(!document.hidden)load();});
+  window.addEventListener("focus",load);
+  load();schedule();
 })();
 </script>`;
