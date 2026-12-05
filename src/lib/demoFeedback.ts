@@ -1,9 +1,11 @@
 // demo-feedback-v1: floating Feedback button injected into every HTML page on agent demo subdomains (name.bc.realestate).
 // Injected from middleware, so paying agent sites and bc.realestate never get it.
-export function injectDemoFeedback(html: string): string {
+// site-chat-v1: mode "public" (every other site): offline it's "Ask a question" (a lead to the site's agent), live it's
+// "Chat with <agent>". Mode "demo": offline it's the beta Feedback form, live it's "Chat with Chris".
+export function injectDemoFeedback(html: string, mode: "demo" | "public" = "demo"): string {
   if (!html.includes("</body>") || html.includes('id="lfb-btn"')) return html;
   const i = html.lastIndexOf("</body>");
-  return html.slice(0, i) + DEMO_FEEDBACK_WIDGET + html.slice(i);
+  return html.slice(0, i) + (mode === "public" ? PUBLIC_WIDGET : DEMO_FEEDBACK_WIDGET) + html.slice(i);
 }
 
 const DEMO_FEEDBACK_WIDGET = `
@@ -84,9 +86,13 @@ const DEMO_FEEDBACK_WIDGET = `
     var msg=(t.value||"").trim();if(!msg){m.textContent="Add a message first.";return;}
     s.disabled=true;m.textContent="Sending...";
     try{if(e.value)localStorage.setItem("lfb_email",e.value.trim());}catch(_){}
-    fetch("/api/demo-feedback",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({kind:k,message:msg,email:(e.value||"").trim(),page:location.pathname+location.search,title:document.title})})
+    var PUB=!!window.__lfbPublic,nm=document.getElementById("lfb-name"),ph=document.getElementById("lfb-phone");
+    if(PUB&&!(e.value||"").trim()&&!(ph&&ph.value.trim())){s.disabled=false;m.textContent="Add your email or phone so we can reply.";return;}
+    fetch(PUB?"/api/intent-lead":"/api/demo-feedback",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify(PUB
+      ?{source:"site_question",name:nm?nm.value.trim():"",email:(e.value||"").trim(),phone:ph?ph.value.trim():"",question:msg,message:msg+"\\nPage: "+location.href,city:(location.pathname.split("/")[1]||"")}
+      :{kind:k,message:msg,email:(e.value||"").trim(),page:location.pathname+location.search,title:document.title})})
       .then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(!r.ok)throw new Error(j.error||"Couldn't send");});})
-      .then(function(){t.value="";m.textContent="Thanks! Sent to Chris.";setTimeout(function(){tog(false);m.textContent="";},1800);})
+      .then(function(){t.value="";m.textContent=window.__lfbPublic?"Thanks! We'll be in touch soon.":"Thanks! Sent to Chris.";setTimeout(function(){tog(false);m.textContent="";},1800);})
       .catch(function(err){m.textContent=(err&&err.message)||"Couldn't send. Try again.";})
       .finally(function(){s.disabled=false;});
   });
@@ -96,11 +102,12 @@ const DEMO_FEEDBACK_WIDGET = `
   var b=document.getElementById("lfb-btn"),cp=document.getElementById("lfc-panel"),box=document.getElementById("lfc-msgs"),inp=document.getElementById("lfc-in"),fp=document.getElementById("lfb-panel");
   if(!b||!cp)return;
   var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("lfc_vid",vid);}}catch(_){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);}
+  var PUB=!!window.__lfbPublic,who=PUB?"us":"Chris";
   var msgs=[],live=false,wasLive=false,tipT=null,timer=null,seen=0;try{seen=Number(localStorage.getItem("lfc_seen")||0);}catch(_){}
   var esc=function(t){return String(t).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});};
   function paint(){
     var end=box.scrollHeight-box.scrollTop-box.clientHeight<40;
-    box.innerHTML='<div class="lfc-hi">'+(live?"Chris is online. Ask anything about your demo site.":"Chris is away right now. Your message is saved and he'll reply here.")+'</div>'+msgs.map(function(m){return '<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+esc(m.body)+'</div>';}).join("");
+    box.innerHTML='<div class="lfc-hi">'+(live?(PUB?who+" is online. Ask anything.":"Chris is online. Ask anything about your demo site."):(who+" is away right now. Your message is saved and you'll get a reply here."))+'</div>'+msgs.map(function(m){return '<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+esc(m.body)+'</div>';}).join("");
     if(end)box.scrollTop=box.scrollHeight;
     document.getElementById("lfc-sub").textContent=live?"Online now":"Away · replies come here";
     var last=msgs.length?msgs[msgs.length-1].id:0,unread=(!live||cp.classList.contains("open"))?0:msgs.filter(function(m){return m.sender==="chris"&&m.id>seen;}).length;
@@ -113,11 +120,13 @@ const DEMO_FEEDBACK_WIDGET = `
       if(tip&&!cp.classList.contains("open")){tip.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tip.classList.remove("on");},8000);}}
     if(!live&&tip)tip.classList.remove("on");
     wasLive=live;
-    b.classList.toggle("live",live);b.querySelector(".lfb-t").textContent=live?"Chat with Chris":"Feedback";
+    b.classList.toggle("live",live);b.querySelector(".lfb-t").textContent=live?"Chat with "+who:(PUB?"Ask a question":"Feedback");
+    var hb=document.querySelector("#lfc-head b");if(hb)hb.textContent="Chat with "+who;
+    if(tip)tip.textContent="🟢 "+(who==="us"?"We're":who+" is")+" online now. Got a question? Chat live.";
     window.__lfc.live=live;
     if(!live&&cp.classList.contains("open")){cp.classList.remove("open");b.setAttribute("aria-expanded","false");}
   }
-  function load(){fetch("/api/demo-chat?v="+encodeURIComponent(vid),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.json();}).then(function(j){live=!!j.online;msgs=j.messages||[];
+  function load(){fetch("/api/demo-chat?v="+encodeURIComponent(vid),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.json();}).then(function(j){live=!!j.online;msgs=j.messages||[];if(j.name)who=j.name;
     // demo-chat-v2: Chris started (or answered) a chat while it was closed: pop it open
     var lastChris=0;msgs.forEach(function(m){if(m.sender==="chris"&&m.id>lastChris)lastChris=m.id;});
     var popped=0;try{popped=Number(localStorage.getItem("lfc_popped")||0);}catch(_){}
@@ -137,3 +146,18 @@ const DEMO_FEEDBACK_WIDGET = `
   load();schedule();
 })();
 </script>`;
+
+// site-chat-v1: the public version: no beta wording, no wiggle on every page load (only when someone comes online),
+// asks for name + email/phone, and stays out of the way of the listing viewer.
+const PUBLIC_WIDGET = DEMO_FEEDBACK_WIDGET
+  .replace("<style>", `<script>window.__lfbPublic=1;</script><style>
+body:has(#preview-sheet.open) #lfb-btn,body:has(#preview-sheet.open) #lfb-tip,body.is-landscape-gallery-open #lfb-btn{display:none!important}
+#lfb-btn:not(.lfb-hop):not(.live){animation:none!important;background:#1f2933;box-shadow:0 4px 14px rgba(0,0,0,.22)}
+#lfb-btn:not(.live):hover{background:#323f4b}
+#lfb-panel .lfb-kinds{display:none}#lfb-send{background:#1f2933}`)
+  .replace('<span class="lfb-t">Feedback</span>', '<span class="lfb-t">Ask a question</span>')
+  .replace("<h3>Questions or feedback?</h3>", "<h3>Ask a question</h3>")
+  .replace("<p>Goes straight to Chris. The page you're on is attached automatically.</p>", "<p>Leave a message and we'll get back to you soon.</p>")
+  .replace('placeholder="What\'s on your mind?"', 'placeholder="Your question"')
+  .replace('<input id="lfb-email" type="email" maxlength="200" placeholder="Your email (optional, for a reply)">', '<input id="lfb-name" maxlength="120" placeholder="Your name"><input id="lfb-email" type="email" maxlength="200" placeholder="Email"><input id="lfb-phone" type="tel" maxlength="40" placeholder="Phone (optional)">')
+  .replace('aria-label="Send feedback"', 'aria-label="Ask a question"');

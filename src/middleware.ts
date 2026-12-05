@@ -315,10 +315,20 @@ const isPublicPage = (ctx: any) => {
   return ctx.request.method === "GET" && !/^\/(admin|api|login|logout|_astro|_image|crm-demo)(\/|$)/.test(p) && !/\.[a-z0-9]{2,5}$/i.test(p);
 };
 
+// site-chat-v1: the chat / "Ask a question" button on every public HTML page (not admin, APIs, reports or the CRM demo)
+async function withSiteChat(context: any, res: Response, mode: "demo" | "public") {
+  try {
+    if (!res || res.status !== 200 || !isPublicPage(context) || /^\/report\//.test(context.url.pathname)) return res;
+    if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
+    const h = new Headers(res.headers); h.delete("content-length");
+    return new Response(injectDemoFeedback(await res.text(), mode), { status: res.status, statusText: res.statusText, headers: h });
+  } catch { return res; }
+}
+
 const handleRequest = defineMiddleware(async (context, next) => {
   const demoHost = demoHostOf(context.url.hostname);
   const code = String(import.meta.env.DEMO_ACCESS_CODE || "");
-  if (!demoHost || !code) return mainHandler(context, next);
+  if (!demoHost || !code) return withSiteChat(context, await mainHandler(context, next), demoHost ? "demo" : "public"); // site-chat-v1
   const { pathname, search } = context.url;
   if (pathname === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "Content-Type": "text/plain", "X-Robots-Tag": "noindex" } });
   if (pathname === "/__demo-access" && context.request.method === "POST") {
