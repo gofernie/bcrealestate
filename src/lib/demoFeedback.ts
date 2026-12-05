@@ -5,7 +5,8 @@
 export function injectDemoFeedback(html: string, mode: "demo" | "public" = "demo"): string {
   if (!html.includes("</body>") || html.includes('id="lfb-btn"')) return html;
   const i = html.lastIndexOf("</body>");
-  return html.slice(0, i) + (mode === "public" ? PUBLIC_WIDGET : DEMO_FEEDBACK_WIDGET) + html.slice(i);
+  // site-chat-demo-v1: demo sites get the same chat as a live agent site, plus a separate Feedback button for the agent
+  return html.slice(0, i) + (mode === "public" ? PUBLIC_WIDGET : PUBLIC_WIDGET + FEEDBACK_ONLY_WIDGET) + html.slice(i);
 }
 
 const DEMO_FEEDBACK_WIDGET = `
@@ -116,7 +117,7 @@ const DEMO_FEEDBACK_WIDGET = `
   var b=document.getElementById("lfb-btn"),cp=document.getElementById("lfc-panel"),box=document.getElementById("lfc-msgs"),inp=document.getElementById("lfc-in"),fp=document.getElementById("lfb-panel");
   if(!b||!cp)return;
   var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("lfc_vid",vid);}}catch(_){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);}
-  var PUB=!!window.__lfbPublic,who=PUB?"us":"Chris";
+  var PUB=!!window.__lfbPublic,who=PUB?"us":"Chris",botWho="us";
   var msgs=[],live=false,wasLive=false,tipT=null,timer=null,seen=0,typing=false,chrisTyping=false;try{seen=Number(localStorage.getItem("lfc_seen")||0);}catch(_){}
   var esc=function(t){return String(t).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});};
   // site-chat-bot-v1: [address](/city/listing/MLS) in a reply becomes a link (same-site paths only)
@@ -125,7 +126,7 @@ const DEMO_FEEDBACK_WIDGET = `
   function paint(){
     var end=box.scrollHeight-box.scrollTop-box.clientHeight<40;
     var bot=PUB&&!live;
-    box.innerHTML='<div class="lfc-hi">'+(live?(PUB?who+" is online. Ask anything.":"Chris is online. Ask anything about your demo site."):(PUB?"Hi! I'm an automated assistant. Ask me about homes for sale, a listing or the market here. For advice on price or offers, I'll connect you with "+(who==="us"?"the agent":who)+".":who+" is away right now. Your message is saved and you'll get a reply here."))+'</div>'+msgs.map(function(m){return m.sender==="bot"?'<div class="lfc-m chris lfc-bot"><span>Assistant</span>'+rich(m.body)+'</div>':'<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+(m.sender==="chris"?'<div class="lfc-richwrap">'+rich(m.body)+'</div>':esc(m.body))+'</div>';}).join("")+((typing||chrisTyping)?'<div class="lfc-m chris lfc-typing" aria-label="typing"><i></i><i></i><i></i></div>':'');
+    box.innerHTML='<div class="lfc-hi">'+(live?(PUB?who+" is online. Ask anything.":"Chris is online. Ask anything about your demo site."):(PUB?"Hi! I'm an automated assistant. Ask me about homes for sale, a listing or the market here. For advice on price or offers, I'll connect you with "+(botWho==="us"?"the agent":botWho)+".":who+" is away right now. Your message is saved and you'll get a reply here."))+'</div>'+msgs.map(function(m){return m.sender==="bot"?'<div class="lfc-m chris lfc-bot"><span>Assistant</span>'+rich(m.body)+'</div>':'<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+(m.sender==="chris"?'<div class="lfc-richwrap">'+rich(m.body)+'</div>':esc(m.body))+'</div>';}).join("")+((typing||chrisTyping)?'<div class="lfc-m chris lfc-typing" aria-label="typing"><i></i><i></i><i></i></div>':'');
     if(end)box.scrollTop=box.scrollHeight;
     document.getElementById("lfc-sub").textContent=live?"Online now":(PUB?"Instant answers · automated assistant":"Away · replies come here");
     cp.classList.toggle("lfc-botmode",bot);
@@ -145,7 +146,7 @@ const DEMO_FEEDBACK_WIDGET = `
     window.__lfc.live=live||PUB;
     if(!live&&!PUB&&cp.classList.contains("open")){cp.classList.remove("open");b.setAttribute("aria-expanded","false");}
   }
-  function load(){fetch("/api/demo-chat?v="+encodeURIComponent(vid),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.json();}).then(function(j){live=!!j.online;msgs=j.messages||[];if(j.name)who=j.name;chrisTyping=!!j.typing;if(j.thumbs)for(var tk in j.thumbs)thumbs[tk]=j.thumbs[tk];
+  function load(){fetch("/api/demo-chat?v="+encodeURIComponent(vid),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.json();}).then(function(j){live=!!j.online;msgs=j.messages||[];if(j.name)who=j.name;if(j.botName)botWho=j.botName;chrisTyping=!!j.typing;if(j.thumbs)for(var tk in j.thumbs)thumbs[tk]=j.thumbs[tk];
     // demo-chat-v2: Chris started (or answered) a chat while it was closed: pop it open
     var lastChris=0;msgs.forEach(function(m){if(m.sender==="chris"&&m.id>lastChris)lastChris=m.id;});
     var popped=0;try{popped=Number(localStorage.getItem("lfc_popped")||0);}catch(_){}
@@ -202,3 +203,56 @@ body:has(#preview-sheet.open) #lfb-btn,body:has(#preview-sheet.open) #lfb-tip,bo
   .replace('placeholder="What\'s on your mind?"', 'placeholder="Your question"')
   .replace('<input id="lfb-email" type="email" maxlength="200" placeholder="Your email (optional, for a reply)">', '<input id="lfb-name" maxlength="120" placeholder="Your name"><input id="lfb-email" type="email" maxlength="200" placeholder="Email"><input id="lfb-phone" type="tel" maxlength="40" placeholder="Phone (optional)">')
   .replace('aria-label="Send feedback"', 'aria-label="Ask a question"');
+
+// site-chat-demo-v1: the beta Feedback button on demo sites, separate from the chat (bottom-right), straight to Chris
+const FEEDBACK_ONLY_WIDGET = `
+<style>
+#lfx-btn{position:fixed;right:16px;bottom:16px;z-index:2147483000;background:#ff4f2e;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(255,79,46,.45);cursor:pointer;animation:lfb-wiggle 1.1s ease-in-out 1.5s 1,lfb-glow 1.1s ease-out 1.5s 1}
+#lfx-btn:hover{background:#e63d1c}
+#lfx-panel{position:fixed;right:16px;bottom:64px;z-index:2147483001;width:min(340px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);padding:16px;font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;box-sizing:border-box}
+#lfx-panel.open{display:block}
+#lfx-panel h3{margin:0 0 4px;font-size:16px}#lfx-panel p{margin:0 0 10px;color:#5d6868;font-size:13px}
+#lfx-kinds{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+#lfx-kinds button{border:1px solid #cfd6d3;background:#fff;color:#1a1a1a;border-radius:999px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+#lfx-kinds button.on{background:#ff4f2e;border-color:#ff4f2e;color:#fff}
+#lfx-panel textarea,#lfx-panel input{width:100%;box-sizing:border-box;border:1px solid #cfd6d3;border-radius:8px;padding:8px;font:inherit;margin-bottom:8px}
+#lfx-panel textarea{min-height:96px;resize:vertical}
+#lfx-row{display:flex;gap:8px;justify-content:flex-end}
+#lfx-row button{border:0;border-radius:8px;padding:8px 14px;font:600 14px/1 system-ui,sans-serif;cursor:pointer}
+#lfx-send{background:#ff4f2e;color:#fff}#lfx-close{background:#eef1f0;color:#1a1a1a}
+#lfx-msg{font-size:13px;margin-top:6px}
+body:has(#preview-sheet.open) #lfx-btn{display:none!important}
+@media (prefers-reduced-motion:reduce){#lfx-btn{animation:none}}
+@media print{#lfx-btn,#lfx-panel{display:none!important}}
+</style>
+<button id="lfx-btn" type="button" aria-expanded="false" aria-controls="lfx-panel">Feedback</button>
+<div id="lfx-panel" role="dialog" aria-label="Send feedback">
+  <h3>Questions or feedback?</h3>
+  <p>Goes straight to Chris. The page you're on is attached automatically.</p>
+  <div id="lfx-kinds"><button type="button" data-k="question" class="on">Question</button><button type="button" data-k="idea">Idea</button><button type="button" data-k="broken">Something's broken</button></div>
+  <textarea id="lfx-text" maxlength="4000" placeholder="What's on your mind?"></textarea>
+  <input id="lfx-email" type="email" maxlength="200" placeholder="Your email (optional, for a reply)">
+  <div id="lfx-row"><button id="lfx-close" type="button">Close</button><button id="lfx-send" type="button">Send</button></div>
+  <div id="lfx-msg" aria-live="polite"></div>
+</div>
+<script>
+(function(){
+  var b=document.getElementById("lfx-btn"),p=document.getElementById("lfx-panel"),t=document.getElementById("lfx-text"),e=document.getElementById("lfx-email"),m=document.getElementById("lfx-msg"),s=document.getElementById("lfx-send"),k="question";
+  if(!b||!p)return;
+  try{var se=localStorage.getItem("lfb_email");if(se)e.value=se;}catch(_){}
+  function tog(o){p.classList.toggle("open",o);b.setAttribute("aria-expanded",o?"true":"false");if(o)setTimeout(function(){t.focus();},0);}
+  b.onclick=function(){tog(!p.classList.contains("open"));};
+  document.getElementById("lfx-close").onclick=function(){tog(false);};
+  [].forEach.call(document.querySelectorAll("#lfx-kinds button"),function(x){x.onclick=function(){k=x.getAttribute("data-k");[].forEach.call(document.querySelectorAll("#lfx-kinds button"),function(y){y.classList.toggle("on",y===x);});};});
+  s.onclick=function(){
+    var msg=(t.value||"").trim();if(!msg){m.textContent="Add a message first.";return;}
+    s.disabled=true;m.textContent="Sending...";
+    try{if(e.value)localStorage.setItem("lfb_email",e.value.trim());}catch(_){}
+    fetch("/api/demo-feedback",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({kind:k,message:msg,email:(e.value||"").trim(),page:location.pathname+location.search,title:document.title})})
+      .then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(!r.ok)throw new Error(j.error||"Couldn't send");});})
+      .then(function(){t.value="";m.textContent="Thanks! Sent to Chris.";setTimeout(function(){tog(false);m.textContent="";},1800);})
+      .catch(function(err){m.textContent=(err&&err.message)||"Couldn't send. Try again.";})
+      .finally(function(){s.disabled=false;});
+  };
+})();
+</script>`;

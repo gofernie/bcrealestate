@@ -14,7 +14,7 @@ export function chatHost(url: URL) {
   return h.replace(/\.localhost$/, ".bc.realestate");
 }
 
-export type ChatSite = { id: string; host: string; agentId: string; demo: boolean; chrisAnswers: boolean; name: string; agentEmail: string };
+export type ChatSite = { id: string; host: string; agentId: string; demo: boolean; chrisAnswers: boolean; name: string; agentName: string; agentEmail: string };
 
 export async function chatSiteFor(sb: any, host: string): Promise<ChatSite | null> {
   const { data } = await sb.from("sites").select("id, agent_id, domain").in("domain", [host, "www." + host]).order("created_at", { ascending: true }).limit(1);
@@ -23,7 +23,9 @@ export async function chatSiteFor(sb: any, host: string): Promise<ChatSite | nul
   let name = "", agentEmail = "";
   if (agentId) { const { data: a } = await sb.from("agents").select("name, email").eq("id", agentId).maybeSingle(); name = String(a?.name || ""); agentEmail = String(a?.email || ""); }
   const chrisAnswers = demo || PLATFORM_ADMIN_IDS.has(agentId) || !agentId;
-  return { id: String(s.id), host, agentId, demo, chrisAnswers, name: chrisAnswers ? "Chris" : (name.split(/\s+/)[0] || "us"), agentEmail };
+  // name = who answers live; agentName = whose site it is (what the assistant calls the agent; on a demo, the demo agent)
+  const agentFirst = name.split(/\s+/)[0] || "";
+  return { id: String(s.id), host, agentId, demo, chrisAnswers, name: chrisAnswers ? "Chris" : (agentFirst || "us"), agentName: (demo ? agentFirst : (chrisAnswers ? "Chris" : agentFirst)) || "us", agentEmail };
 }
 
 const fresh = (r: any) => !!(r && !r.away && r.last_seen && Date.now() - new Date(r.last_seen).getTime() < ONLINE_MS);
@@ -39,11 +41,12 @@ export async function siteOnline(sb: any, site: ChatSite): Promise<boolean> {
 // a text to Chris's phone so he notices a new chat (Twilio, same account as the news SMS)
 export async function smsChris(body: string) {
   const sid = env("TWILIO_ACCOUNT_SID"), token = env("TWILIO_AUTH_TOKEN"), from = env("TWILIO_FROM_NUMBER") || env("NEWS_SMS_FROM"), to = env("NEWS_ADMIN_PHONE");
-  if (!sid || !token || !from || !to) return false;
+  if (!sid || !token || !from || !to) { console.error("chat sms: Twilio settings missing", { sid: !!sid, token: !!token, from: !!from, to: !!to }); return false; }
   const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
     method: "POST", headers: { Authorization: "Basic " + Buffer.from(`${sid}:${token}`).toString("base64"), "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ To: to, From: from, Body: body.slice(0, 600) }),
-  }).catch(() => null);
+  }).catch((e) => { console.error("chat sms failed", e?.message); return null; });
+  if (r && !r.ok) console.error("chat sms rejected", r.status, await r.text().catch(() => ""));
   return !!r?.ok;
 }
 

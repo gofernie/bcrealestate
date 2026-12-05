@@ -18,6 +18,14 @@ async function thumbsFor(sb: any, msgs: any[]) {
   return out;
 }
 
+// chat-sticky-v1: once you've replied in a conversation, it stays live for 10 minutes even if your phone's
+// chat page stops checking in (switching apps), so the visitor's button doesn't flip between live and the assistant
+async function repliedRecently(sb: any, host: string, v: string) {
+  if (!okVid(v)) return false;
+  const { count } = await sb.from("demo_chat_messages").select("id", { count: "exact", head: true }).eq("host", host).eq("visitor_id", v).eq("sender", "chris").gte("created_at", new Date(Date.now() - 10 * 60_000).toISOString());
+  return !!count;
+}
+
 async function thread(sb: any, siteId: string, host: string, v: string) {
   const { data } = await sb.from("demo_chat_messages").select("id, created_at, sender, body, site_id").eq("host", host).eq("visitor_id", v).order("id", { ascending: true }).limit(200);
   return (data || []).filter((m: any) => !m.site_id || m.site_id === siteId).map(({ site_id, ...m }: any) => m);
@@ -28,11 +36,11 @@ export const GET: APIRoute = async ({ url }) => {
   const site = await chatSiteFor(sb, chatHost(url)).catch(() => null);
   if (!site) return json({ online: false, messages: [] });
   const v = url.searchParams.get("v");
-  const online = await siteOnline(sb, site).catch(() => false);
+  const online = (await siteOnline(sb, site).catch(() => false)) || (await repliedRecently(sb, site.host, String(v || "")).catch(() => false));
   let typing = false;
   if (okVid(v) && online) { try { const { data: tp } = await sb.from("chat_typing").select("until").eq("host", site.host).eq("visitor_id", String(v)).maybeSingle(); typing = !!(tp && new Date(tp.until).getTime() > Date.now()); } catch {} }
   const msgs = okVid(v) ? await thread(sb, site.id, site.host, String(v)).catch(() => []) : [];
-  return json({ online, typing, name: site.name, messages: msgs, thumbs: await thumbsFor(sb, msgs).catch(() => ({})) });
+  return json({ online, typing, name: site.name, botName: site.agentName, messages: msgs, thumbs: await thumbsFor(sb, msgs).catch(() => ({})) });
 };
 
 export const POST: APIRoute = async ({ request, url }) => {
@@ -48,12 +56,33 @@ export const POST: APIRoute = async ({ request, url }) => {
   const { error } = await sb.from("demo_chat_messages").insert({ site_id: site.id, host: site.host, visitor_id: v, sender: "agent", body, page: String(b.page || "").slice(0, 300) || null });
   if (error) return json({ error: "Couldn't send. Try again." }, 500);
   // site-chat-bot-v1: on public sites with nobody online, the assistant answers (and only a hand-off makes a lead)
-  const online = await siteOnline(sb, site).catch(() => false);
-  if (!site.demo && !online) {
+  const realOnline = await siteOnline(sb, site).catch(() => false);
+  const sticky = !realOnline && (await repliedRecently(sb, site.host, v).catch(() => false));
+  const online = realOnline || sticky;
+  // you replied a minute ago but your chat page isn't open: text you each new message (at most once a minute)
+  if (sticky) {
+    const { count: recent } = await sb.from("demo_chat_messages").select("id", { count: "exact", head: true }).eq("host", site.host).eq("visitor_id", v).eq("sender", "agent").gte("created_at", new Date(Date.now() - 60_000).toISOString());
+    if ((recent || 0) <= 1) {
+      const who = site.demo ? site.host.split(".")[0] + " (demo)" : "visitor on " + site.host;
+      try {
+        if (site.chrisAnswers) await smsChris(`${who} replied: ${body.slice(0, 280)}\nhttps://bc.realestate/admin/chat`);
+        else await emailAgent(site.agentEmail, `New chat message on ${site.host}`, `${body}\n\nReply: https://${site.host}/admin/chat`);
+      } catch {}
+    }
+  }
+  if (!online) { // site-chat-demo-v1: demo sites get the assistant too (as the agent's site would)
+    // chat-away-text-v1: you're away: text you (your sites) or email the agent on the first message of a conversation
+    if (!count) {
+      const who = site.demo ? site.host.split(".")[0] + " (demo)" : "a visitor on " + site.host;
+      try {
+        if (site.chrisAnswers) await smsChris(`Chat (you're away, the assistant is answering) from ${who}: ${body.slice(0, 280)}\nJump in: https://bc.realestate/admin/chat`);
+        else await emailAgent(site.agentEmail, `New chat on ${site.host}`, `${body}\n\nThe assistant is answering. Jump in live: https://${site.host}/admin/chat`);
+      } catch {}
+    }
     try {
       const hist = await thread(sb, site.id, site.host, v);
-      const reply = await botReply(sb, { site, history: hist, page: String(b.page || ""), origin: url.origin });
-      const text = reply || `Sorry, I can't answer that right now. Leave your name and email or phone and ${site.name === "us" ? "we'll" : site.name + " will"} get back to you.`;
+      const reply = await botReply(sb, { site: { ...site, name: site.agentName }, history: hist, page: String(b.page || ""), origin: url.origin });
+      const text = reply || `Sorry, I can't answer that right now. Leave your name and email or phone and ${site.agentName === "us" ? "we'll" : site.agentName + " will"} get back to you.`;
       const { error: be } = await sb.from("demo_chat_messages").insert({ site_id: site.id, host: site.host, visitor_id: v, sender: "bot", body: text });
       if (be) { console.error("site bot save", be.message); const msgs = await thread(sb, site.id, site.host, v); return json({ ok: true, online, messages: [...msgs, { id: Date.now(), created_at: new Date().toISOString(), sender: "bot", body: text }] }); }
     } catch (e) { console.error("site bot", e); }
