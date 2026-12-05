@@ -61,11 +61,12 @@ const lotOf = (r: any) => num(r?.lot_size_sqft) ?? (num(r?.lot_size_acres) ? Num
 // cma-history-v1: 17 years of VIREB sold data (Matrix "cma sold" exports, table cma_sales) for Nanaimo + Lantzville.
 // Used for the subject's full sale history, filling in missing home details, and long-range "value since".
 // cma-pq-v1: cma_sales now holds two VIREB areas, told apart by the Sub Area prefix ("Na ..." Nanaimo, "PQ ..." Parksville-Qualicum).
-const NA = { prefix: "Na", label: "Nanaimo", first: "2009-01" }, PQ = { prefix: "PQ", label: "Parksville-Qualicum", first: "2010-01" };
+const NA = { prefix: "Na", label: "Nanaimo", first: "2009-01" }, PQ = { prefix: "PQ", label: "Parksville-Qualicum", first: "2010-01" }, FE = { prefix: "Fe", label: "Fernie", first: "2016-01" }; // cma-fe-v1
 const CMA_REGIONS: Record<string, typeof NA> = {
   nanaimo: NA, lantzville: NA, cassidy: NA,
   parksville: PQ, "qualicum beach": PQ, "nanoose bay": PQ, "french creek": PQ, bowser: PQ, "deep bay": PQ, "qualicum bay": PQ,
   errington: PQ, coombs: PQ, hilliers: PQ, "whiskey creek": PQ, "little qualicum": PQ,
+  fernie: FE, // cma-fe-v1
 };
 const cmaRegion = (city: string) => cityGroup(city).map((c) => CMA_REGIONS[c]).find(Boolean) || null;
 const hasCmaSales = (city: string) => !!cmaRegion(city);

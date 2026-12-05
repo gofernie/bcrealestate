@@ -14,7 +14,8 @@
 import { createClient } from '@supabase/supabase-js';
 
 const args = process.argv.slice(2);
-const dryRun = args.includes('--dry-run'), feedWins = args.includes('--feed-wins');
+const dryRun = args.includes('--dry-run'), feedWins = args.includes('--feed-wins'), noAreas = args.includes('--no-areas'); // cma-fe-areas-v1
+const AREA_ALIAS = {}; // cma-fe-areas-v2: Fernie sub areas now come from the area polygons (assign-fe-areas.mjs), so Fe areas match their slug exactly
 const why = (args.find(a => a.startsWith('--why=')) || '').slice(6);
 const [cityKey, prefix] = args.filter(a => !a.startsWith('--'));
 if (!cityKey || !prefix) { console.error('Usage: ... <city> <subAreaPrefix> [--dry-run]'); process.exit(1); }
@@ -71,7 +72,7 @@ const writes = [], report = [], built = new Map(); // cma-ticker-v4: every compu
 for (const t of tickers) {
   let rows = sales;
   if (t.prop_type) rows = rows.filter(r => FAMILY[r.property_sub_type].includes(String(t.prop_type).toLowerCase()));
-  if (t.area_slug) { const want = slug(t.area_slug); rows = rows.filter(r => { const a = slug(String(r.sub_area).slice(prefix.length + 1)); return a === want || a.includes(want) || want.includes(a); }); }
+  if (t.area_slug) { const want = slug(t.area_slug), alias = AREA_ALIAS[prefix + '|' + want] || (prefix === 'Fe' ? want : undefined); if (noAreas && !alias) { report.push({ ticker: t.ticker, type: '', area: t.area_slug, sales: 0, note: 'area skipped (--no-areas)' }); continue; } rows = rows.filter(r => { const a = slug(String(r.sub_area).slice(prefix.length + 1)); return alias ? a === alias : (a === want || a.includes(want) || want.includes(a)); }); } // cma-fe-areas-v1
   const feedStart = feedWins ? (existing.filter(r => r.ticker === t.ticker && !['median', 'matrix'].includes(r.method)).map(r => ym(r.month)).sort()[0] || thisMonth) : matrixEnd;
   if (!rows.length) { report.push({ ticker: t.ticker, type: t.prop_type || '', area: t.area_slug || '', sales: 0, note: 'NO MATCHING SALES - skipped' }); continue; }
   const byMonth = new Map();
