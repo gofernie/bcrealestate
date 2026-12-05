@@ -332,7 +332,20 @@ Chris`;
         shot = await grabDemoShot(sb, siteId, si.domain);
         const cityName = si.city.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
         const theirs = /^https?:\/\/[^\s]+$/i.test(String(b.their_search || "").trim()) ? String(b.their_search).trim() : "";
-        const hood = String(s.area || "").replace(/^[A-Za-z]{2}\s+/, "").trim() || "[neighbourhood]";
+        let hood = String(s.area || "").replace(/^[A-Za-z]{2}\s+/, "").trim() || "[neighbourhood]";
+        // pitch-test-price-v1: fill the 30-second test from live listings: 2 bed condos in their listing's area
+        // (or the whole city if the area has fewer than 3), "under" a round price above most of them
+        let testWhere = hood, testPrice = "[$price]";
+        try {
+          const { data: me } = await sb.from("listing_rows").select("normalized_area, normalized_city").eq("mls_number", mls).limit(1);
+          const na = me?.[0]?.normalized_area, nc = me?.[0]?.normalized_city || si.city;
+          const q = () => sb.from("listing_rows").select("price, normalized_area").eq("status", "A").eq("normalized_city", nc).ilike("normalized_type", "%condo%").eq("beds", 2).gt("price", 0).limit(500);
+          let rows: any[] = (await q()).data || [];
+          const inHood = na ? rows.filter((r) => r.normalized_area === na) : [];
+          if (inHood.length >= 3) rows = inHood; else testWhere = cityName;
+          const ps = rows.map((r) => Number(r.price)).filter((v) => v > 0).sort((a, b) => a - b);
+          if (ps.length >= 3) { const p75 = ps[Math.floor(ps.length * 0.75)]; const step = p75 >= 1e6 ? 100000 : 50000; testPrice = "$" + Math.round(Math.ceil(p75 / step) * step / 1000) + "K"; }
+        } catch {}
         subject = `I built you a website, ${first}`;
         body = `Hi ${first},
 
@@ -341,7 +354,7 @@ I built a demo website for you. Have a look around. It takes about 2 minutes.
 [[SITE]]
 
 ## The 30-second test
-> On ${theirs ? `[your current site](${theirs})` : "your current site"}, find a **2 bed condo in ${hood} under [$price]**. Then try it on [this one](https://${si.domain}).
+> On ${theirs ? `[your current site](${theirs})` : "your current site"}, find a **2 bed condo in ${testWhere} under ${testPrice}**. Then try it on [this one](https://${si.domain}).
 Most agent sites make buyers fight clunky filters and sign-up walls, so they go back to realtor.ca. On yours, they pick an area, a type and a price, and they're looking at the right homes on a map.
 
 ## While you're in there, try these
