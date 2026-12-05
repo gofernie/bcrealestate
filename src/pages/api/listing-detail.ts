@@ -55,7 +55,7 @@ export const GET: APIRoute = async ({ request }) => {
       const base = String(import.meta.env.REPLIERS_BASE_URL || "https://api.repliers.io");
       if (key) {
         const ctl = new AbortController(); const tmr = setTimeout(() => ctl.abort(), 2500);
-        const r = await fetch(`${base}/listings?mlsNumber=${encodeURIComponent(String(listingResult.data.mls_number))}&fields=mlsNumber,boardId,details.moreInformationLink&listings=true`, { headers: { "REPLIERS-API-KEY": key }, signal: ctl.signal }).finally(() => clearTimeout(tmr));
+        const r = await fetch(`${base}/listings?boardId=86&mlsNumber=${encodeURIComponent(String(listingResult.data.mls_number))}&fields=mlsNumber,boardId,details.moreInformationLink&listings=true`, { headers: { "REPLIERS-API-KEY": key }, signal: ctl.signal }).finally(() => clearTimeout(tmr));
         if (r.ok) {
           const j: any = await r.json();
           const link = (j?.listings || []).map((l: any) => String(l?.details?.moreInformationLink || "").trim()).find((v: string) => /realtor\.ca\/real-estate\//i.test(v));
