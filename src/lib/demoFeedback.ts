@@ -10,7 +10,7 @@ export function injectDemoFeedback(html: string, mode: "demo" | "public" = "demo
 
 const DEMO_FEEDBACK_WIDGET = `
 <style>
-#lfb-btn{position:fixed;left:16px;bottom:16px;z-index:2147483000;background:#ff4f2e;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(255,79,46,.45);cursor:pointer;animation:lfb-wiggle 1.1s ease-in-out 1.5s 3,lfb-glow 1.1s ease-out 1.5s 3}
+#lfb-btn{position:fixed;left:16px;bottom:16px;z-index:2147483000;background:#ff4f2e;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(255,79,46,.45);cursor:pointer;animation:lfb-wiggle 1.1s ease-in-out 1.5s 1,lfb-glow 1.1s ease-out 1.5s 1}
 #lfb-btn:hover{background:#e63d1c}
 @keyframes lfb-wiggle{0%,60%,100%{transform:none}10%{transform:translateY(-6px) rotate(-6deg) scale(1.08)}20%{transform:translateY(-6px) rotate(6deg) scale(1.08)}30%{transform:translateY(-3px) rotate(-4deg)}40%{transform:rotate(3deg)}50%{transform:none}}
 @keyframes lfb-glow{0%{box-shadow:0 4px 16px rgba(255,79,46,.45),0 0 0 0 rgba(255,79,46,.55)}70%{box-shadow:0 4px 16px rgba(255,79,46,.45),0 0 0 14px rgba(255,79,46,0)}100%{box-shadow:0 4px 16px rgba(255,79,46,.45),0 0 0 0 rgba(255,79,46,0)}}
@@ -30,17 +30,19 @@ const DEMO_FEEDBACK_WIDGET = `
 #lfb-close{background:#eef1f0;color:#1a1a1a}
 #lfb-msg{font-size:13px;margin-top:6px}
 #lfb-btn .lfb-dot{display:none;width:9px;height:9px;border-radius:50%;background:#3ee07a;margin-right:7px;box-shadow:0 0 0 2px rgba(255,255,255,.7)}
-#lfb-btn.live .lfb-dot{display:inline-block;animation:lfb-dot 1.4s ease-in-out infinite}
-#lfb-btn.live{background:#16a34a;box-shadow:0 4px 16px rgba(22,163,74,.45)}
+#lfb-btn.live .lfb-dot{display:inline-block;background:#ff7ad9;animation:lfb-dot 1.4s ease-in-out infinite,lfb-dotc 14s linear 1.4s infinite}
+@keyframes lfb-dotc{0%,100%{background-color:#ff7ad9}12%{background-color:#ff9a8b}25%{background-color:#fbbf24}37%{background-color:#facc15}50%{background-color:#a3e635}62%{background-color:#34d399}75%{background-color:#22d3ee}87%{background-color:#60a5fa}}
+#lfb-btn.live{background:#16a34a;box-shadow:0 4px 16px rgba(22,163,74,.45);animation:lfb-swap 14s linear 1.4s infinite}
 #lfb-btn.live:hover{background:#12873d}
-#lfb-btn.lfb-hop{animation:lfb-wiggle 1.1s ease-in-out .2s 3,lfb-glowg 1.1s ease-out .2s 3}
+#lfb-btn.live.lfb-hop{animation:lfb-wiggle 1.1s ease-in-out .2s 1,lfb-glowg 1.1s ease-out .2s 1,lfb-swap 14s linear 1.4s infinite}
+@keyframes lfb-swap{0%,100%{background-color:#16a34a}12%{background-color:#0d9488}25%{background-color:#2563eb}37%{background-color:#4f46e5}50%{background-color:#9333ea}62%{background-color:#db2777}75%{background-color:#dc2626}87%{background-color:#ea580c}}
 @keyframes lfb-dot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(1.35)}}
 @keyframes lfb-glowg{0%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,.6)}70%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 16px rgba(22,163,74,0)}100%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,0)}}
 #lfb-tip{position:fixed;left:16px;bottom:66px;z-index:2147483000;background:#fff;color:#1a1a1a;border-radius:10px;padding:9px 12px;font:600 13px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.18);max-width:240px;display:none;cursor:pointer}
 #lfb-tip:after{content:"";position:absolute;left:22px;bottom:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#fff}
 #lfb-tip.on{display:block;animation:lfb-tipin .25s ease-out}
 @keyframes lfb-tipin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){#lfb-btn.lfb-hop,#lfb-btn.live .lfb-dot{animation:none}}
+@media (prefers-reduced-motion:reduce){#lfb-btn.lfb-hop,#lfb-btn.live,#lfb-btn.live .lfb-dot{animation:none}}
 #lfb-btn .lfb-n{display:none;margin-left:7px;background:#fff;color:#ff4f2e;border-radius:999px;padding:1px 6px;font-size:12px}
 #lfb-btn .lfb-n.on{display:inline-block}
 #lfc-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(340px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;overflow:hidden}
@@ -52,6 +54,18 @@ const DEMO_FEEDBACK_WIDGET = `
 .lfc-m{max-width:80%;padding:7px 11px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word}
 .lfc-m.agent{align-self:flex-end;background:#16a34a;color:#fff}.lfc-m.chris{align-self:flex-start;background:#eceae5}
 .lfc-hi{color:#5d6868;font-size:13px;text-align:center;margin:6px 0}
+.lfc-bot>span{display:block;font-size:11px;font-weight:700;color:#5d6868;margin-bottom:2px}
+.lfc-bot,.lfc-richwrap{white-space:normal}
+.lfc-home{display:flex;gap:8px;align-items:center;background:#fff;border-radius:8px;padding:5px;margin:5px 0;text-decoration:none;color:inherit;border:1px solid #e3e1dc}
+.lfc-home:hover{border-color:#b9c0c7}
+.lfc-home img,.lfc-noimg{width:58px;height:44px;border-radius:5px;object-fit:cover;flex:none;background:#e3e1dc;display:block}
+.lfc-home b{display:block;font-size:13px;line-height:1.25;text-decoration:underline}
+.lfc-home small{display:block;font-size:12px;line-height:1.3;color:#5d6868}
+.lfc-typing{display:flex;gap:4px;align-items:center;padding:11px 13px}
+.lfc-typing i{width:7px;height:7px;border-radius:50%;background:#8a94a0;display:block;animation:lfc-bounce 1.2s infinite ease-in-out}
+.lfc-typing i:nth-child(2){animation-delay:.15s}.lfc-typing i:nth-child(3){animation-delay:.3s}
+@keyframes lfc-bounce{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-5px);opacity:1}}
+#lfc-panel.lfc-botmode #lfc-head,#lfc-panel.lfc-botmode #lfc-go,#lfc-panel.lfc-botmode .lfc-m.agent{background:#1f2933}
 #lfc-form{display:flex;gap:6px;padding:10px;border-top:1px solid #eee}
 #lfc-in{flex:1;outline-color:#16a34a;border:1px solid #cfd6d3;border-radius:8px;padding:8px;font:inherit;resize:none;height:40px;box-sizing:border-box}
 #lfc-go{background:#16a34a;color:#fff;border:0;border-radius:8px;padding:0 14px;font:600 14px system-ui,sans-serif;cursor:pointer}
@@ -103,13 +117,18 @@ const DEMO_FEEDBACK_WIDGET = `
   if(!b||!cp)return;
   var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("lfc_vid",vid);}}catch(_){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);}
   var PUB=!!window.__lfbPublic,who=PUB?"us":"Chris";
-  var msgs=[],live=false,wasLive=false,tipT=null,timer=null,seen=0;try{seen=Number(localStorage.getItem("lfc_seen")||0);}catch(_){}
+  var msgs=[],live=false,wasLive=false,tipT=null,timer=null,seen=0,typing=false,chrisTyping=false;try{seen=Number(localStorage.getItem("lfc_seen")||0);}catch(_){}
   var esc=function(t){return String(t).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});};
+  // site-chat-bot-v1: [address](/city/listing/MLS) in a reply becomes a link (same-site paths only)
+  var thumbs={};var rich=function(t){return String(t).split("\\n").map(function(line){var q=line.match(/^\\s*[-•]\\s*\\[([^\\]\\n]{1,120})\\]\\((\\/[a-z0-9-]+\\/listing\\/([A-Za-z0-9]+))\\)\\s*(.*)$/);if(q){var im=thumbs[q[3]];return '<a class="lfc-home" href="'+q[2]+'">'+(im?'<img src="'+esc(im)+'" alt="" loading="lazy">':'<span class="lfc-noimg"></span>')+'<span><b>'+esc(q[1])+'</b><small>'+esc(q[4].replace(/^[·\\s]+/,""))+'</small></span></a>';}return line.trim()?'<div>'+linky(line)+'</div>':'';}).join("");};
+  var linky=function(t){return esc(t).replace(/\\[([^\\]\\n]{1,120})\\]\\((\\/[A-Za-z0-9\\/_%.-]{1,200})\\)/g,function(_m,l,u){return '<a href="'+u+'" style="color:inherit;font-weight:700;text-decoration:underline">'+l+'</a>';});};
   function paint(){
     var end=box.scrollHeight-box.scrollTop-box.clientHeight<40;
-    box.innerHTML='<div class="lfc-hi">'+(live?(PUB?who+" is online. Ask anything.":"Chris is online. Ask anything about your demo site."):(who+" is away right now. Your message is saved and you'll get a reply here."))+'</div>'+msgs.map(function(m){return '<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+esc(m.body)+'</div>';}).join("");
+    var bot=PUB&&!live;
+    box.innerHTML='<div class="lfc-hi">'+(live?(PUB?who+" is online. Ask anything.":"Chris is online. Ask anything about your demo site."):(PUB?"Hi! I'm an automated assistant. Ask me about homes for sale, a listing or the market here. For advice on price or offers, I'll connect you with "+(who==="us"?"the agent":who)+".":who+" is away right now. Your message is saved and you'll get a reply here."))+'</div>'+msgs.map(function(m){return m.sender==="bot"?'<div class="lfc-m chris lfc-bot"><span>Assistant</span>'+rich(m.body)+'</div>':'<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+(m.sender==="chris"?'<div class="lfc-richwrap">'+rich(m.body)+'</div>':esc(m.body))+'</div>';}).join("")+((typing||chrisTyping)?'<div class="lfc-m chris lfc-typing" aria-label="typing"><i></i><i></i><i></i></div>':'');
     if(end)box.scrollTop=box.scrollHeight;
-    document.getElementById("lfc-sub").textContent=live?"Online now":"Away · replies come here";
+    document.getElementById("lfc-sub").textContent=live?"Online now":(PUB?"Instant answers · automated assistant":"Away · replies come here");
+    cp.classList.toggle("lfc-botmode",bot);
     var last=msgs.length?msgs[msgs.length-1].id:0,unread=(!live||cp.classList.contains("open"))?0:msgs.filter(function(m){return m.sender==="chris"&&m.id>seen;}).length;
     if(cp.classList.contains("open")&&last>seen){seen=last;try{localStorage.setItem("lfc_seen",String(seen));}catch(_){}}
     var n=b.querySelector(".lfb-n");n.textContent=unread?String(unread):"";n.classList.toggle("on",!!unread);
@@ -121,12 +140,12 @@ const DEMO_FEEDBACK_WIDGET = `
     if(!live&&tip)tip.classList.remove("on");
     wasLive=live;
     b.classList.toggle("live",live);b.querySelector(".lfb-t").textContent=live?"Chat with "+who:(PUB?"Ask a question":"Feedback");
-    var hb=document.querySelector("#lfc-head b");if(hb)hb.textContent="Chat with "+who;
+    var hb=document.querySelector("#lfc-head b");if(hb)hb.textContent=bot?"Ask a question":"Chat with "+who;
     if(tip)tip.textContent="🟢 "+(who==="us"?"We're":who+" is")+" online now. Got a question? Chat live.";
-    window.__lfc.live=live;
-    if(!live&&cp.classList.contains("open")){cp.classList.remove("open");b.setAttribute("aria-expanded","false");}
+    window.__lfc.live=live||PUB;
+    if(!live&&!PUB&&cp.classList.contains("open")){cp.classList.remove("open");b.setAttribute("aria-expanded","false");}
   }
-  function load(){fetch("/api/demo-chat?v="+encodeURIComponent(vid),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.json();}).then(function(j){live=!!j.online;msgs=j.messages||[];if(j.name)who=j.name;
+  function load(){fetch("/api/demo-chat?v="+encodeURIComponent(vid),{credentials:"same-origin",cache:"no-store"}).then(function(r){return r.json();}).then(function(j){live=!!j.online;msgs=j.messages||[];if(j.name)who=j.name;chrisTyping=!!j.typing;if(j.thumbs)for(var tk in j.thumbs)thumbs[tk]=j.thumbs[tk];
     // demo-chat-v2: Chris started (or answered) a chat while it was closed: pop it open
     var lastChris=0;msgs.forEach(function(m){if(m.sender==="chris"&&m.id>lastChris)lastChris=m.id;});
     var popped=0;try{popped=Number(localStorage.getItem("lfc_popped")||0);}catch(_){}
@@ -135,10 +154,32 @@ const DEMO_FEEDBACK_WIDGET = `
   function schedule(){clearInterval(timer);timer=setInterval(load,cp.classList.contains("open")?3000:15000);}
   window.__lfc={live:false,toggle:function(){var o=!cp.classList.contains("open");cp.classList.toggle("open",o);if(fp)fp.classList.remove("open");b.setAttribute("aria-expanded",o?"true":"false");if(o){box.scrollTop=box.scrollHeight;setTimeout(function(){inp.focus();},0);}paint();schedule();}};
   document.getElementById("lfc-x").onclick=function(){window.__lfc.toggle();};
+  // site-chat-bot-v1: a listing link in the chat opens the listing viewer on this page when the page has one,
+  // else the city page with ?mls= (which opens it there); the chat closes so it doesn't cover the viewer
+  box.addEventListener("click",function(e){
+    var a=e.target.closest&&e.target.closest("a[href]");if(!a)return;
+    var mm=(a.getAttribute("href")||"").match(/^\\/([a-z0-9-]+)\\/listing\\/([A-Za-z0-9]+)/);if(!mm)return;
+    e.preventDefault();var city=mm[1],id=mm[2];
+    var close=function(){if(cp.classList.contains("open"))window.__lfc.toggle();};
+    var go=function(){location.href="/"+city+"?mls="+encodeURIComponent(id);};
+    if(typeof window.openSheet!=="function")return go();
+    // the viewer steps through only the homes in this reply (cleared when it closes)
+    var ids=[].slice.call((a.closest(".lfc-m")||box).querySelectorAll("a[href]")).map(function(x){var q=(x.getAttribute("href")||"").match(/\\/listing\\/([A-Za-z0-9]+)/);return q&&q[1];}).filter(Boolean);
+    if(ids.indexOf(id)<0)ids.unshift(id);
+    var find=function(x){var c=document.querySelector('[data-listing-id="'+x+'"]')||document.querySelector('[data-mls="'+x+'"]');if(c)return Promise.resolve(c);return typeof window.ensureHomeListingCard==="function"?Promise.resolve(window.ensureHomeListingCard(x)).catch(function(){return null;}):Promise.resolve(null);};
+    Promise.all(ids.map(find)).then(function(cards){
+      var card=cards[ids.indexOf(id)];if(!card)return go();
+      var keep=box.scrollTop;window.__sheetCardsOverride=cards.filter(Boolean);close();window.openSheet(card);
+      var sh=document.getElementById("preview-sheet");
+      if(sh&&window.MutationObserver){var mo=new MutationObserver(function(){if(!sh.classList.contains("open")){window.__sheetCardsOverride=null;mo.disconnect();
+        // back to the chat, scrolled where it was
+        setTimeout(function(){if(!cp.classList.contains("open"))window.__lfc.toggle();box.scrollTop=keep;},150);}});mo.observe(sh,{attributes:true,attributeFilter:["class"]});}
+    }).catch(go);
+  });
   var tipEl=document.getElementById("lfb-tip");if(tipEl)tipEl.onclick=function(){tipEl.classList.remove("on");if(!cp.classList.contains("open"))window.__lfc.toggle();};
   b.addEventListener("click",function(){if(tipEl)tipEl.classList.remove("on");});
-  document.getElementById("lfc-form").onsubmit=function(e){e.preventDefault();var t=inp.value.trim();if(!t)return;inp.value="";msgs.push({id:1e15,sender:"agent",body:t});paint();box.scrollTop=box.scrollHeight;
-    fetch("/api/demo-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({v:vid,message:t,page:location.pathname+location.search})}).then(function(r){return r.json();}).then(function(j){if(j.messages){msgs=j.messages;paint();}}).catch(function(){});};
+  document.getElementById("lfc-form").onsubmit=function(e){e.preventDefault();var t=inp.value.trim();if(!t)return;inp.value="";msgs.push({id:1e15,sender:"agent",body:t});typing=PUB&&!live;paint();box.scrollTop=box.scrollHeight;
+    fetch("/api/demo-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({v:vid,message:t,page:location.pathname+location.search})}).then(function(r){return r.json();}).then(function(j){typing=false;if(j.thumbs)for(var tk in j.thumbs)thumbs[tk]=j.thumbs[tk];if(j.messages){msgs=j.messages;paint();box.scrollTop=box.scrollHeight;}}).catch(function(){typing=false;paint();});};
   inp.addEventListener("keydown",function(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();document.getElementById("lfc-form").requestSubmit();}});
   // check straight away when they come back to the tab (background tabs only check about once a minute)
   document.addEventListener("visibilitychange",function(){if(!document.hidden)load();});

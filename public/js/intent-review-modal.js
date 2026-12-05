@@ -2463,6 +2463,9 @@ function getHighlightChips(description = "") {
 }
 
 function getCards() {
+  // site-chat-bot-v1: opened from a chat reply: step through just the homes in that reply
+  const chatSet = window.__sheetCardsOverride;
+  if (Array.isArray(chatSet) && chatSet.length && sheet?.classList.contains("open")) return chatSet.filter((c) => c && c.isConnected);
   return Array.from(
     document.querySelectorAll(".original-card:not(.is-hidden-by-refine), .refined-card")
   ).filter((card) => {

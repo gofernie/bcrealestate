@@ -20,10 +20,11 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
   .list button.on { background: #f3f7f5; } .list b { display: block; } .list span { font-size: 13px; color: #5d6868; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .list .new { display: inline-block; background: #ff4f2e; color: #fff; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
   .conv { display: flex; flex-direction: column; } .msgs { flex: 1; padding: 14px; overflow: auto; max-height: 60vh; display: flex; flex-direction: column; gap: 8px; }
-  .m { max-width: 75%; padding: 8px 12px; border-radius: 12px; line-height: 1.45; white-space: pre-wrap; } .m.agent { background: #f1efe9; align-self: flex-start; } .m.chris { background: #2f6f73; color: #fff; align-self: flex-end; }
+  .m { max-width: 75%; padding: 8px 12px; border-radius: 12px; line-height: 1.45; white-space: pre-wrap; } .m.agent { background: #f1efe9; align-self: flex-start; } .m.bot { background: #eef1f5; align-self: flex-end; color: #1f2933; } .m.bot::before { content: 'Assistant'; display: block; font-size: 11px; font-weight: 700; color: #5d6868; } .m.chris { background: #2f6f73; color: #fff; align-self: flex-end; }
   .m small { display: block; font-size: 11px; opacity: .65; margin-top: 3px; } .pg { font-size: 12px; color: #5d6868; align-self: center; }
   .rep { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #efebe2; } .rep textarea { flex: 1; font: inherit; padding: 9px 11px; border: 1px solid #d6d1c4; border-radius: 8px; min-height: 44px; resize: vertical; }
   .empty { padding: 30px; color: #5d6868; text-align: center; }
+  .botbar { display: flex; gap: 8px; align-items: center; padding: 0 10px 10px; flex-wrap: wrap; font-size: 13px; color: #5d6868; } .botbar .btn { padding: 7px 12px; font-size: 13px; }
   @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
 </style></head>
 <body style="margin:0;background:#f6f3ec">
@@ -39,7 +40,8 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
     <div class="grid">
       <div class="list" id="list"><div class="empty">No chats yet.</div></div>
       <div class="conv"><div class="msgs" id="msgs"><div class="empty">Pick a conversation.</div></div>
-        <div class="rep"><textarea id="txt" placeholder="Reply… (Enter to send, Shift+Enter for a new line)"></textarea><button class="btn" id="send" type="button">Send</button></div></div>
+        <div class="rep"><textarea id="txt" placeholder="Reply… (Enter to send, Shift+Enter for a new line)"></textarea><button class="btn" id="send" type="button">Send</button></div>
+        <div class="botbar"><button class="btn ghost" id="bot-draft" type="button">✨ Draft with assistant</button><button class="btn ghost" id="bot-send" type="button">Let assistant answer</button><span id="bot-m"></span></div></div>
     </div>
   </main>
 <script is:inline>
@@ -89,6 +91,26 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
     api({ action: "reply", site_id: t.siteId, host: t.host, v: t.v, body: body }).then(function (j) { $("send").disabled = false; if (j.ok) { $("txt").value = ""; poll(); } else alert(j.error || "Couldn't send"); }).catch(function () { $("send").disabled = false; });
   }
   $("send").onclick = send;
+  // site-chat-bot-v2: the assistant drafts a reply you can edit, or answers in the chat as "Assistant"
+  function askBot(mode) {
+    var t = threads.find(function (x) { return x.key === cur; }); if (!t) return;
+    var btn = $(mode === "send" ? "bot-send" : "bot-draft"); btn.disabled = true; $("bot-m").textContent = "Thinking…";
+    api({ action: "bot", mode: mode, site_id: t.siteId, host: t.host, v: t.v }).then(function (j) {
+      btn.disabled = false;
+      if (!j.ok) { $("bot-m").textContent = j.error || "Couldn't answer."; return; }
+      $("bot-m").textContent = "";
+      if (mode === "send") poll(); else { $("txt").value = j.reply; $("txt").focus(); }
+    }).catch(function () { btn.disabled = false; $("bot-m").textContent = "Couldn't answer."; });
+  }
+  $("bot-draft").onclick = function () { askBot("draft"); };
+  $("bot-send").onclick = function () { askBot("send"); };
+  // chat-typing-v1: tell the visitor you're typing (at most every 3s)
+  var lastTyping = 0;
+  $("txt").addEventListener("input", function () {
+    var t = threads.find(function (x) { return x.key === cur; }); if (!t || !$("txt").value.trim()) return;
+    if (Date.now() - lastTyping < 3000) return; lastTyping = Date.now();
+    api({ action: "typing", site_id: t.siteId, host: t.host, v: t.v }).catch(function () {});
+  });
   $("txt").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
   $("away").onclick = function () { away = !away; $("st").classList.toggle("away", away); $("st-t").textContent = away ? "Away (visitors see Ask a question)" : "Online"; $("away").textContent = away ? "I'm back" : "Go away"; poll(); };
   // demo-chat-v1: the button asks for permission, then sends a test alert so you can see one

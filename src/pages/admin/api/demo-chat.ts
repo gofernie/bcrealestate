@@ -1,11 +1,12 @@
 // demo-chat-v1 / site-chat-v1: the answering side. poll = heartbeat (marks you online for your sites) + your sites' conversations; reply.
 // Platform admin sees every chat; an agent sees their own sites' chats.
 import type { APIRoute } from "astro";
-import { sbChat } from "../../../lib/demoChat";
+import { sbChat, chatSiteFor } from "../../../lib/demoChat";
+import { botReply } from "../../../lib/siteBot";
 export const prerender = false;
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-export const POST: APIRoute = async ({ request, locals }) => {
+export const POST: APIRoute = async ({ request, locals, url }) => {
   const access: any = (locals as any).adminAccess;
   if (!access?.userId) return json({ ok: false, error: "Sign in first." }, 401);
   const all = !!access.isPlatformAdmin, mine: string[] = all ? [] : (access.siteIds || []);
@@ -31,7 +32,32 @@ export const POST: APIRoute = async ({ request, locals }) => {
     if (!/^[a-z0-9]{8,40}$/i.test(v) || !body || !host) return json({ ok: false, error: "Nothing to send." }, 400);
     if (!all && !mine.includes(siteId)) return json({ ok: false, error: "Not your site." }, 403);
     const { error } = await sb.from("demo_chat_messages").insert({ site_id: siteId || null, host, visitor_id: v, sender: "chris", body });
+    try { await sb.from("chat_typing").delete().eq("host", host).eq("visitor_id", v); } catch {}
     return error ? json({ ok: false, error: error.message }, 500) : json({ ok: true });
+  }
+  // site-chat-bot-v2: while you're live, let the assistant draft (or send) the answer to this conversation
+  if (b.action === "bot") {
+    const v = String(b.v || ""), siteId = String(b.site_id || ""), host = String(b.host || "").toLowerCase();
+    if (!/^[a-z0-9]{8,40}$/i.test(v) || !host) return json({ ok: false, error: "Pick a conversation." }, 400);
+    if (!all && !mine.includes(siteId)) return json({ ok: false, error: "Not your site." }, 403);
+    const site = await chatSiteFor(sb, host); if (!site) return json({ ok: false, error: "Site not found." }, 404);
+    const { data: hist } = await sb.from("demo_chat_messages").select("sender, body, page").eq("host", host).eq("visitor_id", v).order("id", { ascending: true }).limit(200);
+    const page = String((hist || []).filter((m: any) => m.page).pop()?.page || "");
+    const reply = await botReply(sb, { site, history: hist || [], page, origin: url.origin });
+    if (!reply) return json({ ok: false, error: "The assistant couldn't answer that one." }, 502);
+    if (b.mode === "send") {
+      const { error } = await sb.from("demo_chat_messages").insert({ site_id: siteId || site.id, host, visitor_id: v, sender: "bot", body: reply });
+      if (error) return json({ ok: false, error: error.message }, 500);
+    }
+    return json({ ok: true, reply });
+  }
+  // chat-typing-v1: you're typing in this conversation (the visitor sees bouncing dots for a few seconds)
+  if (b.action === "typing") {
+    const v = String(b.v || ""), siteId = String(b.site_id || ""), host = String(b.host || "").toLowerCase();
+    if (!/^[a-z0-9]{8,40}$/i.test(v) || !host) return json({ ok: false }, 400);
+    if (!all && !mine.includes(siteId)) return json({ ok: false }, 403);
+    await sb.from("chat_typing").upsert({ host, visitor_id: v, until: new Date(Date.now() + (b.stop ? 0 : 6000)).toISOString() });
+    return json({ ok: true });
   }
   if (b.action === "offline") {
     await sb.from("chat_presence").upsert({ user_id: access.userId, last_seen: null, away: false });

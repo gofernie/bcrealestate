@@ -2,10 +2,21 @@
 // GET = is someone online to answer + this visitor's thread; POST = send a message.
 import type { APIRoute } from "astro";
 import { sbChat, chatHost, chatSiteFor, siteOnline, smsChris, emailAgent } from "../../lib/demoChat";
+import { botReply } from "../../lib/siteBot";
 export const prerender = false;
 
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 const okVid = (v: any) => /^[a-z0-9]{8,40}$/i.test(String(v || ""));
+
+// site-chat-bot-v1: photos for the homes linked in the chat (shown as little thumbnails)
+async function thumbsFor(sb: any, msgs: any[]) {
+  const ids = Array.from(new Set(msgs.flatMap((m: any) => Array.from(String(m.body || "").matchAll(/\/listing\/([A-Za-z0-9]+)\)/g)).map((x: any) => x[1])))).slice(0, 60);
+  if (!ids.length) return {};
+  const { data } = await sb.from("listing_rows").select("mls_number, image_url, images").in("mls_number", ids);
+  const out: Record<string, string> = {};
+  for (const r of data || []) { const img = r.image_url || (Array.isArray(r.images) && r.images[0]) || ""; if (img) out[String(r.mls_number)] = String(img); }
+  return out;
+}
 
 async function thread(sb: any, siteId: string, host: string, v: string) {
   const { data } = await sb.from("demo_chat_messages").select("id, created_at, sender, body, site_id").eq("host", host).eq("visitor_id", v).order("id", { ascending: true }).limit(200);
@@ -18,7 +29,10 @@ export const GET: APIRoute = async ({ url }) => {
   if (!site) return json({ online: false, messages: [] });
   const v = url.searchParams.get("v");
   const online = await siteOnline(sb, site).catch(() => false);
-  return json({ online, name: site.name, messages: okVid(v) ? await thread(sb, site.id, site.host, String(v)).catch(() => []) : [] });
+  let typing = false;
+  if (okVid(v) && online) { try { const { data: tp } = await sb.from("chat_typing").select("until").eq("host", site.host).eq("visitor_id", String(v)).maybeSingle(); typing = !!(tp && new Date(tp.until).getTime() > Date.now()); } catch {} }
+  const msgs = okVid(v) ? await thread(sb, site.id, site.host, String(v)).catch(() => []) : [];
+  return json({ online, typing, name: site.name, messages: msgs, thumbs: await thumbsFor(sb, msgs).catch(() => ({})) });
 };
 
 export const POST: APIRoute = async ({ request, url }) => {
@@ -33,6 +47,18 @@ export const POST: APIRoute = async ({ request, url }) => {
   const { count } = await sb.from("demo_chat_messages").select("id", { count: "exact", head: true }).eq("site_id", site.id).eq("visitor_id", v).eq("sender", "agent").gte("created_at", since);
   const { error } = await sb.from("demo_chat_messages").insert({ site_id: site.id, host: site.host, visitor_id: v, sender: "agent", body, page: String(b.page || "").slice(0, 300) || null });
   if (error) return json({ error: "Couldn't send. Try again." }, 500);
+  // site-chat-bot-v1: on public sites with nobody online, the assistant answers (and only a hand-off makes a lead)
+  const online = await siteOnline(sb, site).catch(() => false);
+  if (!site.demo && !online) {
+    try {
+      const hist = await thread(sb, site.id, site.host, v);
+      const reply = await botReply(sb, { site, history: hist, page: String(b.page || ""), origin: url.origin });
+      const text = reply || `Sorry, I can't answer that right now. Leave your name and email or phone and ${site.name === "us" ? "we'll" : site.name + " will"} get back to you.`;
+      const { error: be } = await sb.from("demo_chat_messages").insert({ site_id: site.id, host: site.host, visitor_id: v, sender: "bot", body: text });
+      if (be) { console.error("site bot save", be.message); const msgs = await thread(sb, site.id, site.host, v); return json({ ok: true, online, messages: [...msgs, { id: Date.now(), created_at: new Date().toISOString(), sender: "bot", body: text }] }); }
+    } catch (e) { console.error("site bot", e); }
+    { const msgs = await thread(sb, site.id, site.host, v); return json({ ok: true, online, messages: msgs, thumbs: await thumbsFor(sb, msgs).catch(() => ({})) }); }
+  }
   if (!count) {
     const who = site.demo ? site.host.split(".")[0] : "a visitor on " + site.host;
     try {
