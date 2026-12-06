@@ -34,7 +34,10 @@ async function siteAndAgent(req: Request, city: string) {
   const { data: rows } = await s.from("sites").select("id, domain, city, agent_id, site_name").or(`domain.eq.${host},city.eq.${city},city.eq.${city.replace(/-/g, " ")}`);
   const norm = (d: any) => String(d || "").toLowerCase().replace(/^www\./, "");
   const list = rows || [];
-  const site: any = list.find((r: any) => norm(r.domain) === host && String(r.city || "").toLowerCase().replace(/ /g, "-") === city) || list.find((r: any) => norm(r.domain) === host) || list.find((r: any) => norm(r.domain) === "bc.realestate") || null;
+  // home-worth-funnel v3: bc.realestate has one site row per city, so match the city there too (localhost = bc.realestate)
+  const cityOk = (r: any) => String(r.city || "").toLowerCase().replace(/ /g, "-") === city;
+  const h2 = /^(localhost|127\.0\.0\.1)$/.test(host) ? "bc.realestate" : host;
+  const site: any = list.find((r: any) => norm(r.domain) === h2 && cityOk(r)) || list.find((r: any) => norm(r.domain) === h2 && h2 !== "bc.realestate") || list.find((r: any) => norm(r.domain) === "bc.realestate" && cityOk(r)) || list.find((r: any) => norm(r.domain) === "bc.realestate") || null;
   let agentName = "", agentEmail = "", brokerage = "";
   if (site?.agent_id) {
     const { data: a } = await s.from("agents").select("name, email, brokerage").eq("id", site.agent_id).maybeSingle();

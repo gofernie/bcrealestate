@@ -118,7 +118,7 @@ export async function loadPeople(siteId: string, opts: { onlyKeys?: string[] } =
     const pnotes = keys.flatMap((k) => notesByKey.get(k) || []); const pev = emails.flatMap((e) => evByEmail.get(e) || []);
 
     const acts: [number, string][] = [];
-    for (const l of g.leads) acts.push([ts(l.created_at), l.question ? "Asked a question" : l.source === "saved_search" ? "Saved a search" : "Sent an enquiry"]);
+    for (const l of g.leads) acts.push([ts(l.created_at), l.question ? "Asked a question" : l.source === "saved_search" ? "Saved a search" : l.source === "home_worth" ? "Checked home value" : "Sent an enquiry"]);
     for (const r of reacts) if (["love", "like", "pass"].includes(r.decision)) acts.push([ts(r.updated_at || r.created_at), r.decision === "love" ? `Loved ${r.address || "a home"}` : r.decision === "like" ? `Liked ${r.address || "a home"}` : "Passed on a home"]);
     for (const s of sess) acts.push([ts(s.updated_at || s.created_at), "Browsed homes"]);
     for (const s of g.sends) if (s.last_viewed_at) acts.push([ts(s.last_viewed_at), "Opened a shortlist"]);
@@ -131,7 +131,7 @@ export async function loadPeople(siteId: string, opts: { onlyKeys?: string[] } =
     if (!g.leads.length && !g.sends.length && !g.watches.length && !g.manual) continue;
     const p: Person = {
       key, keys, name: m?.display_name || names[0]?.[1] || emails[0] || (phones[0] ? fmtPhone(phones[0]) : "Unnamed"),
-      emails, phones, stage: m?.stage || "new", followup: m?.next_followup_at || null, followupNote: m?.followup_note || null, metaKey: m?.person_key || null, address: m?.address || null, birthday: m?.birthday || null, spouseName: m?.spouse_name || null, spousePhone: m?.spouse_phone || null, spouseEmail: m?.spouse_email || null, spouseBirthday: m?.spouse_birthday || null, partnerKey: m?.partner_key || null, mainCity: m?.main_city || null, listingMls: m?.listing_mls || null, boughtPrice: m?.bought_price != null ? Number(m.bought_price) : null, boughtMonth: m?.bought_month || null, boughtType: m?.bought_type || null, isBuyer: m?.is_buyer ?? (g.leads.length + sess.length + reacts.length + g.sends.length + g.watches.length > 0), isSeller: m?.is_seller ?? !!m?.listing_mls, manual: !!g.manual,
+      emails, phones, stage: m?.stage || "new", followup: m?.next_followup_at || null, followupNote: m?.followup_note || null, metaKey: m?.person_key || null, address: m?.address || null, birthday: m?.birthday || null, spouseName: m?.spouse_name || null, spousePhone: m?.spouse_phone || null, spouseEmail: m?.spouse_email || null, spouseBirthday: m?.spouse_birthday || null, partnerKey: m?.partner_key || null, mainCity: m?.main_city || null, listingMls: m?.listing_mls || null, boughtPrice: m?.bought_price != null ? Number(m.bought_price) : null, boughtMonth: m?.bought_month || null, boughtType: m?.bought_type || null, isBuyer: m?.is_buyer ?? (g.leads.length + sess.length + reacts.length + g.sends.length + g.watches.length > 0), isSeller: m?.is_seller ?? (!!m?.listing_mls || g.leads.some((l: any) => l.source === "home_worth")), /* home-worth-funnel: valuation leads count as sellers */ manual: !!g.manual,
       firstSeen: all.length ? Math.min(...all) : ts(m?.created_at), lastActivity: acts[0]?.[0] || (all.length ? Math.max(...all) : ts(m?.created_at)), lastWhat: acts[0]?.[1] || (g.manual ? "Added by you" : ""),
       lastAgentTouch: Math.max(0, ...touches),
       counts: { enquiries: g.leads.length, loves: reacts.filter((r: any) => r.decision === "love").length, likes: reacts.filter((r: any) => r.decision === "like").length, passes: reacts.filter((r: any) => r.decision === "pass").length, shortlists: g.sends.length, emails: sent.length, notes: pnotes.length, watches: g.watches.length },
@@ -152,7 +152,7 @@ export async function timelineFor(siteId: string, p: Person, d: any) {
   const sq = (sid: string) => `/admin/intent-sessions?site_id=${encodeURIComponent(siteId)}&session=${encodeURIComponent(sid)}`;
   for (const l of d.leads) {
     const src = String(l.source || "");
-    const title = l.question ? `Asked: ${l.question}` : src === "saved_search" ? "Saved a search" : /showing/i.test(src) ? "Requested a showing" : "Sent an enquiry";
+    const title = l.question ? `Asked: ${l.question}` : src === "saved_search" ? "Saved a search" : src === "home_worth" ? "Checked their home value" : /showing/i.test(src) ? "Requested a showing" : "Sent an enquiry";
     const msg = String(l.message || "").split("\n").filter((x: string) => x.trim() && !/^\s*(Criteria|Question):/.test(x) && !/^I'm interested in this property and have a question\.?$/i.test(x.trim())).slice(0, 3).join(" · ");
     const lmsg = String(l.message || ""), lmls = (lmsg.match(/[?&]mls=(\d+)/) || [])[1], laddr = ((lmsg.match(/Property:\s*([^\n·]+)/) || [])[1] || "").trim();
     items.push({ at: ts(l.created_at), kind: "lead", title, detail: [msg, l.city && `${l.city}${l.slug ? " / " + l.slug : ""}`].filter(Boolean).join(" · "), href: l.session_id ? sq(l.session_id) : undefined, homes: lmls ? [{ mls: lmls, address: laddr || "MLS® " + lmls, price: "" }] : undefined });
