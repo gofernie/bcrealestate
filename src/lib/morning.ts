@@ -21,12 +21,12 @@ export async function buildMorning(siteId: string, domain: string) {
     lines.push(`✅ ${tk.length} task${tk.length > 1 ? "s" : ""}${over ? ` (${over} overdue)` : ""}: ` + tk.slice(0, 3).map((t: any) => `${first(t.p.name)} – ${t.title}`).join("; ") + (tk.length > 3 ? ` +${tk.length - 3}` : ""));
   }
 
-  // Deal dates today (and overdue subject removals)
+  // Deal dates today
   const { data: deals } = await sb.from("crm_deals").select("person_key, address, subjects_on, completion_on, possession_on").eq("site_id", siteId).eq("status", "active");
   for (const d of deals || []) {
     const p = byKey.get(d.person_key); if (!p) continue;
     const where = d.address ? ` (${d.address})` : "";
-    if (d.subjects_on && d.subjects_on <= today) lines.push(`📋 ${d.subjects_on < today ? "OVERDUE subject removal" : "Subject removal today"}: ${p.name}${where}`);
+    if (d.subjects_on === today) lines.push(`📋 Subject removal today: ${p.name}${where}`);
     if (d.completion_on === today) lines.push(`✍️ Completion today: ${p.name}${where}`);
     if (d.possession_on === today) lines.push(`🔑 Possession today: ${p.name}${where}`);
   }
