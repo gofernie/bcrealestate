@@ -45,6 +45,36 @@ const upcoming = due.filter((p: any) => !dueNow.includes(p)).map((p: any) => ({ 
 const pokeSeen = new Set<any>(dueNow);
 const pokes: any[] = [];
 const addPoke = (p: any, why: string, act: string, h?: string) => { if (pokeSeen.has(p)) return; pokeSeen.add(p); pokes.push({ p, why, act, h: h || href(p) }); };
+// dates-v1: client + partner birthdays and home anniversaries (bought_month) in the next 7 days
+const in7 = (md: string) => { for (let i = 0; i <= 7; i++) { const d = plusDays(i); if (d.slice(5) === md) return d; } return ""; };
+const datesSoon: any[] = [];
+for (const p of people) {
+  if (p.stage === "notnow") continue;
+  if (p.birthday) { const d = in7(String(p.birthday).slice(5, 10)); if (d) datesSoon.push({ p, d, what: "🎂 Birthday" }); }
+  if (p.spouseBirthday) { const d = in7(String(p.spouseBirthday).slice(5, 10)); if (d) datesSoon.push({ p, d, what: `🎂 ${p.spouseName || "Partner"}'s birthday` }); }
+  if (p.boughtMonth) {
+    const mm = String(p.boughtMonth).slice(5, 7);
+    const d = in7(mm + "-01") || (today.slice(5, 7) === mm && today.slice(8) <= "07" ? today.slice(0, 8) + "01" : "");
+    const yrs = d ? Number(d.slice(0, 4)) - Number(String(p.boughtMonth).slice(0, 4)) : 0;
+    if (d && yrs >= 1) datesSoon.push({ p, d, what: `🏠 ${yrs}-year home anniversary`, month: true });
+  }
+}
+// crm-deals v1: subject removal / completion / possession dates on active deals
+const dealRows: any[] = UUID.test(siteId) ? ((await sbAdmin().from("crm_deals").select("person_key, side, address, subjects_on, completion_on, possession_on").eq("site_id", siteId).eq("status", "active")).data || []) : [];
+const byKey = new Map(); for (const p of people) for (const k of p.keys) byKey.set(k, p);
+const wk = plusDays(7);
+for (const dl of dealRows) {
+  const p = byKey.get(dl.person_key); if (!p) continue;
+  const where = dl.address ? ` · ${dl.address}` : "";
+  for (const [col, label] of [["subjects_on", "📋 Subject removal"], ["completion_on", "✍️ Completion"], ["possession_on", "🔑 Possession"]] as const) {
+    const d = dl[col]; if (!d || d > wk) continue;
+    if (d < today && col !== "subjects_on") continue; // only overdue subjects stay loud
+    datesSoon.push({ p, d: d < today ? today : d, what: (d < today ? "Overdue · " : "") + label + where, deal: true });
+  }
+}
+datesSoon.sort((a, b) => a.d.localeCompare(b.d));
+for (const x of datesSoon) if ((x.d === today || (x.month && x.d <= today)) && !pokeSeen.has(x.p)) { addPoke(x.p, `${x.what}${x.month ? " this month" : x.what.startsWith("Overdue") ? "" : " today"}`, x.deal ? "Deal" : "Send a note"); x.shown = true; }
+const datesAhead = datesSoon.filter((x) => !x.shown);
 for (const p of people) { const l = lastLead(p); const at = l ? Date.parse(l.created_at) || 0 : 0; if (at && at > (p.lastAgentTouch || 0) && Date.now() - at < 30 * 864e5) addPoke(p, `Enquired ${ago(at)}, no reply yet`, "Reply", href(p) + "&email=reply"); }
 for (const p of hot) addPoke(p, `${p.lastWhat} · ${ago(p.lastActivity)}${p.recentLoves ? ` · ♥ ${p.recentLoves} this week` : ""}`, "Check in");
 for (const p of fresh) if (Date.now() - p.firstSeen > 864e5) addPoke(p, `New ${ago(p.firstSeen)}, not contacted yet`, "Say hi");
@@ -87,8 +117,9 @@ const FILTERS = [["enquiries", "Enquiries"], ["buyers", "Buyers"], ["sellers", "
           </div>
           <div class="day-side">
             <h4>Coming up · next 7 days</h4>
+            {datesAhead.slice(0, 6).map((x: any) => <a class="dr" href={href(x.p)}><strong>{x.p.name}</strong><span class="why">{x.month ? new Date(x.d + "T12:00").toLocaleDateString("en-CA", { month: "long" }) : fuText(x.d)} · {x.what}</span></a>)}
             {upcoming.slice(0, 8).map(({ p, t }: any) => <a class="dr" href={href(p)}><strong>{p.name}</strong><span class="why">{fuText(t.due_on)} · {t.title}</span></a>)}
-            {!upcoming.length && <div class="day-empty">Nothing scheduled.</div>}
+            {!upcoming.length && !datesAhead.length && <div class="day-empty">Nothing scheduled.</div>}
           </div>
         </section>
         <h2>Today</h2>

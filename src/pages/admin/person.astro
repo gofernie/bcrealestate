@@ -23,6 +23,9 @@ if (allowed && /^[ep]:/.test(key)) {
 }
 let planData: any = { plans: [], enrolls: [], ready: [], optedOut: false };
 if (p) planData = await planPanelData(siteId, p.keys, p, planDetail);
+// crm-deals v1
+let deals: any[] = [];
+if (p) { const { data: dl } = await sbAdmin().from("crm_deals").select("*").eq("site_id", siteId).in("person_key", p.keys).order("created_at", { ascending: false }); deals = dl || []; }
 let checklist: any[] = [];
 if (p) { const { data: cl } = await sbAdmin().from("crm_checklist").select("*").eq("site_id", siteId).in("person_key", p.keys).order("position"); checklist = cl || []; }
 const clPanels: any[] = p ? [["buyer", "Buyer checklist", p.isBuyer], ["seller", "Seller checklist", p.isSeller]].map(([kind, title, role]: any) => { const its = checklist.filter((c: any) => c.kind === kind); return { kind, title, its, done: its.filter((c: any) => c.done_at).length, show: its.length > 0 }; }).filter((x: any) => x.show) : []; const clHas: any = { buyer: checklist.some((c: any) => c.kind === "buyer"), seller: checklist.some((c: any) => c.kind === "seller") };
@@ -31,6 +34,9 @@ const enqTitle = items.filter((i) => i.kind === "lead").map((i) => i.title).join
 const partnerHref = partner ? `/admin/person?site_id=${encodeURIComponent(siteId)}&key=${encodeURIComponent(partner.key)}` : "";
 const today = todayStr();
 const plus = plusDays;
+const dealSoon = (v: string) => (!v ? "" : v < today ? "past" : v > plusDays(3) ? "" : "soon");
+const dealDt = (v: string) => (v ? new Date(v + "T12:00").toLocaleDateString("en-CA", { month: "short", day: "numeric" }) : "");
+const dealDates = (d: any) => [["Offer", d.offer_on], ["Subjects", d.subjects_on], ["Completion", d.completion_on], ["Possession", d.possession_on]].filter((x: any) => x[1]);
 const openTasks = tasks.filter((t) => !t.done_at);
 const doneTasks = tasks.filter((t) => t.done_at).sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
 const ICON: Record<string, string> = { lead: "?", visit: "→", love: "♥", react: "✓", browse: "◎", sent: "✉", shortlist: "☰", view: "◉", watch: "★", note: "✎", system: "•" };
@@ -216,6 +222,47 @@ const pNotes: any[] = (((planDetail as any)?.notes) || []).filter((n: any) => n.
           </aside>
           <div class="maincol">
           <style is:inline>.pl-steps{margin-top:8px}.pl-steps summary{font-size:.78rem;color:#8a8378;cursor:pointer;font-weight:700;margin-bottom:4px}.pl-st{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:.82rem;padding:3px 0;color:#5d574f}.pl-dot{width:8px;height:8px;border-radius:50%;background:#d9d2c6}.pl-when{white-space:nowrap;font-size:.78rem;color:#8a8378}.pl-sent{color:#8a8378}.pl-sent .pl-dot{background:#1f6b60}.pl-sent .pl-when{color:#1f6b60}.pl-next{color:#181614;font-weight:700}.pl-next .pl-dot{background:#181614;box-shadow:0 0 0 3px #e9e5de}.pl-next .pl-when{color:#181614}.pl-ready .pl-dot{background:#c98a1a}.pl-ready .pl-when{color:#a86f0b;font-weight:700}.pl-skipped,.pl-off{color:#b3ab9f}.pl-skipped .pl-sub,.pl-off .pl-sub{text-decoration:line-through}</style>
+          <section class="crm-card tasks" id="deals-panel" data-site={siteId} data-key={p.key}>
+            <style is:inline>#deals-panel .dl{border-top:1px solid #f0ebe2;padding:12px 18px}#deals-panel .dl-h{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:.9rem}#deals-panel .dl-h b{font-weight:700}#deals-panel .dl-st{font-size:.72rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#1f6b60}#deals-panel .dl-st.completed{color:#8a8378}#deals-panel .dl-st.collapsed{color:#a3352a}#deals-panel .dl-dates{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:#5d574f;margin-top:4px}#deals-panel .dl-dates .soon{color:#a86f0b;font-weight:700}#deals-panel .dl-dates .past{color:#b3ab9f}#deals-panel form{display:none;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px}#deals-panel form.on{display:grid}#deals-panel label{display:flex;flex-direction:column;font-size:.72rem;font-weight:700;color:#8a8378;gap:3px}#deals-panel input,#deals-panel select{border:1px solid #d9d2c6;border-radius:6px;padding:7px 9px;font:inherit;font-size:.88rem;color:#181614}#deals-panel .dl-btns{grid-column:1/-1;display:flex;gap:8px;align-items:center}</style>
+            <h2 style="display:flex;justify-content:space-between;align-items:center;gap:10px;">Deals <button class="rename dl-new" type="button" style="font-size:.78rem;font-weight:700;color:#1f6b60;letter-spacing:0;text-transform:none;">+ Add deal</button></h2>
+            {[...deals, null].map((d: any) => {
+              return (
+                <div class="dl" data-id={d?.id || ""} hidden={!d}>
+                  {d && <div class="dl-h"><b>{d.side === "seller" ? "Selling" : "Buying"}{d.address ? " · " + d.address : ""}{d.price ? " · $" + Math.round(d.price).toLocaleString("en-CA") : ""}</b><span class={"dl-st " + d.status}>{d.status}</span></div>}
+                  {d && <div class="dl-dates">{dealDates(d).map(([l, v]: any) => <span class={d.status === "active" ? dealSoon(v) : ""}>{l} {dealDt(v)}</span>)}{d && <button class="rename dl-edit" type="button" style="font-size:inherit;">edit</button>}</div>}
+                  <form class={d ? "" : "on"}>
+                    <label>Side<select name="side"><option value="buyer" selected={d?.side !== "seller" && !(p.isSeller && !p.isBuyer && !d)}>Buying</option><option value="seller" selected={d ? d.side === "seller" : (p.isSeller && !p.isBuyer)}>Selling</option></select></label>
+                    <label>Address<input name="address" value={d?.address || p.address || ""} /></label>
+                    <label>MLS®<input name="mls" value={d?.mls || ""} /></label>
+                    <label>Price<input name="price" inputmode="numeric" value={d?.price ? String(Math.round(d.price)) : ""} /></label>
+                    <label>Offer accepted<input type="date" name="offer_on" value={d?.offer_on || ""} /></label>
+                    <label>Subject removal<input type="date" name="subjects_on" value={d?.subjects_on || ""} /></label>
+                    <label>Completion<input type="date" name="completion_on" value={d?.completion_on || ""} /></label>
+                    <label>Possession<input type="date" name="possession_on" value={d?.possession_on || ""} /></label>
+                    <label>Status<select name="status"><option value="active" selected={!d || d.status === "active"}>Active</option><option value="completed" selected={d?.status === "completed"}>Completed</option><option value="collapsed" selected={d?.status === "collapsed"}>Collapsed</option></select></label>
+                    <div class="dl-btns"><button class="btn dark dl-save" type="button">Save deal</button>{d ? <button class="btn dl-del" type="button">Delete</button> : <button class="btn dl-cancel" type="button">Cancel</button>}</div>
+                  </form>
+                </div>
+              );
+            })}
+            {!deals.length && <div class="tk-empty dl-empty">No deals yet. Add one when an offer is accepted.</div>}
+            <script is:inline>
+              (function () {
+                var P = document.getElementById("deals-panel"); if (!P) return;
+                function post(b, el) { if (el) el.disabled = true; return fetch("/admin/api/deals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ site_id: P.dataset.site, key: P.dataset.key }, b)) }).then(function (r) { return r.json(); }).then(function (j) { if (j.ok) location.reload(); else { if (el) el.disabled = false; alert(j.error || "Failed"); } }).catch(function () { if (el) el.disabled = false; alert("Save failed"); }); }
+                var blank = P.querySelector('.dl[data-id=""]');
+                P.querySelector(".dl-new").addEventListener("click", function () { blank.hidden = false; var e = P.querySelector(".dl-empty"); if (e) e.hidden = true; blank.querySelector("input[name=address]").focus(); });
+                P.querySelectorAll(".dl").forEach(function (row) {
+                  var f = row.querySelector("form");
+                  f.addEventListener("submit", function (e) { e.preventDefault(); });
+                  var ed = row.querySelector(".dl-edit"); if (ed) ed.addEventListener("click", function () { f.classList.toggle("on"); });
+                  var cn = row.querySelector(".dl-cancel"); if (cn) cn.addEventListener("click", function () { row.hidden = true; var e = P.querySelector(".dl-empty"); if (e) e.hidden = false; });
+                  row.querySelector(".dl-save").addEventListener("click", function (ev) { var b = { action: "save", id: row.dataset.id }; new FormData(f).forEach(function (v, k) { b[k] = v; }); post(b, ev.currentTarget); });
+                  var dl = row.querySelector(".dl-del"); if (dl) dl.addEventListener("click", function (ev) { if (confirm("Delete this deal?")) post({ action: "delete", id: row.dataset.id }, ev.currentTarget); });
+                });
+              })();
+            </script>
+          </section>
           <section class="crm-card tasks">
             <h2>Tasks</h2>
             {openTasks.map((t) => (
