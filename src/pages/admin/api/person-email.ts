@@ -39,6 +39,8 @@ const toHtml = (t0: string) => { /* email-image-v1: a line "[image: https://...]
 const money = (n: number) => (n > 0 ? "$" + Math.round(n).toLocaleString("en-CA") : "");
 const nice = (d: string) => new Date(d + "T12:00").toLocaleDateString("en-CA", { month: "long", day: "numeric" });
 const TYPE_OF: Record<string, string> = { market: "market", rates: "financing", loved: "homes", checkin: "checkin", value: "market" };
+// birthday-flair-v1: animated cake card (public/email/birthday-cake.gif); GIFs animate in Gmail, Apple Mail and most phones
+const BDAY_GIF = "https://bc.realestate/email/birthday-cake.gif";
 const ORDER: Record<string, number> = { reply: -3, since: 4.5, price: -2, sellerupdate: -1, birthday: 0, pbirthday: 1, loved: 2, market: 3, rates: 4, value: 5, checkin: 6 };
 
 async function agentFor(sb: any, siteId: string) {
@@ -403,9 +405,9 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
     if (owner && latest?.medianSoldPrice > 0) ideas.push({ id: "value", icon: "💰", label: "Home value check", why: "Past client: what's my home worth?", subject: `What homes in ${area} are selling for`, body: `${hi}\n\nHomes in ${area} have been selling for a typical ${money(latest.medianSoldPrice)} (single-family, ${latest.label}).\n\nIf you're curious what yours might be worth today, I can put together a quick, no-pressure estimate. Just reply.` });
 
     const bd = daysUntil(p.birthday);
-    if (bd != null) ideas.push({ id: "birthday", icon: "🎂", label: "Birthday wishes", why: bd === 0 ? "Birthday is today" : bd < 0 ? "Birthday was yesterday" : `Birthday in ${bd} day${bd === 1 ? "" : "s"}`, subject: `Happy birthday, ${first}!`, body: `Hi ${first},\n\nHappy birthday! Hope it's a great one.\n\nNo business, just wanted to say it.` });
+    if (bd != null) ideas.push({ id: "birthday", icon: "🎂", label: "Birthday wishes", why: bd === 0 ? "Birthday is today" : bd < 0 ? "Birthday was yesterday" : `Birthday in ${bd} day${bd === 1 ? "" : "s"}`, subject: `🎂 Happy birthday, ${first}!`, body: `[image: ${BDAY_GIF}]\nHi ${first},\n\nHappy birthday! 🎉 Hope it's a great one, with plenty of cake.\n\nNo business, just wanted to say it. 🥳` });
     const pbd = partner ? daysUntil(partner.birthday) : null;
-    if (pbd != null && pFirst) ideas.push({ id: "pbirthday", icon: "🎂", label: `${pFirst}'s birthday`, why: pbd === 0 ? "Today" : pbd < 0 ? "Yesterday" : `In ${pbd} day${pbd === 1 ? "" : "s"}`, subject: `Happy birthday to ${pFirst}!`, body: `Hi ${first},\n\nI hear it's ${pFirst}'s birthday${pbd === 0 ? " today" : pbd < 0 ? "" : " coming up"}. Please pass along my best wishes!\n\nHope you're both doing well.` });
+    if (pbd != null && pFirst) ideas.push({ id: "pbirthday", icon: "🎂", label: `${pFirst}'s birthday`, why: pbd === 0 ? "Today" : pbd < 0 ? "Yesterday" : `In ${pbd} day${pbd === 1 ? "" : "s"}`, subject: `🎂 Happy birthday to ${pFirst}!`, body: `[image: ${BDAY_GIF}]\nHi ${first},\n\nI hear it's ${pFirst}'s birthday${pbd === 0 ? " today" : pbd < 0 ? "" : " coming up"}. Please pass along my best wishes! 🎉\n\nHope you're both doing well.` });
 
     ideas.sort((a, b) => (ORDER[a.id] ?? 9) - (ORDER[b.id] ?? 9));
     try {
@@ -458,10 +460,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
     let unUrl = ""; try { unUrl = unsubUrl(String((await siteBase(sb, siteId)) || ""), siteId, p.key); } catch {}
     const optLead = `You're receiving this because you've been in touch with ${agent.agentName}.`;
     const optout = `${optLead} Unsubscribe: ${unUrl}`;
-    const plain = `${text.replace(INTEL_RE, "").replace(/\n{3,}/g, "\n\n").trim()}\n\n--\n${sig}\n\n${optout}`;
+    const plain = `${text.replace(INTEL_RE, "").replace(/^[ \t]*\[image:[^\]\n]*\][ \t]*$/gm, "").replace(/\n{3,}/g, "\n\n").trim()}\n\n--\n${sig}\n\n${optout}`;
     const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1a1a1a;max-width:560px">${await withIntel(sb, toHtml(text), siteId)}<br><br><div style="color:#555;font-size:13px">${toHtml(sig)}</div><div style="color:#999;font-size:12px;margin-top:16px">${escH(optLead)} <a href="${unUrl}" style="color:#999">Unsubscribe</a></div></div>`;
 
-    if (b.preview) return json({ ok: true, html });
+    if (b.preview) return json({ ok: true, html: html.split("https://bc.realestate/email/").join(new URL(request.url).origin + "/email/") }); // birthday-flair-v1: preview loads email art from this host so it shows before deploy
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${rkey}`, "content-type": "application/json" },
