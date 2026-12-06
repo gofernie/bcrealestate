@@ -46,13 +46,13 @@ const DEMO_FEEDBACK_WIDGET = `
 @media (prefers-reduced-motion:reduce){#lfb-btn.lfb-hop,#lfb-btn.live,#lfb-btn.live .lfb-dot{animation:none}}
 #lfb-btn .lfb-n{display:none;margin-left:7px;background:#fff;color:#ff4f2e;border-radius:999px;padding:1px 6px;font-size:12px}
 #lfb-btn .lfb-n.on{display:inline-block}
-#lfc-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(442px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;overflow:hidden}
+#lfc-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(442px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);font:15px/1.5 "DM Sans",system-ui,-apple-system,sans-serif;display:none;overflow:hidden}
 #lfc-panel.open{display:flex;flex-direction:column}
 #lfc-head{background:#16a34a;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;cursor:move;touch-action:none;user-select:none}
 #lfc-head b{font-size:15px}#lfc-head span{font-size:12px;opacity:.9;display:block}
 #lfc-x{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:5px 9px;cursor:pointer;font:inherit}
 #lfc-msgs{height:min(416px,60vh);overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px;background:#faf9f7}
-.lfc-m{max-width:80%;padding:7px 11px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word}
+.lfc-m{max-width:85%;padding:9px 13px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word}
 .lfc-m.agent{align-self:flex-end;background:#16a34a;color:#fff}.lfc-m.chris{align-self:flex-start;background:#eceae5}
 .lfc-hi{color:#5d6868;font-size:13px;text-align:center;margin:6px 0}
 .lfc-ask>div{margin-top:2px}.lfc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.lfc-chips button{border:1px solid #cfd6d6;background:#fff;color:#1f2933;border-radius:999px;padding:6px 10px;font:600 13px/1.2 system-ui,-apple-system,sans-serif;cursor:pointer}.lfc-chips button:hover{background:#f2f5f5}
@@ -237,6 +237,8 @@ const DEMO_FEEDBACK_WIDGET = `
     new MutationObserver(restore).observe(cp,{attributes:true,attributeFilter:["class"]});
     addEventListener("resize",function(){if(cp.style.top)place(parseFloat(cp.style.left),parseFloat(cp.style.top));});
     restore();})();
+  // chat-font-v1: friendlier type for the chat
+  try{if(!document.querySelector('link[href*="family=DM+Sans"]')){var fl=document.createElement("link");fl.rel="stylesheet";fl.href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&display=swap";document.head.appendChild(fl);}}catch(_){}
   window.addEventListener("focus",load);
   load();schedule();
 })();

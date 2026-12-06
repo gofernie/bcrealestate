@@ -314,10 +314,16 @@ export const POST: APIRoute = async ({ request }) => {
     if (error) return json({ ok: false, error: error.message }, 500);
     // settings-purge-v1: cached pages on this site's domain keep the old colour/copy until purged
     try {
-      const { data: dr } = await supabase.from("sites").select("domain").eq("id", siteId).maybeSingle();
+      const { data: dr } = await supabase.from("sites").select("domain, city").eq("id", siteId).maybeSingle();
       const d = String(dr?.domain || "").trim().toLowerCase().replace(/^www\./, "");
-      const tag = "host-" + d.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      const slug = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      const tag = "host-" + slug(d);
       if (d && d !== "bc.realestate" && !import.meta.env.DEV) await purgeCache({ tags: [tag] });
+      // settings-purge-v2: on bc.realestate clear just this city's pages (Victoria's settings also feed Greater Victoria)
+      if (d === "bc.realestate" && dr?.city && !import.meta.env.DEV) {
+        const c = slug(dr.city);
+        await purgeCache({ tags: ["city-" + c, ...(c === "victoria" ? ["city-greater-victoria"] : [])] });
+      }
     } catch (e) { console.error("settings cache purge failed", e); }
     const { data: site, error: siteLookupError } = await supabase
       .from("sites")

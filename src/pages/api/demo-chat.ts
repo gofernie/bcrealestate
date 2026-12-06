@@ -35,7 +35,7 @@ async function agentInThread(sb: any, host: string, v: string) {
 }
 
 async function thread(sb: any, siteId: string, host: string, v: string) {
-  const { data } = await sb.from("demo_chat_messages").select("id, created_at, sender, body, site_id").eq("host", host).eq("visitor_id", v).order("id", { ascending: true }).limit(200);
+  const { data } = await sb.from("demo_chat_messages").select("id, created_at, sender, body, site_id, page").eq("host", host).eq("visitor_id", v).order("id", { ascending: true }).limit(200);
   return (data || []).filter((m: any) => !m.site_id || m.site_id === siteId).map(({ site_id, ...m }: any) => m);
 }
 

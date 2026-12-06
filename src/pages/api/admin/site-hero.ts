@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
+import { purgeCache } from "@netlify/functions";
 
 export const prerender = false;
 
@@ -219,6 +220,18 @@ export const POST: APIRoute = async ({ request }) => {
       500
     );
   }
+
+  // hero-purge-v1: cached pages keep the old hero until purged (agent domains: the whole host; bc.realestate: this city only)
+  try {
+    if (!import.meta.env.DEV) {
+      const { data: dr } = await supabase.from("sites").select("domain").eq("id", siteId).maybeSingle();
+      const slugT = (v: any) => String(v || "").trim().toLowerCase().replace(/^www\./, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      const d = String(dr?.domain || "").trim().toLowerCase().replace(/^www\./, "");
+      const c = slugT(marketCity);
+      const tags = d && d !== "bc.realestate" ? ["host-" + slugT(d)] : c ? ["city-" + c, ...(c === "victoria" ? ["city-greater-victoria"] : [])] : [];
+      if (tags.length) await purgeCache({ tags });
+    }
+  } catch (e) { console.error("hero cache purge failed", e); }
 
   return json({
     ok: true,

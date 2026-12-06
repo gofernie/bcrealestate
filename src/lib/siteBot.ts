@@ -58,6 +58,21 @@ function findTax(raw: any): any {
   return hit;
 }
 
+// listing-tax-v2: property tax straight from Repliers (2.5s max) for listings whose stored copy doesn't have it yet
+async function liveTax(mls: string): Promise<any> {
+  const key = env("REPLIERS_API_KEY"); if (!key || !mls) return null;
+  const base = env("REPLIERS_BASE_URL") || "https://api.repliers.io";
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2500);
+  try {
+    const r = await fetch(`${base}/listings?mlsNumber=${encodeURIComponent(mls)}&fields=mlsNumber,taxes&listings=true`, { headers: { "REPLIERS-API-KEY": key }, signal: ctl.signal });
+    if (!r.ok) return null;
+    const j: any = await r.json();
+    const withTax = (j?.listings || []).map((l: any) => l?.taxes).filter((x: any) => Number(x?.annualAmount) > 0);
+    const best = withTax.find((x: any) => x.assessmentYear) || withTax[0];
+    return best ? { annual: money(best.annualAmount), year: best.assessmentYear || null } : null;
+  } finally { clearTimeout(t); }
+}
+
 async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any> {
   if (name === "search_listings") {
     let q = sb.from("listing_rows").select(COLS).eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000);
@@ -102,9 +117,12 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
     const whole = (a: string) => { const t = String(a || "").toLowerCase().split(/[^a-z0-9]+/); return nums.every((n) => t.includes(n.toLowerCase())); };
     const r = (data || []).find((x: any) => whole(x.address)) || data?.[0]; if (!r) return { error: "Not found on this site." };
     const raw = r.raw || {};
+    // listing-tax-v2: not stored yet (the listing refresh adds it over time)? ask Repliers for just the tax, quickly
+    let tax = findTax(raw);
+    if (!tax) tax = await liveTax(String(r.mls_number || "")).catch(() => null);
     return { ...brief(r), status: r.status === "A" ? "for sale" : "not currently for sale", year_built: r.year_built, lot: r.lot_size_acres ? r.lot_size_acres + " acres" : r.lot_size_sqft ? r.lot_size_sqft + " sq ft" : null,
       building: r.building_name || null, waterfront: !!r.waterfront, listed: r.listed_at ? String(r.listed_at).slice(0, 10) : null,
-      taxes: findTax(raw), strata_fees: raw?.condominium?.fees || null, open_house: raw?.openHouse || null,
+      taxes: tax, strata_fees: raw?.condominium?.fees || null, open_house: raw?.openHouse || null,
       details: JSON.stringify(raw?.details || {}).slice(0, 1500), description: String(r.description || "").slice(0, 1500) };
   }
   if (name === "market_snapshot") {
@@ -195,7 +213,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
   return { error: "Unknown tool" };
 }
 
-export async function botReply(sb: any, o: { site: any; history: { sender: string; body: string }[]; page: string; origin: string; asAgent?: boolean; agentOnline?: boolean }): Promise<string | null> {
+export async function botReply(sb: any, o: { site: any; history: { sender: string; body: string; page?: string }[]; page: string; origin: string; asAgent?: boolean; agentOnline?: boolean }): Promise<string | null> {
   const key = env("ANTHROPIC_API_KEY"); if (!key) return null;
   const city = (String(o.page || "").split("/")[1] || "nanaimo").toLowerCase().replace(/[^a-z-]/g, "") || "nanaimo";
   const agent = o.site.name === "us" ? "the agent" : o.site.name;
@@ -211,6 +229,7 @@ Rules:
 - Never say you sent, saved or did something unless the tool result for it says ok. Things already done in earlier replies are marked "(Already done in this reply, confirmed: ...)": they really happened, so never correct or redo them unless the visitor asks again.
 - For how the market has changed over time (since a year, rising or falling), use market_history. Give the % change and a couple of yearly figures in a sentence or two, mention the current year is partial, and link the market page from the tool, e.g. [Fernie market data](/fernie/market-intelligence). Report the numbers only; whether it's a good time to buy or sell is for the agent.
 - If the page address has ?mls=<number> or /listing/<number>, the visitor is looking at that home: "this home", "it" and "this one" mean it, so call get_listing with that MLS number before answering. For a showing request, collect their name and an email or phone and use request_follow_up with the home in the question.
+- Visitors look at several homes in one chat. Each of their messages is marked [viewing listing X]; "this home" always means the listing in their latest message. Just answer about that home; never apologize for or correct what you said about other homes earlier.
 - Asking prices under $10,000 are data errors; ignore them.
 - For "show me more", call search_listings again with the next offset. For "which areas", use area_breakdown and list each area with its count and price range.
 - After showing homes, offer once to send the list to their email or phone so they have it (and ${agent} can help). If they give one, call send_list with those MLS numbers, then confirm.
@@ -227,7 +246,10 @@ You are drafting a reply that ${agent} will review and send personally, so write
   for (const m of o.history.slice(-16)) {
     const role = m.sender === "agent" ? "user" : "assistant";
     const body = String(m.body || "").replace(/\n?⟦done: ([^⟧]*)⟧/g, "\n(Already done in this reply, confirmed: $1. Don't redo it or say otherwise.)");
-    const text = m.sender === "chris" ? `(${agent} replied personally:) ${body}` : body;
+    // bot-thread-v1: mark which listing the visitor was looking at when they wrote each message
+    const onListing = m.sender === "agent" ? (String(m.page || "").match(/[?&]mls=([A-Za-z0-9]+)|\/listing\/([A-Za-z0-9]+)/) || []) : [];
+    const lid = onListing[1] || onListing[2];
+    const text = m.sender === "chris" ? `(${agent} replied personally:) ${body}` : (lid ? `[viewing listing ${lid}] ${body}` : body);
     if (messages.length && messages[messages.length - 1].role === role) messages[messages.length - 1].content += "\n" + text;
     else messages.push({ role, content: text });
   }
