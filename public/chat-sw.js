@@ -4,8 +4,8 @@ self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim(
 self.addEventListener("push", function (e) {
   var d = {}; try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data && e.data.text() }; }
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
-    // the chat is open and on screen: it already beeps, so no alert
-    if (list.some(function (c) { return c.visibilityState === "visible" && /\/admin\/chat/.test(c.url); })) return;
+    // the chat is open and on screen: it already beeps, so no alert (test alerts always show)
+    if (d.tag !== "test" && list.some(function (c) { return c.visibilityState === "visible" && /\/admin\/chat/.test(c.url); })) return;
     return self.registration.showNotification(d.title || "New chat", {
       body: d.body || "", tag: d.tag || "chat", renotify: true,
       icon: "/chat-icons/icon-192.png", badge: "/chat-icons/icon-192.png", data: { url: d.url || "/admin/chat" }
