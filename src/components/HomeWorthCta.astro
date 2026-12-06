@@ -1,0 +1,188 @@
+---
+// home-worth-v1: "What's my home worth?" CTA + modal. Talks to /api/home-worth (no AI).
+interface Props { city: string; cityName?: string }
+const { city, cityName = "" } = Astro.props;
+const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+---
+<section class="hw-cta" data-hw-city={city}>
+  <div class="hw-cta__text">
+    <p class="hw-kick">Thinking of selling?</p>
+    <h2>What's your home worth?</h2>
+    <p>An instant estimate from recent {label} sales, adjusted for the updates you've made. No obligation.</p>
+  </div>
+  <button type="button" class="hw-btn" data-hw-open>Get my estimate →</button>
+</section>
+
+<dialog class="hw-modal" data-hw-modal aria-label="Home value estimate">
+  <button type="button" class="hw-x" data-hw-close aria-label="Close">×</button>
+  <div class="hw-body" data-hw-body></div>
+</dialog>
+
+<style is:global>
+  .hw-cta { display:flex; align-items:center; justify-content:space-between; gap:20px; flex-wrap:wrap; margin:0 0 48px; padding:26px 28px; border-radius:16px; background:color-mix(in srgb, var(--accent,#2f6f73) 9%, white); border:1px solid color-mix(in srgb, var(--accent,#2f6f73) 22%, white); }
+  .hw-cta h2 { margin:2px 0 6px; font-size:1.6rem; }
+  .hw-cta p { margin:0; color:#5d6868; max-width:560px; }
+  .hw-kick { font-size:.75rem !important; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--accent,#2f6f73) !important; }
+  .hw-btn { border:0; border-radius:10px; background:var(--accent,#2f6f73); color:#fff; font:inherit; font-weight:700; padding:13px 20px; cursor:pointer; }
+  .hw-btn[disabled] { opacity:.6; cursor:wait; }
+  .hw-link { background:none; border:0; color:var(--accent,#2f6f73); font:inherit; font-weight:600; cursor:pointer; padding:0; text-decoration:underline; }
+  .hw-modal { width:min(560px,94vw); max-height:90vh; border:0; border-radius:16px; padding:0; box-shadow:0 20px 60px rgba(0,0,0,.25); color:#1f2a2a; }
+  .hw-modal::backdrop { background:rgba(20,30,30,.45); }
+  .hw-body { padding:28px 26px 24px; }
+  .hw-x { position:absolute; top:10px; right:12px; border:0; background:none; font-size:26px; line-height:1; cursor:pointer; color:#6b7676; }
+  .hw-body h3 { margin:0 0 6px; font-size:1.35rem; }
+  .hw-body .hw-sub { margin:0 0 16px; color:#5d6868; font-size:.95rem; }
+  .hw-body label { display:block; font-size:.85rem; font-weight:600; margin:0 0 12px; }
+  .hw-body input[type=text], .hw-body input[type=email], .hw-body input[type=tel], .hw-body input[type=number], .hw-body select, .hw-body textarea { display:block; width:100%; box-sizing:border-box; margin-top:4px; padding:10px 12px; border:1px solid #cfd6d4; border-radius:8px; font:inherit; font-size:16px; background:#fff; }
+  .hw-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+  .hw-sug { position:relative; }
+  .hw-sug ul { position:absolute; left:0; right:0; top:100%; z-index:5; margin:2px 0 0; padding:4px 0; list-style:none; background:#fff; border:1px solid #cfd6d4; border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.12); max-height:240px; overflow:auto; }
+  .hw-sug li { padding:8px 12px; cursor:pointer; font-size:.92rem; }
+  .hw-sug li:hover, .hw-sug li.on { background:color-mix(in srgb, var(--accent,#2f6f73) 10%, white); }
+  .hw-sug li small { color:#6b7676; margin-left:6px; }
+  .hw-checks { display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; margin:0 0 14px; }
+  .hw-checks label, .hw-radios label { display:flex; gap:8px; align-items:center; font-weight:500; margin:0; font-size:.92rem; }
+  .hw-radios { display:flex; flex-wrap:wrap; gap:8px 16px; margin:4px 0 14px; }
+  .hw-q { font-size:.85rem; font-weight:700; margin:0 0 6px; }
+  .hw-err { color:#a3361f; font-size:.9rem; margin:0 0 10px; }
+  .hw-val { text-align:center; padding:6px 0 14px; }
+  .hw-val strong { display:block; font-size:2.4rem; color:var(--accent,#2f6f73); line-height:1.1; }
+  .hw-val span { color:#5d6868; font-size:.92rem; }
+  .hw-comps { display:grid; gap:8px; margin:0 0 18px; }
+  .hw-comp { padding:10px 12px; border:1px solid #e3e7e6; border-radius:10px; font-size:.9rem; }
+  .hw-comp b { display:block; }
+  .hw-comp span { color:#6b7676; }
+  .hw-gate { padding:16px; border-radius:12px; background:color-mix(in srgb, var(--accent,#2f6f73) 7%, white); }
+  .hw-fine { font-size:.78rem; color:#6b7676; margin:12px 0 0; }
+  .hw-row { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-top:6px; }
+  @media (max-width:520px) { .hw-grid, .hw-checks { grid-template-columns:1fr; } .hw-cta { padding:22px 20px; } }
+</style>
+
+<script is:inline>
+(function () {
+  function init() {
+    document.querySelectorAll("[data-hw-city]").forEach(function (cta) {
+      if (cta.dataset.hwBound) return; cta.dataset.hwBound = "1";
+      var city = cta.getAttribute("data-hw-city");
+      var dlg = cta.nextElementSibling; while (dlg && !dlg.matches("[data-hw-modal]")) dlg = dlg.nextElementSibling;
+      if (!dlg) return;
+      var body = dlg.querySelector("[data-hw-body]");
+      var st = { home: null, mls: "", address: "", opts: null, est: null, inputs: {} };
+      var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+      var money = function (v) { return "$" + Math.round(Number(v) || 0).toLocaleString("en-CA"); };
+      var mon = function (m) { return m ? new Date(m + "-15T12:00:00").toLocaleDateString("en-CA", { month: "long", year: "numeric" }) : ""; };
+      var api = function (q) { return fetch("/api/home-worth?city=" + encodeURIComponent(city) + "&" + q).then(function (r) { return r.json(); }); };
+      var track = function (ev) { try { window.fathom && window.fathom.trackEvent && window.fathom.trackEvent(ev); } catch (e) {} };
+
+      cta.querySelector("[data-hw-open]").addEventListener("click", function () { stepAddress(); dlg.showModal(); track("home worth open"); });
+      dlg.querySelector("[data-hw-close]").addEventListener("click", function () { dlg.close(); });
+      dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+
+      function stepAddress(err) {
+        body.innerHTML = '<h3>What’s your home worth?</h3><p class="hw-sub">Start with your address.</p>' + (err ? '<p class="hw-err">' + esc(err) + "</p>" : "") +
+          '<div class="hw-sug"><label>Address<input type="text" data-a autocomplete="off" placeholder="e.g. 123 Hammond Bay Rd" value="' + esc(st.address) + '" /></label><ul data-s hidden></ul></div>' +
+          '<button type="button" class="hw-btn" data-go>Continue →</button>';
+        var inp = body.querySelector("[data-a]"), ul = body.querySelector("[data-s]"), t = null;
+        inp.focus();
+        inp.addEventListener("input", function () {
+          st.mls = ""; st.address = inp.value; clearTimeout(t);
+          if (inp.value.trim().length < 3) { ul.hidden = true; return; }
+          t = setTimeout(function () { api("suggest=" + encodeURIComponent(inp.value.trim())).then(function (j) {
+            var items = (j.items || []).slice(0, 6);
+            ul.innerHTML = items.map(function (x, i) { return '<li data-i="' + i + '">' + esc(x.address) + (x.area ? "<small>" + esc(x.area) + "</small>" : "") + "</li>"; }).join("");
+            ul.hidden = !items.length;
+            ul.querySelectorAll("li").forEach(function (li) { li.onclick = function () { var x = items[+li.dataset.i]; inp.value = x.address; st.address = x.address; st.mls = x.mls || ""; ul.hidden = true; lookup(); }; });
+          }); }, 250);
+        });
+        inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); ul.hidden = true; lookup(); } });
+        body.querySelector("[data-go]").onclick = lookup;
+      }
+
+      function lookup() {
+        st.address = (body.querySelector("[data-a]") || {}).value || st.address;
+        if (!st.address.trim()) return;
+        var b = body.querySelector("[data-go]"); if (b) { b.disabled = true; b.textContent = "Looking it up…"; }
+        api((st.mls ? "mls=" + encodeURIComponent(st.mls) + "&" : "") + "address=" + encodeURIComponent(st.address.trim())).then(function (j) {
+          st.opts = { updates: j.updates || {}, ratings: j.ratings || {} };
+          if (j.matches && j.matches.length) return stepPick(j.matches);
+          if (j.error) return stepAddress(j.error);
+          st.home = j.home || null; stepDetails();
+        }).catch(function () { stepAddress("Couldn’t look that up. Try again."); });
+      }
+
+      function stepPick(matches) {
+        body.innerHTML = "<h3>Which one is yours?</h3><div class=\"hw-comps\">" + matches.map(function (m, i) { return '<button type="button" class="hw-comp" style="text-align:left;background:#fff;cursor:pointer" data-i="' + i + '"><b>' + esc(m.address || "") + "</b><span>" + esc([m.area, m.type].filter(Boolean).join(" · ")) + "</span></button>"; }).join("") + "</div>";
+        body.querySelectorAll("[data-i]").forEach(function (b) { b.onclick = function () { var m = matches[+b.dataset.i]; st.mls = m.mls || ""; st.address = m.address || st.address; lookup(); }; });
+      }
+
+      function stepDetails() {
+        var h = st.home || {};
+        var types = [["house", "House"], ["townhouse", "Townhouse"], ["condo", "Condo / apartment"], ["mobile", "Mobile / manufactured"]];
+        var fam = h.family || "house";
+        body.innerHTML = "<h3>" + esc((h.address || st.address).split(",")[0]) + "</h3><p class=\"hw-sub\">" + (st.home ? "Here’s what the records show. Fix anything that’s changed." : "We don’t have this one on file, so tell us a bit about it.") + "</p>" +
+          '<label>Type<select data-f="type">' + types.map(function (t) { return '<option value="' + t[0] + '"' + (t[0] === fam ? " selected" : "") + ">" + t[1] + "</option>"; }).join("") + "</select></label>" +
+          '<div class="hw-grid"><label>Finished sq ft<input type="number" inputmode="numeric" data-f="sqft" value="' + esc(h.sqft || "") + '" /></label><label>Year built<input type="number" inputmode="numeric" data-f="year" value="' + esc(h.year || "") + '" /></label>' +
+          '<label>Bedrooms<input type="number" inputmode="numeric" data-f="beds" value="' + esc(h.beds || "") + '" /></label><label>Bathrooms<input type="number" inputmode="decimal" step="0.5" data-f="baths" value="' + esc(h.baths || "") + '" /></label></div>' +
+          (h.lastSoldMonth ? '<p class="hw-sub" style="margin:0 0 14px">Last sold <strong>' + esc(mon(h.lastSoldMonth)) + "</strong>. If that’s when you bought it, the next step asks what you’ve done since.</p>"
+            : '<label>Year you bought it<input type="number" inputmode="numeric" data-f="boughtYear" placeholder="e.g. 2017" /></label>') +
+          '<p class="hw-err" data-e hidden></p><div class="hw-row"><button type="button" class="hw-link" data-back>← Address</button><button type="button" class="hw-btn" data-go>Next →</button></div>';
+        body.querySelector("[data-back]").onclick = function () { stepAddress(); };
+        body.querySelector("[data-go]").onclick = function () {
+          body.querySelectorAll("[data-f]").forEach(function (i) { st.inputs[i.dataset.f] = i.value; });
+          var e = body.querySelector("[data-e]");
+          if (!Number(st.inputs.sqft)) { e.textContent = "Add the finished square footage (a close guess is fine)."; e.hidden = false; return; }
+          var b = this; b.disabled = true; b.textContent = "Working it out\u2026";
+          post({}).then(function (j) {
+            b.disabled = false; b.textContent = "See my estimate \u2192";
+            if (j.error) { if (j.error === "fewComps") return stepResult(null); e.textContent = j.message || j.error; e.hidden = false; return; }
+            st.est = j; track("home worth estimate"); stepResult(j);
+          }).catch(function () { b.disabled = false; b.textContent = "See my estimate \u2192"; });
+        };
+      }
+
+      function post(extra) {
+        var p = Object.assign({ city: city, mls: st.mls, address: st.address }, st.inputs, extra);
+        return fetch("/api/home-worth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p) }).then(function (r) { return r.json(); });
+      }
+
+      function stepResult(j) {
+        var street = esc(st.address.split(",")[0]);
+        var u = st.opts.updates || {}, rt = st.opts.ratings || {};
+        var h = st.home || {}, yr = h.lastSoldMonth ? h.lastSoldMonth.slice(0, 4) : st.inputs.boughtYear || "";
+        var top = j ? '<div class="hw-val"><span>Estimated value of ' + street + "</span><strong>" + money(j.value) + "</strong><span>Most similar homes: " + money(j.lo) + " \u2013 " + money(j.hi) + "</span></div>" +
+          '<p class="hw-q">Recent sales it\u2019s based on</p><div class="hw-comps">' + (j.comps || []).map(function (c) {
+            return '<div class="hw-comp"><b>' + esc(c.address) + "</b><span>" + esc(["Sold " + mon(c.soldMonth), c.soldPrice ? money(c.soldPrice) : "", c.beds ? c.beds + " bd" : "", c.sqft ? Number(c.sqft).toLocaleString("en-CA") + " sq ft" : "", c.year ? "built " + c.year : "", c.distKm != null ? c.distKm + " km away" : c.area].filter(Boolean).join(" \u00b7 ")) + "</span></div>";
+          }).join("") + "</div>" +
+          '<p class="hw-fine" style="margin:-6px 0 16px">This is straight from recent sales. It can\u2019t see renovations or condition.</p>'
+          : "<h3>We\u2019ll need a closer look</h3><p class=\"hw-sub\">There aren\u2019t enough recent sales close to " + street + " for a reliable instant number. Tell us a bit more and we\u2019ll prepare one by hand.</p>";
+        body.innerHTML = top + '<div class="hw-gate" data-g>' +
+          '<p class="hw-q" style="font-size:1rem;margin-bottom:4px">Done anything since you bought' + (yr ? " in " + esc(yr) : "") + "?</p>" +
+          '<p class="hw-sub" style="margin:0 0 12px">Tell me what you\u2019ve changed and I\u2019ll check it against your home\u2019s previous listing history (the photos and description from when it last sold), then send you a refined number with the full report.</p>' +
+          '<div class="hw-checks">' + Object.keys(u).map(function (k) { return '<label><input type="checkbox" value="' + k + '" data-u /> ' + esc(u[k].label) + "</label>"; }).join("") + "</div>" +
+          '<p class="hw-q">How would you describe it today?</p><div class="hw-radios">' + Object.keys(rt).map(function (k, i) { return '<label><input type="radio" name="hw-r-' + city + '" value="' + k + '"' + (i === 0 ? " checked" : "") + " /> " + esc(rt[k].label) + "</label>"; }).join("") + "</div>" +
+          '<label>Anything else? <span style="font-weight:400;color:#6b7676">(optional)</span><textarea rows="2" data-n placeholder="e.g. finished the basement, new hot water tank"></textarea></label>' +
+          '<div class="hw-grid"><label>Name<input type="text" data-c="name" autocomplete="name" /></label><label>Email<input type="email" data-c="email" autocomplete="email" required /></label></div>' +
+          '<label>Phone <span style="font-weight:400;color:#6b7676">(optional)</span><input type="tel" data-c="phone" autocomplete="tel" /></label>' +
+          '<p class="hw-err" data-e hidden></p><button type="button" class="hw-btn" data-go style="width:100%">Send me the refined number</button></div>' +
+          '<p class="hw-fine">An estimate from recent sales, not an appraisal.</p>';
+        body.querySelector("[data-go]").onclick = function () {
+          var c = {}; body.querySelectorAll("[data-c]").forEach(function (i) { c[i.dataset.c] = i.value.trim(); });
+          c.updates = Array.prototype.map.call(body.querySelectorAll("[data-u]:checked"), function (x) { return x.value; });
+          var rr = body.querySelector("input[type=radio]:checked"); c.rating = rr ? rr.value : "";
+          c.notes = body.querySelector("[data-n]").value;
+          var e = body.querySelector("[data-e]");
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email || "")) { e.textContent = "Add your email so I can send it."; e.hidden = false; return; }
+          var b = this; b.disabled = true; b.textContent = "Sending\u2026";
+          post(c).then(function (r) {
+            if (r.error) { b.disabled = false; b.textContent = "Send me the refined number"; e.textContent = r.message || r.error; e.hidden = false; return; }
+            track("home worth report");
+            body.querySelector("[data-g]").innerHTML = '<p class="hw-q" style="margin:0">Got it \u2713</p><p class="hw-sub" style="margin:4px 0 0">Your refined number and full report are on their way to ' + esc(c.email) + ". I\u2019ll look over your home\u2019s history and be in touch if anything changes it.</p>";
+          }).catch(function () { b.disabled = false; b.textContent = "Send me the refined number"; });
+        };
+      }
+    });
+  }
+  init();
+  document.addEventListener("astro:page-load", init);
+})();
+</script>

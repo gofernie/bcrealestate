@@ -56,12 +56,29 @@ function km(aLat: number, aLng: number, bLat: number, bLng: number) {
 }
 // cma-img-v1: VIREB photos are stored as relative paths on the Repliers CDN
 export const imgUrl = (v: any, size = "medium") => { const s = str(v); if (!s) return null; if (/^https?:\/\//i.test(s)) return s; return `https://cdn.repliers.io/${s.replace(/^\/+/, "")}?class=${size}`; };
+/** cma-fe-v3: Xposure (AIR board) photos are numbered .L01, .L02 ...; return the ones that exist. */
+export function xposureCandidates(photoKey: any, max = 30): string[] {
+  const k = str(photoKey).toUpperCase(); if (!/^[0-9A-F]{8}$/.test(k)) return [];
+  const base = `https://images.realtyserver.com/photo_server.php?btnSubmit=GetPhoto&board=air&name=${k}.L`;
+  return Array.from({ length: max }, (_, i) => `${base}${String(i + 1).padStart(2, "0")}&hi_res=true`);
+}
+export async function xposurePhotos(photoKey: any, max = 30): Promise<string[]> {
+  const cand = xposureCandidates(photoKey, max); if (!cand.length) return [];
+  const ok = await Promise.all(cand.map((u) => fetch(u, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(8000) })
+    .then(async (r) => { // cma-fe-v3: a missing photo comes back as 200 image/jpeg with 0 bytes
+      if (!r.ok || !/^image\//.test(r.headers.get("content-type") || "")) { try { r.body?.cancel(); } catch {} return null; }
+      const len = Number(r.headers.get("content-length") || "");
+      if (Number.isFinite(len) && r.headers.get("content-length") != null) { try { r.body?.cancel(); } catch {} return len > 1000 ? u : null; }
+      const b = await r.arrayBuffer(); return b.byteLength > 1000 ? u : null;
+    }).catch(() => null)));
+  return ok.filter(Boolean) as string[];
+}
 const lotOf = (r: any) => num(r?.lot_size_sqft) ?? (num(r?.lot_size_acres) ? Number(r.lot_size_acres) * 43560 : null);
 
 // cma-history-v1: 17 years of VIREB sold data (Matrix "cma sold" exports, table cma_sales) for Nanaimo + Lantzville.
 // Used for the subject's full sale history, filling in missing home details, and long-range "value since".
 // cma-pq-v1: cma_sales now holds two VIREB areas, told apart by the Sub Area prefix ("Na ..." Nanaimo, "PQ ..." Parksville-Qualicum).
-const NA = { prefix: "Na", label: "Nanaimo", first: "2009-01" }, PQ = { prefix: "PQ", label: "Parksville-Qualicum", first: "2010-01" }, FE = { prefix: "Fe", label: "Fernie", first: "2016-01" }; // cma-fe-v1
+const NA = { prefix: "Na", label: "Nanaimo", first: "2009-01" }, PQ = { prefix: "PQ", label: "Parksville-Qualicum", first: "2010-01" }, FE = { prefix: "Fe", label: "Fernie", first: "1989-01" }; // cma-fe-v1
 const CMA_REGIONS: Record<string, typeof NA> = {
   nanaimo: NA, lantzville: NA, cassidy: NA,
   parksville: PQ, "qualicum beach": PQ, "nanoose bay": PQ, "french creek": PQ, bowser: PQ, "deep bay": PQ, "qualicum bay": PQ,
@@ -86,7 +103,7 @@ async function cmaSalesFor(address: any, city: string): Promise<any[]> {
   const p = addrParts(address), reg = cmaRegion(city); if (!p || !reg) return [];
   const word = p.street.split(" ").find((w) => /^[A-Z]{2,}$/.test(w)) || p.street.split(" ")[0];
   const { data, error } = await db().from("cma_sales")
-    .select("mls_no, address, unit_number, street_number, property_sub_type, sub_area, date_sold, price_sold, price_list, days_on_market, fin_sqft_total, beds, baths, year_built, lot_size_sqft, assessed_value, assessed_year")
+    .select("mls_no, address, unit_number, street_number, property_sub_type, sub_area, date_sold, price_sold, price_list, days_on_market, fin_sqft_total, beds, baths, year_built, lot_size_sqft, assessed_value, assessed_year, lat, lng, image_url") /* cma-fe-v2: lat, lng; cma-fe-v3: image_url */
     .ilike("address", `%${p.num} ${word}%`).ilike("sub_area", `${reg.prefix} %`).order("date_sold", { ascending: false }).limit(60);
   if (error) { console.error("cma_sales lookup failed:", error.message); return []; }
   const u = p.unit.replace(/^0+/, "");
@@ -287,8 +304,8 @@ async function findSubjectRaw(city: string, q: { mls?: string; address?: string 
   // cma-history-v1: sold before the feed cache started? cma_sales goes back to 2009 (Nanaimo).
   if (hasCmaSales(city)) {
     const hit = (await cmaSalesFor(addr, city))[0];
-    if (hit) return { subject: { address: cleanAddr(hit.address), type: hit.property_sub_type, family: familyOf(hit.property_sub_type),
-      area: nearby?.area || null, lat: nearby?.lat || null, lng: nearby?.lng || null,
+    if (hit) return { subject: { address: cleanAddr(hit.address), mls: hit.image_url ? str(hit.mls_no) : undefined, image: imgUrl(hit.image_url, "medium"), /* cma-fe-v3: Xposure photo + viewer */ type: hit.property_sub_type, family: familyOf(hit.property_sub_type),
+      area: nearby?.area || str(hit.sub_area).replace(/^\S+\s/, "") || null, lat: nearby?.lat || num(hit.lat) || null, lng: nearby?.lng || num(hit.lng) || null, // cma-fe-v2
       sqft: num(hit.fin_sqft_total), beds: num(hit.beds), baths: num(hit.baths), year: num(hit.year_built), lot: num(hit.lot_size_sqft), status: "sold" } as Subject, matches: [] };
   }
   return { subject: null, matches: [], nearby, error: nearby
@@ -367,6 +384,18 @@ async function buildContext(city: string, fam: Family, cutoff = "") {
   const raw = await soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft, address, image_url").catch(() => soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft, address")).catch(() => soldQuery(BASE + ", beds, baths, year_built, lot_size_sqft")).catch(() => soldQuery(BASE));
   const famMatch = (t: any) => { const f = familyOf(t); return f === fam || (fam === "condo" && f === "townhouse") || (fam === "townhouse" && f === "condo"); };
   let pool = raw.filter((r) => num(r.sold_price) && r.sold_date && famMatch(r.normalized_type) && !JUNK_TYPE.test(str(r.normalized_type)) && !JUNK_DESC.test(str(r.description).slice(0, 160)));
+  // cma-fe-v2: the feed has no solds for this city (Fernie is on another board)? use the Xposure/Matrix history in cma_sales
+  const reg0 = cmaRegion(city);
+  if (reg0 && raw.length < 20) {
+    const cs: any[] = await pageAll((a, b) => sb.from("cma_sales")
+      .select("mls_no, address, property_sub_type, sub_area, fin_sqft_total, beds, baths, year_built, lot_size_sqft, price_list, price_sold, date_sold, days_on_market, lat, lng, image_url, public_remarks") /* cma-fe-v3 */
+      .ilike("sub_area", `${reg0.prefix} %`).gte("date_sold", since).order("date_sold", { ascending: false }).range(a, b)).catch((e: any) => { console.error("cma_sales pool failed:", e?.message || e); return []; });
+    pool = pool.concat(cs.map((r: any) => ({
+      mls_number: r.mls_no, normalized_type: r.property_sub_type, normalized_area: str(r.sub_area).slice(reg0.prefix.length + 1), raw_area: null,
+      sqft: r.fin_sqft_total, lat: r.lat, lng: r.lng, list_price: r.price_list, sold_price: r.price_sold, sold_date: r.date_sold, dom: r.days_on_market,
+      description: str(r.public_remarks), beds: r.beds, baths: r.baths, year_built: r.year_built, lot_size_sqft: r.lot_size_sqft, address: r.address, image_url: r.image_url || null, // cma-fe-v3
+    })).filter((r: any) => num(r.sold_price) && r.sold_date && famMatch(r.normalized_type)));
+  }
 
   // 2. Enrich with the listing record (beds, year, lot, waterfront, address)
   const extra = new Map<string, any>();
@@ -595,15 +624,24 @@ export async function runCma(city: string, s: Subject, opts: { asOf?: string; sk
   if (opts.skipActives) return { subject: s, criteria: STEPS[step].label, widened: step > 0, poolSize: pool.length, index: null, rates, comps, actives: [], activeCount: 0, areas: [], confidence };
   const keys = [city, city.replace(/-/g, " ")];
   const actRaw = await pageAll((a, b) => sb.from("listing_rows").select(ROW_COLS).eq("status", "A").or(keys.map((k) => `normalized_city.ilike."${k}"`).join(",")).range(a, b));
-  const seenA = new Set<string>();
-  const actives = actRaw.filter((r: any) => {
+  // cma-active-lot-v1: on a big lot (half an acre or more) the land comes first: competition must sit on a similar-sized lot
+  // (a third to 3x the subject's), searched wider (12 km, size +-40%) because acreages sit outside the neighbourhoods.
+  const bigLot = useLot && fam !== "land" && !!s.lot && s.lot >= 21780;
+  const actPass = (lotFirst: boolean) => { const seenA = new Set<string>(); return actRaw.filter((r: any) => {
     const k = str(r.mls_number); if (!k || seenA.has(k) || k === str(s.mls)) return false; seenA.add(k);
     if (!famMatch(r.normalized_type) || !num(r.price)) return false;
-    if (fam !== "land" && s.sqft && (!num(r.sqft) || Math.abs(num(r.sqft)! / s.sqft - 1) > 0.25)) return false;
+    if (lotFirst) { const l = lotOf(r); if (!l || l < s.lot! / 3 || l > s.lot! * 3) return false; }
+    if (fam !== "land" && s.sqft && (!num(r.sqft) || Math.abs(num(r.sqft)! / s.sqft - 1) > (lotFirst ? 0.4 : 0.25))) return false;
+    if (lotFirst) return !(s.lat && s.lng && num(r.lat) && Number(r.lng)) || km(s.lat, s.lng, Number(r.lat), Number(r.lng)) <= 12;
     if (s.lat && s.lng && num(r.lat) && Number(r.lng)) return km(s.lat, s.lng, Number(r.lat), Number(r.lng)) <= 3 || (!!s.area && areaKey(r.normalized_area || r.area) === areaKey(s.area));
     return !s.area || areaKey(r.normalized_area || r.area) === areaKey(s.area);
-  }).map((r: any) => ({ mls: r.mls_number, address: cleanAddr(r.address), area: r.normalized_area || r.area, price: num(r.price), sqft: num(r.sqft), beds: num(r.beds), year: num(r.year_built), listedAt: r.listed_at, image: imgUrl(r.image_url, "small"), lat: num(r.lat), lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null }))
-    .sort((a: any, b: any) => (a.price || 0) - (b.price || 0))
+  }); };
+  let actSel = bigLot ? actPass(true) : [];
+  const lotFirst = actSel.length >= 2;
+  if (!lotFirst) actSel = actPass(false);
+  const actives = actSel.map((r: any) => ({ mls: r.mls_number, address: cleanAddr(r.address), area: r.normalized_area || r.area, price: num(r.price), sqft: num(r.sqft), beds: num(r.beds), year: num(r.year_built), listedAt: r.listed_at, image: imgUrl(r.image_url, "small"), lot: lotOf(r), lat: num(r.lat), lng: Number.isFinite(Number(r.lng)) && Number(r.lng) !== 0 ? Number(r.lng) : null }))
+    // cma-active-lot-v1: big lot -> closest lot size first; otherwise by price
+    .sort((a: any, b: any) => bigLot && !lotFirst ? Math.abs(Math.log((a.lot || 1) / s.lot!)) - Math.abs(Math.log((b.lot || 1) / s.lot!)) : (a.price || 0) - (b.price || 0))
     // cma-active-band-v1: competition = similar homes at a similar price (60%-150% of the comps' middle), so a $610K home on its own land doesn't sit next to a $300K park mobile
     .filter((a: any) => {
       const adj = (comps || []).map((c: any) => Number(c.adjusted) || 0).filter((v: number) => v > 0).sort((x: number, y: number) => x - y);
@@ -845,8 +883,14 @@ export async function suggestAddresses(city: string, q: string) {
     seen.add(k); seen.add(m); out.push(o);
   };
   const inGroup = (c: any) => group.includes(areaKey(c));
-  for (const r of (lr || []).sort((a: any, b: any) => Number(inGroup(b.normalized_city) || inGroup(b.city)) - Number(inGroup(a.normalized_city) || inGroup(a.city))))
-    add({ address: cleanAddr(r.address), mls: r.mls_number, area: r.normalized_area || r.area, city: r.city, status: r.status === "A" ? "active" : "listed before" });
+  // cma-fe-v2: this city's listings first, then its cma_sales history (the only sold data for Fernie), then everything else
+  const reg = cmaRegion(city);
+  const cs: any[] = reg ? await sb.from("cma_sales").select("address, mls_no, sub_area, city, date_sold").ilike("address", pattern).ilike("sub_area", `${reg.prefix} %`).order("date_sold", { ascending: false }).limit(10).then((r: any) => r.data || [], () => []) : [];
+  const lrRow = (r: any) => add({ address: cleanAddr(r.address), mls: r.mls_number, area: r.normalized_area || r.area, city: r.city, status: r.status === "A" ? "active" : "listed before" });
+  const lrIn = (lr || []).filter((r: any) => inGroup(r.normalized_city) || inGroup(r.city)), lrOut = (lr || []).filter((r: any) => !(inGroup(r.normalized_city) || inGroup(r.city)));
+  lrIn.forEach(lrRow);
+  for (const r of cs) add({ address: cleanAddr(r.address), mls: r.mls_no, byAddress: true, area: str(r.sub_area).replace(/^\S+\s/, ""), city: r.city, status: `sold ${String(r.date_sold || "").slice(0, 7)}` });
+  lrOut.forEach(lrRow);
   for (const r of sold as any[]) add({ address: cleanAddr(r.address), mls: r.mls_number, area: r.normalized_area || r.raw_area, city: r.city, status: `sold ${String(r.sold_date || "").slice(0, 7)}` });
   return out.slice(0, 8);
 }

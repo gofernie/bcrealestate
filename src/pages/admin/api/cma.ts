@@ -1,7 +1,7 @@
 // cma-v1: agent-only CMA endpoint. /admin/api/* needs a login (middleware admin-api-guard-v1).
 import type { APIRoute } from "astro";
 import { logAi } from "../../../lib/aiLog";
-import { findSubject, runCma, cityAreas, familyOf, valueSince, backtest, imgUrl, blindValue, suggestAddresses, compareMethods, type Subject } from "../../../lib/cma";
+import { xposurePhotos, xposureCandidates, findSubject, runCma, cityAreas, familyOf, valueSince, backtest, imgUrl, blindValue, suggestAddresses, compareMethods, type Subject } from "../../../lib/cma";
 
 export const prerender = false;
 
@@ -35,7 +35,17 @@ export const GET: APIRoute = async ({ url, locals }) => {
       if (!r) { /* sold-photos-v1: sale that never passed through the active feed: use the cached sale and its photos */
         const { data: sl } = await sb.from("sold_listings").select("mls_number, address, images, image_url, description, beds, baths, sqft, year_built, lot_size_sqft, list_price, normalized_area, raw_area, lat, lng, list_date").eq("mls_number", mls).limit(1);
         const x: any = sl?.[0];
-        if (!x) return json({ error: "No listing record for this sale." }, 404);
+        if (!x) { /* cma-fe-v3: Xposure sale (Fernie) kept only in cma_sales */
+          const { data: cs } = await sb.from("cma_sales").select("mls_no, address, photo_key, image_url, public_remarks, beds, baths, fin_sqft_total, year_built, lot_size_sqft, price_list, price_original, sub_area, lat, lng, date_listed, property_sub_type, view, waterfront").eq("mls_no", mls).limit(1);
+          const c: any = cs?.[0];
+          if (!c) return json({ error: "No listing record for this sale." }, 404);
+          let ims: string[] = c.image_url ? [c.image_url] : [];
+          let verify = false; const found = await xposurePhotos(c.photo_key);
+          if (found.length > 1) ims = found; else if (c.photo_key) { ims = xposureCandidates(c.photo_key); verify = true; } // server check failed: let the browser keep the photos that load
+          return json({ mls: c.mls_no, address: c.address, images: ims, description: c.public_remarks || "", beds: c.beds, baths: c.baths, sqft: c.fin_sqft_total, year: c.year_built, lot: c.lot_size_sqft,
+            listPrice: Number(c.price_list) || null, originalPrice: Number(c.price_original) || null, propertyType: c.property_sub_type, area: String(c.sub_area || "").replace(/^\S+\s/, ""),
+            lat: Number(c.lat) || null, lng: Number(c.lng) || null, listedAt: c.date_listed || null, view: c.view || null, waterfront: c.waterfront ? "Yes" : null, rooms: [], verify });
+        }
         const ims = (Array.isArray(x.images) ? x.images : x.image_url ? [x.image_url] : []).map((u: any) => imgUrl(u, "large")).filter(Boolean);
         return json({ mls: x.mls_number, address: x.address, images: ims, description: x.description, beds: x.beds, baths: x.baths, sqft: x.sqft, year: x.year_built, lot: x.lot_size_sqft, listPrice: x.list_price, area: x.normalized_area || x.raw_area, lat: Number(x.lat) || null, lng: Number(x.lng) || null, listedAt: x.list_date || null, rooms: [] });
       }

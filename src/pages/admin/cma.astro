@@ -2,7 +2,18 @@
 // cma-v1: agent-only market valuation. Login required (middleware); never linked publicly, noindex.
 import AdminTopNav from "../../components/AdminTopNav.astro";
 export const prerender = false;
-const city = (Astro.url.searchParams.get("city") || "nanaimo").toLowerCase();
+// cma-fe-v2: default to the current site's own city (fernie.homes -> fernie), not always Nanaimo
+let __siteCity = "";
+if (!Astro.url.searchParams.get("city")) {
+  const __sid = String((Astro.locals as any).adminAccess?.currentSiteId || Astro.url.searchParams.get("site_id") || "");
+  if (__sid) {
+    const { createClient } = await import("@supabase/supabase-js");
+    const __s = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+    const { data: __row } = await __s.from("sites").select("city, primary_city").eq("id", __sid).maybeSingle();
+    __siteCity = String((__row as any)?.city || (__row as any)?.primary_city || "");
+  }
+}
+const city = (Astro.url.searchParams.get("city") || __siteCity || "nanaimo").toLowerCase().trim().replace(/\s+/g, "-");
 const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 // cma-map-v1: same light basemap as the site's listing modal
 const jawgToken = import.meta.env.PUBLIC_JAWG_ACCESS_TOKEN || "";
@@ -607,8 +618,8 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
       var subTitle = [nice(s.type || s.family), nice(s.area), s.mls ? "MLS® " + esc(s.mls) : "Entered by hand"].filter(Boolean).join(" · ");
       if (s.lastSold) subTitle += ' · <span class="subj-sold">Last sold <b>' + money(s.lastSold.price) + "</b> " + prettyDate(s.lastSold.date) + "</span>";
       var html = '<section class="card subjcard">' +
-        (s.image ? '<img class="subj-img' + (s.status === "A" || s.lastSold || s.pending ? ' subj-open" data-subj-open="1" title="Open listing' : "") + '" src="' + esc(s.image) + '" alt="" />' : "") +
-        '<div class="subj-main"><div class="subj-top"><div><p class="subj-kicker">Valuing</p><h2 class="subj-title">' + (s.status === "A" || s.lastSold || s.pending ? '<button type="button" class="subj-link" data-subj-open="1">' + esc(fixCase(s.address) || "MLS® " + s.mls) + ' <span>📷</span></button>' : esc(fixCase(s.address) || (s.mls ? "MLS® " + s.mls : "Home entered by hand"))) + '</h2><p class="subj-sub">' + subTitle + "</p></div>" +
+        (s.image ? '<img class="subj-img' + (s.status === "A" || s.lastSold || s.pending || (s.mls && s.image) ? ' subj-open" data-subj-open="1" title="Open listing' : "") + '" src="' + esc(s.image) + '" alt="" />' : "") +
+        '<div class="subj-main"><div class="subj-top"><div><p class="subj-kicker">Valuing</p><h2 class="subj-title">' + (s.status === "A" || s.lastSold || s.pending || (s.mls && s.image) ? '<button type="button" class="subj-link" data-subj-open="1">' + esc(fixCase(s.address) || "MLS® " + s.mls) + ' <span>📷</span></button>' : esc(fixCase(s.address) || (s.mls ? "MLS® " + s.mls : "Home entered by hand"))) + '</h2><p class="subj-sub">' + subTitle + "</p></div>" +
         '<button class="ghost no-print" id="share" title="Save this CMA as a link you can send">Share link</button> <button class="ghost no-print" id="print">Print</button></div>' +
         '<div class="subj-facts">' + facts + (s.listPrice && s.status === "A" ? '<span class="sf sf-list"><span>Listed at</span><strong>' + money(s.listPrice) + "</strong></span>" : "") + (s.assessed ? '<span class="sf"><span>Assessed' + (s.assessed.year ? " " + s.assessed.year : "") + "</span><strong>" + money(s.assessed.value) + "</strong></span>" : "") + "</div>" + histHtml + "</div></section>";
 
@@ -671,7 +682,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
         } else {
           html += '<section class="card"><h3 class="ct-h">The competition: ' + data.activeCount + " similar active listings" + vt() + '</h3><div class="cmap" id="map-act"></div><div class="ctg">' +
             data.actives.map(function (a) {
-              var facts = [a.sqft ? Math.round(a.sqft).toLocaleString("en-CA") + " sq ft" : "", a.beds ? a.beds + " bd" : "", a.year ? "built " + a.year : ""].filter(Boolean).join(" · ");
+              var facts = [a.sqft ? Math.round(a.sqft).toLocaleString("en-CA") + " sq ft" : "", a.beds ? a.beds + " bd" : "", a.year ? "built " + a.year : "", a.lot && a.lot >= 21780 ? (a.lot / 43560).toFixed(2) + " ac" : ""].filter(Boolean) /* cma-active-lot-v1 */.join(" · ");
               return '<div class="ct"><div class="ct-img" data-act="' + esc(a.mls) + '">' + (a.image ? '<img src="' + esc(a.image) + '" alt="" loading="lazy" />' : '<span class="ct-noimg">No photo</span>') + "</div>" +
                 '<div class="ct-body"><button type="button" class="lst ct-addr" data-act="' + esc(a.mls) + '">' + esc(fixCase(a.address)) + '</button><div class="foot">' + esc(a.area || "") + " · MLS® " + esc(a.mls) + "</div>" +
                 '<div class="ct-row"><div><span>Asking</span><strong>' + money(a.price) + "</strong><em>" + (a.listedAt ? "listed " + prettyDate(a.listedAt) : "") + "</em></div></div>" +
@@ -688,7 +699,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
       out.querySelectorAll("[data-subj-open]").forEach(function (el) { el.onclick = function () {
         var s2 = data.subject, base = { mls: s2.mls, address: s2.address, sqft: s2.sqft, beds: s2.beds, baths: s2.baths, year: s2.year, lot: s2.lot, lat: s2.lat, lng: s2.lng, area: s2.area, type: s2.type };
         if (s2.status === "A" || s2.pending) { base.price = s2.listPrice || (s2.pending && s2.pending.listPrice); openActive(base); } // cma-pending-v1: pending opens like an active, asking price only
-        else { base.soldPrice = s2.lastSold.price; base.soldDate = s2.lastSold.date; pvClear(); openListing("sold", base); }
+        else { var ls = s2.lastSold || ((s2.history || [])[0] ? { price: s2.history[0].price, date: s2.history[0].date } : {}); /* cma-fe-v3 */ base.soldPrice = ls.price; base.soldDate = ls.date; pvClear(); openListing("sold", base); }
       }; });
       out.querySelectorAll("[data-act]").forEach(function (bt) { bt.onclick = function () { var a = data.actives.find(function (x) { return String(x.mls) === bt.getAttribute("data-act"); }); openActive(a); }; });
       out.querySelectorAll("[data-ph]").forEach(function (bt) { bt.onclick = function () { var c = data.comps.find(function (x) { return x.mls === bt.getAttribute("data-ph"); }); openPhotos(c); }; });
@@ -933,6 +944,15 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
         if (kind === "sold") pvBlind(o);
         pv.querySelector(".pv-details").innerHTML = j.error ? pvDetails(kind, o, null) : pvDetails(kind, o, j); pv.querySelector(".pv-rooms").innerHTML = j.error ? "" : pvRooms(j.rooms);
         pvImgs = j.images || [];
+        if (j.verify && pvImgs.length) { /* cma-fe-v3: keep only the Xposure photos that load */
+          var want = pvImgs; pvImgs = []; pv.querySelector(".pv-count").textContent = "Loading photos…";
+          Promise.all(want.map(function (u) { return new Promise(function (res) { var im = new Image(); im.onload = function () { res(u); }; im.onerror = function () { res(null); }; im.src = u; }); })).then(function (list) {
+            if (pvCur.o !== o) return; pvImgs = list.filter(Boolean);
+            pv.querySelector(".pv-thumbs").innerHTML = pvImgs.map(function (u, k) { return '<img loading="lazy" src="' + esc(u) + '" data-k="' + k + '" alt="" />'; }).join("");
+            pv.querySelectorAll(".pv-thumbs img").forEach(function (im) { im.onclick = function () { pvShow(Number(im.getAttribute("data-k"))); }; });
+            if (pvImgs.length) pvShow(0); else pv.querySelector(".pv-count").textContent = "No photos";
+          });
+        }
         pv.querySelector(".pv-desc").textContent = j.error ? j.error : (j.description || "");
         pv.querySelector(".pv-thumbs").innerHTML = pvImgs.map(function (u, k) { return '<img loading="lazy" src="' + esc(u) + '" data-k="' + k + '" alt="" />'; }).join("");
         pv.querySelectorAll(".pv-thumbs img").forEach(function (im) { im.onclick = function () { pvShow(Number(im.getAttribute("data-k"))); }; });
@@ -962,7 +982,7 @@ const tileUrl = jawgToken ? `https://tile.jawg.io/8dcad843-ebe7-4a16-8db9-b11d05
       sugBox.hidden = false;
       sugBox.querySelectorAll(".sug-i").forEach(function (b) { b.onmousedown = function (e) { e.preventDefault(); pickSug(Number(b.getAttribute("data-i"))); }; });
     }
-    function pickSug(i) { var s = sugItems[i]; if (!s) return; $("q").value = fixCase(s.address); hideSug(); clearManual(); run({ mls: s.mls }); }
+    function pickSug(i) { var s = sugItems[i]; if (!s) return; $("q").value = fixCase(s.address); hideSug(); clearManual(); run(s.byAddress ? {} : { mls: s.mls }); /* cma-fe-v2: cma_sales picks look up by address */ }
     $("q").addEventListener("input", function () {
       var v = $("q").value.trim();
       if (v !== lastQ) { clearManual(); lastQ = v; } // a new address must not inherit old hand-entered details

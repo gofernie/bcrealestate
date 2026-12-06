@@ -65,8 +65,18 @@ export async function loadTickerData(city: string) {
         .select("ticker, month, sold_index, sold_count, sale_to_list, sold_dom, thin, method")
         .in("ticker", tickers).gte("month", since(3800)).order("month").order("ticker").range(a, b)),
     ]);
-    ticks = results[0];
-    months = results[1];
+    // ticker-allrange-v1: older history (before ~10 years) for this city's own tickers only, for the 20Y/All views
+    const own = indexes.map((i: any) => i.ticker);
+    const [oldTicks, oldMonths] = await Promise.all([
+      fetchAll((a, b) => supabase.from("market_ticks")
+        .select("ticker, day, ask_index, actives, new_listings, price_cuts, median_dom, off_market_7d, backfilled")
+        .in("ticker", own).gte("day", since(16000)).lt("day", since(3800)).order("day").order("ticker").range(a, b)),
+      fetchAll((a, b) => supabase.from("market_months")
+        .select("ticker, month, sold_index, sold_count, sale_to_list, sold_dom, thin, method")
+        .in("ticker", own).gte("month", since(16000)).lt("month", since(3800)).order("month").order("ticker").range(a, b)),
+    ]);
+    ticks = [...oldTicks, ...results[0]];
+    months = [...oldMonths, ...results[1]];
   }
 
   const series: Record<string, any[]> = {};
