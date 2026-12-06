@@ -24,6 +24,9 @@ const TOOLS = [
     input_schema: { type: "object", properties: { mls: { type: "string" }, address: { type: "string" } } } },
   { name: "market_snapshot", description: "Live numbers for a city (and optional home type): how many for sale, median and range of asking prices.",
     input_schema: { type: "object", properties: { city: { type: "string" }, type: { type: "string" } }, required: ["city"] } },
+  // bot-history-v1: past market numbers (the same data as the market-intelligence page)
+  { name: "market_history", description: "How prices and sales have changed over time in a city (and optional home type), from sold data: yearly median sold price, sales count, the sold price index and the % change since a year or month. Use for 'how much has the market gone up since 2022', 'are prices falling', 'what did condos sell for in 2021'.",
+    input_schema: { type: "object", properties: { city: { type: "string", description: "city slug, e.g. nanaimo, fernie" }, type: { type: "string", description: "house, condo, townhouse, mobile (optional)" }, since: { type: "string", description: "start year or month, e.g. 2022 or 2022-06 (optional, default 5 years ago)" } }, required: ["city"] } },
   { name: "send_list", description: "Email or text the visitor a list of homes from this chat (with links). Only call after they've given an email or phone and asked for it. Also lets the agent know.",
     input_schema: { type: "object", properties: { email: { type: "string" }, phone: { type: "string" }, name: { type: "string" }, mls: { type: "array", items: { type: "string" }, description: "MLS numbers of the homes to send" } }, required: ["mls"] } },
   { name: "request_follow_up", description: "Send the visitor's question to the agent so they follow up personally. Only call after the visitor has given their name and an email or phone AND agreed to be contacted.",
@@ -63,10 +66,19 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
   if (name === "get_listing") {
     let q = sb.from("listing_rows").select(COLS + ", description, listed_at, building_name, raw");
     if (input.mls) q = q.eq("mls_number", String(input.mls).replace(/[^A-Za-z0-9]/g, ""));
-    else if (input.address) q = q.ilike("address", `%${String(input.address).slice(0, 60)}%`);
+    else if (input.address) {
+      // address-match-v1: match on the numbers and the street name only, so "Drive" finds "Dr", "#22 6245" finds "22 6245" etc.
+      const TYPES = /^(drive|dr|road|rd|street|st|avenue|ave|av|crescent|cres|cr|place|pl|way|boulevard|blvd|lane|ln|court|crt|ct|terrace|terr|trail|trl|highway|hwy|close|cl|circle|cir|gate|parkway|pkwy|square|sq|row|hill|heights|hts|unit|suite|apt|north|south|east|west|n|s|e|w|bc|british|columbia)$/i;
+      const words = String(input.address).toLowerCase().split(",")[0].replace(/[#.]/g, " ").split(/[\s-]+/).filter(Boolean).filter((w) => !TYPES.test(w)).slice(0, 5);
+      if (!words.length) return { error: "Need a street address." };
+      for (const w of words) q = q.ilike("address", `%${w.replace(/[%_]/g, "")}%`);
+    }
     else return { error: "Need an MLS number or address." };
-    const { data } = await q.limit(1);
-    const r = data?.[0]; if (!r) return { error: "Not found on this site." };
+    const { data } = await q.limit(8);
+    // prefer the one whose numbers match as whole numbers (so "22 6245" isn't "#122 6245")
+    const nums = String(input.address || "").match(/\d+[a-z]?/gi) || [];
+    const whole = (a: string) => { const t = String(a || "").toLowerCase().split(/[^a-z0-9]+/); return nums.every((n) => t.includes(n.toLowerCase())); };
+    const r = (data || []).find((x: any) => whole(x.address)) || data?.[0]; if (!r) return { error: "Not found on this site." };
     const raw = r.raw || {};
     return { ...brief(r), status: r.status === "A" ? "for sale" : "not currently for sale", year_built: r.year_built, lot: r.lot_size_acres ? r.lot_size_acres + " acres" : r.lot_size_sqft ? r.lot_size_sqft + " sq ft" : null,
       building: r.building_name || null, waterfront: !!r.waterfront, listed: r.listed_at ? String(r.listed_at).slice(0, 10) : null,
@@ -80,6 +92,47 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
     const ps = (data || []).map((x: any) => Number(x.price)).sort((a: number, b: number) => a - b);
     if (!ps.length) return { error: "No live listings found for that." };
     return { for_sale: ps.length, median_asking: money(ps[Math.floor(ps.length / 2)]), lowest: money(ps[0]), highest: money(ps[ps.length - 1]) };
+  }
+  // bot-history-v1: index + monthly stats behind /[city]/market-intelligence
+  if (name === "market_history") {
+    const slug = String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-"), keys = Array.from(new Set([slug, slug.replace(/-/g, " ")]));
+    const m0 = String(input.since || "").match(/^(\d{4})(?:-(\d{1,2}))?/);
+    const fromYear = m0 ? Number(m0[1]) : new Date().getFullYear() - 5;
+    const from = m0 ? `${m0[1]}-${String(m0[2] || "1").padStart(2, "0")}-01` : `${fromYear}-01-01`;
+    const thisMonth = new Date().toISOString().slice(0, 7) + "-01";
+    const { data: comps } = await sb.from("market_indexes").select("ticker, city").is("prop_type", null).is("area_slug", null).is("parent_ticker", null).in("city", keys);
+    const comp = comps?.[0]; let ticker = comp?.ticker || "", typeNote = "all home types";
+    if (comp && input.type) {
+      const { data: kids } = await sb.from("market_indexes").select("ticker, name, prop_type").eq("parent_ticker", comp.ticker).not("prop_type", "is", null);
+      const want = String(input.type).toLowerCase().replace(/s$/, "");
+      const k = (kids || []).find((x: any) => String(x.prop_type || "").toLowerCase().includes(want) || String(x.name || "").toLowerCase().includes(want));
+      if (k) { ticker = k.ticker; typeNote = String(k.prop_type); } else typeNote = `all home types (no separate ${input.type} index; types available: ${(kids || []).map((x: any) => x.prop_type).join(", ") || "none"})`;
+    }
+    const out: any = { city: titleCity(slug), type: typeNote, from: from.slice(0, 7), page: `/${slug}/market-intelligence` };
+    if (ticker) {
+      const { data: mm } = await sb.from("market_months").select("month, sold_index, sold_count, sale_to_list, thin").eq("ticker", ticker).gte("month", from).lt("month", thisMonth).order("month").limit(400);
+      const rows = (mm || []).filter((r: any) => r.sold_index != null);
+      if (rows.length >= 2) {
+        const avg = (xs: any[]) => xs.reduce((t, r) => t + Number(r.sold_index), 0) / xs.length;
+        const start = avg(rows.slice(0, 3)), end = avg(rows.slice(-3));
+        out.sold_price_index = { start_months: rows.slice(0, 3).map((r: any) => String(r.month).slice(0, 7)), latest_months: rows.slice(-3).map((r: any) => String(r.month).slice(0, 7)),
+          start: Math.round(start), latest: Math.round(end), change_pct: Math.round(((end - start) / start) * 1000) / 10, note: "3-month averages of the sold price index, which adjusts for the mix of homes sold" };
+        const yr: Record<string, any> = {};
+        for (const r of rows) { const y = String(r.month).slice(0, 4); (yr[y] ||= { idx: [], sales: 0 }); yr[y].idx.push(Number(r.sold_index)); yr[y].sales += Number(r.sold_count || 0); }
+        out.by_year_index = Object.entries(yr).map(([y, v]: any) => ({ year: y, avg_index: Math.round(v.idx.reduce((a: number, b: number) => a + b, 0) / v.idx.length), sales: v.sales, months: v.idx.length }));
+      }
+    }
+    if (!input.type || typeNote.startsWith("all")) {
+      const { data: ms } = await sb.from("market_monthly_stats").select("month_start, sales, median_sold_price").in("city", keys).gte("month_start", from).lt("month_start", thisMonth).order("month_start").limit(400);
+      const yr: Record<string, number[]> = {}, sales: Record<string, number> = {};
+      for (const r of ms || []) { const y = String(r.month_start).slice(0, 4); if (Number(r.median_sold_price) > 0) (yr[y] ||= []).push(Number(r.median_sold_price)); sales[y] = (sales[y] || 0) + Number(r.sales || 0); }
+      const med = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+      const ys = Object.keys(yr).sort();
+      if (ys.length) out.median_sold_price_by_year = ys.map((y) => ({ year: y, median_sold: money(med(yr[y])), sales: sales[y] || null, months: yr[y].length }));
+    }
+    if (!out.sold_price_index && !out.median_sold_price_by_year) return { error: `No sold history on this site for ${titleCity(slug)}.` };
+    out.current_year_partial = String(new Date().getFullYear());
+    return out;
   }
   if (name === "send_list") {
     const email = String(input.email || "").trim(), phone = String(input.phone || "").replace(/\D/g, "");
@@ -120,7 +173,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
   return { error: "Unknown tool" };
 }
 
-export async function botReply(sb: any, o: { site: any; history: { sender: string; body: string }[]; page: string; origin: string }): Promise<string | null> {
+export async function botReply(sb: any, o: { site: any; history: { sender: string; body: string }[]; page: string; origin: string; asAgent?: boolean }): Promise<string | null> {
   const key = env("ANTHROPIC_API_KEY"); if (!key) return null;
   const city = (String(o.page || "").split("/")[1] || "nanaimo").toLowerCase().replace(/[^a-z-]/g, "") || "nanaimo";
   const agent = o.site.name === "us" ? "the agent" : o.site.name;
@@ -128,16 +181,21 @@ export async function botReply(sb: any, o: { site: any; history: { sender: strin
   const system = `You are the automated assistant on ${o.site.host}, a real estate website for ${agent}, a licensed REALTOR® in British Columbia. The visitor is browsing ${o.page || "the site"} (city: ${titleCity(city)}). Today is ${new Date().toISOString().slice(0, 10)}.
 
 Rules:
-- Answer ONLY from your tools (live listings and market numbers on this site). Never guess or invent facts like prices, fees, taxes, dates or features. If a tool doesn't have it, say so and offer to have ${agent} find out.
+- Answer ONLY from your tools (live listings, market numbers and sold-price history on this site). Never guess or invent facts like prices, fees, taxes, dates or features. If a tool doesn't have it, say so and offer to have ${agent} find out.
 - Never give opinions or advice on what a home is worth, whether a price is good, what to offer, negotiating, financing or mortgages, legal or strata-document questions, inspections, or agency and representation. For those, say ${agent} can help personally and offer to pass their question along.
 - To pass a question along: ask for their name and an email or phone, and say ${agent} will use it to reply about this question. Only call request_follow_up after they've given these and agreed. Then confirm it's sent.
 - If asked whether you're a person: you're an automated assistant, not ${agent}.
 - Be brief and friendly: 1 to 3 short sentences, or a short list of homes. Plain text, no markdown headings or bold. Canadian spelling.
 - Never say you sent, saved or did something unless the tool result for it says ok. Things already done in earlier replies are marked "(Already done in this reply, confirmed: ...)": they really happened, so never correct or redo them unless the visitor asks again.
+- For how the market has changed over time (since a year, rising or falling), use market_history. Give the % change and a couple of yearly figures in a sentence or two, mention the current year is partial, and link the market page from the tool, e.g. [Fernie market data](/fernie/market-intelligence). Report the numbers only; whether it's a good time to buy or sell is for the agent.
 - Asking prices under $10,000 are data errors; ignore them.
 - For "show me more", call search_listings again with the next offset. For "which areas", use area_breakdown and list each area with its count and price range.
 - After showing homes, offer once to send the list to their email or phone so they have it (and ${agent} can help). If they give one, call send_list with those MLS numbers, then confirm.
 - Every home you mention gets a link using its url from the tools, written exactly like [#205 4971 Songbird Pl](/nanaimo/listing/1055230). For lists, one home per line: "- [address](url) · $price · 2 bed, 2 bath · area". Never make up a url.`;
+  // bot-draft-voice-v1: "Draft with assistant" writes the reply the agent will send as themselves
+  const sys = o.asAgent ? system + `
+
+You are drafting a reply that ${agent} will review and send personally, so write in first person as ${agent} (never call yourself an assistant or mention being automated). Same data rules: numbers only from your tools. ${agent} can add their own opinion before sending.` : system;
   const messages: any[] = [];
   for (const m of o.history.slice(-16)) {
     const role = m.sender === "agent" ? "user" : "assistant";
@@ -149,7 +207,7 @@ Rules:
   if (!messages.length || messages[0].role !== "user") messages.unshift({ role: "user", content: "Hi" });
   for (let round = 0; round < 5; round++) {
     const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: MODEL(), max_tokens: 1400, system, tools: TOOLS, messages }) }).catch(() => null);
+      body: JSON.stringify({ model: MODEL(), max_tokens: 1400, system: sys, tools: TOOLS, messages }) }).catch(() => null);
     const j: any = res ? await res.json().catch(() => null) : null;
     if (!res?.ok || !j) { console.error("site bot", res?.status, j?.error?.message); return null; }
     logAi({ site_id: o.site.id, kind: "site-chat-bot", model: MODEL(), usage: j.usage });

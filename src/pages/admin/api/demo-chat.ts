@@ -52,7 +52,7 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     const site = await chatSiteFor(sb, host); if (!site) return json({ ok: false, error: "Site not found." }, 404);
     const { data: hist } = await sb.from("demo_chat_messages").select("sender, body, page").eq("host", host).eq("visitor_id", v).order("id", { ascending: true }).limit(200);
     const page = String((hist || []).filter((m: any) => m.page).pop()?.page || "");
-    const reply = await botReply(sb, { site: { ...site, name: site.agentName }, history: hist || [], page, origin: url.origin });
+    const reply = await botReply(sb, { site: { ...site, name: site.agentName }, history: hist || [], page, origin: url.origin, asAgent: b.mode !== "send" }); // bot-draft-voice-v1
     if (!reply) return json({ ok: false, error: "The assistant couldn't answer that one." }, 502);
     if (b.mode === "send") {
       const { error } = await sb.from("demo_chat_messages").insert({ site_id: siteId || site.id, host, visitor_id: v, sender: "bot", body: reply });

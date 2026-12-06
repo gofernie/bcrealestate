@@ -60,13 +60,16 @@ export const POST: APIRoute = async ({ request, url }) => {
   const realOnline = await siteOnline(sb, site).catch(() => false);
   const sticky = !realOnline && (await repliedRecently(sb, site.host, v).catch(() => false));
   const online = realOnline || sticky;
+  // chat-push-v4: a notification for every visitor message (one per conversation, updated each time; quiet if the chat is
+  // open on screen). Texts/emails below only go out when no device got it.
+  const pwho = site.demo ? site.host.split(".")[0] + " (demo)" : "visitor on " + site.host;
+  const pushed = await pushTo(sb, answererIds(site), { title: `Chat from ${pwho}` + (online ? "" : " (assistant answering)"), body, tag: site.host + "|" + v }).catch(() => 0);
   // you replied a minute ago but your chat page isn't open: text you each new message (at most once a minute)
   if (sticky) {
     const { count: recent } = await sb.from("demo_chat_messages").select("id", { count: "exact", head: true }).eq("host", site.host).eq("visitor_id", v).eq("sender", "agent").gte("created_at", new Date(Date.now() - 60_000).toISOString());
     if ((recent || 0) <= 1) {
       const who = site.demo ? site.host.split(".")[0] + " (demo)" : "visitor on " + site.host;
       try {
-        const pushed = await pushTo(sb, answererIds(site), { title: `${who} replied`, body, tag: site.host + "|" + v }).catch(() => 0); // chat-push-v1 (chat-push-v3: text/email only if no device got the alert)
         if (!pushed) {
           if (site.chrisAnswers) await smsChris(`${who} replied: ${body.slice(0, 280)}\nhttps://bc.realestate/admin/chat`);
           else await emailAgent(site.agentEmail, `New chat message on ${site.host}`, `${body}\n\nReply: https://${site.host}/admin/chat`);
@@ -79,7 +82,6 @@ export const POST: APIRoute = async ({ request, url }) => {
     if (!count) {
       const who = site.demo ? site.host.split(".")[0] + " (demo)" : "a visitor on " + site.host;
       try {
-        const pushed = await pushTo(sb, answererIds(site), { title: `Chat from ${who} (assistant answering)`, body, tag: site.host + "|" + v }).catch(() => 0); // chat-push-v1 (chat-push-v3: text/email only if no device got the alert)
         if (!pushed) {
           if (site.chrisAnswers) await smsChris(`Chat (you're away, the assistant is answering) from ${who}: ${body.slice(0, 280)}\nJump in: https://bc.realestate/admin/chat`);
           else await emailAgent(site.agentEmail, `New chat on ${site.host}`, `${body}\n\nThe assistant is answering. Jump in live: https://${site.host}/admin/chat`);
@@ -107,7 +109,6 @@ export const POST: APIRoute = async ({ request, url }) => {
   if (!count) {
     const who = site.demo ? site.host.split(".")[0] : "a visitor on " + site.host;
     try {
-      const pushed = await pushTo(sb, answererIds(site), { title: `Chat from ${who}`, body, tag: site.host + "|" + v }).catch(() => 0); // chat-push-v1 (chat-push-v3: text/email only if no device got the alert)
       if (!pushed) {
         if (site.chrisAnswers) await smsChris(`Chat from ${who}: ${body.slice(0, 300)}\nReply: https://bc.realestate/admin/chat`);
         else await emailAgent(site.agentEmail, `New chat on ${site.host}`, `${body}\n\nReply live: https://${site.host}/admin/chat`);
