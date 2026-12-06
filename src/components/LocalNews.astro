@@ -30,18 +30,141 @@ const { data } = await sb.from('local_news')
   .order('published_at', { ascending: false }).limit(limit);
 const items = data ?? [];
 const fmt = (d) => new Date(d).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' });
+// local-news-frontpage-v1: masthead bits
+const townName = String(city || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const mast = (src) => { const t = String(src || 'Local News').trim(); const m = t.match(/^the\s+(.+)$/i); return m ? { the: 'The', name: m[1] } : { the: '', name: t }; };
+// local-news-deck-v1: first sentence becomes the deck (secondary headline); the rest wraps around the picture
+const split = (b) => { const t = String(b || '').trim(); const m = t.match(/^(.{30,160}?[.!?])\s+(.+)$/s); return m ? { deck: m[1], body: m[2] } : { deck: '', body: t }; };
+const clip = (t, n) => { t = String(t || ''); if (t.length <= n) return t; const c = t.lastIndexOf(' ', n); return t.slice(0, c > 20 ? c : n) + '\u2026'; };
+const sticker = (d) => { const x = new Date(d); return { m: x.toLocaleDateString('en-CA', { month: 'short' }).replace('.', ''), d: x.getDate() }; };
+// local-news-art-v1: no photo in the news feed, so each card gets a mid-century modern illustration (varies by tag + headline)
+const PALETTES = [
+  ['#f3e9d2', '#e0a526', '#2f6f73', '#d9642b', '#22313f'],
+  ['#efe6d4', '#8a9a5b', '#d9642b', '#e0a526', '#2b3a42'],
+  ['#f1e4cf', '#2f6f73', '#e0a526', '#c4553a', '#1f2a2a'],
+  ['#ece3d0', '#d98b3a', '#4f7a74', '#e8c35a', '#273238'],
+];
+const hash = (t) => { let h = 2166136261; for (const c of String(t)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+// local-news-art-v2: pick a scene from what the story is about (headline first, then blurb, then tag)
+// local-news-art-v3: word-boundary matching (so "Campbell River" isn't a flood), more scenes, no repeats on a page
+const SCENES = [
+  ['plane', /\b(airport|runway|flights?|aircraft|planes?|pilots?|airline)\b/i],
+  ['medical', /\b(hospital|medical|health|clinic|nrgh|doctors?|surgery|patients?)\b/i],
+  ['flood', /\b(flood\w*|evacuat\w*|storm\w*|rainfall|heavy rain|high water|atmospheric river|river levels?|sandbags?)\b/i],
+  ['fire', /\b(fire|wildfire|smoke|blaze|burn)\b/i],
+  ['boat', /\b(ferry|ferries|harbou?r|marina|port|boats?|waterfront|ocean|seawall|dock|wharf|pier)\b/i],
+  ['money', /\b(budget|tax|taxes|levy|funds?|funding|costs?|million|spending|grants?|\$\d)/i],
+  ['school', /\b(schools?|students?|teachers?|education|university|college|viu|nic)\b/i],
+  ['trail', /\b(trails?|paths?|hike|hiking|bikes?|cycling|parks?|greenway|playground)\b/i],
+  ['bridge', /\b(bridges?|overpass)\b/i],
+  ['road', /\b(roads|roadwork|road work|road closure|highway|traffic|intersections?|transit|bus|parking|crosswalks?|paving|sidewalks?)\b/i],
+  ['building', /\b(develop\w*|towers?|apartments?|condos?|construction|hotel|resort|units?|townhouses?|townhomes?)\b/i],
+  ['civic', /\b(council|bylaw|zoning|rezon\w*|official community plan|ocp|survey|public hearing|regional district|mayor|election|plan)\b/i],
+  ['homes', /\b(housing|homes?|residential|neighbourhoods?|rentals?|tenants?|shelter|winter)\b/i],
+];
+const GENERIC = ['skyline', 'coast', 'mountain', 'homes', 'civic', 'trail'];
+function scenesFor(list) {
+  const used = new Map(), out = [];
+  list.forEach((n, i) => {
+    const cands = [];
+    for (const txt of [n.title, n.blurb, n.tag]) for (const [k, re] of SCENES) if (re.test(String(txt || '')) && !cands.includes(k)) cands.push(k);
+    // first matching scene not used yet, else an unused generic scene (skyline, coast, mountains...), only then a repeat
+    let pick = cands.find((k) => !used.has(k)) || GENERIC.find((k) => !used.has(k)) || cands.find((k) => out[i - 1] !== k) || GENERIC[i % GENERIC.length];
+    used.set(pick, (used.get(pick) || 0) + 1); out.push(pick);
+  });
+  return out;
+}
+function sceneOf(title, blurb, tag) {
+  for (const txt of [title, blurb, tag]) for (const [k, re] of SCENES) if (re.test(String(txt || ''))) return k;
+  return 'homes';
+}
+// local-news-mono-v1: one hue per card (tints and shades only), drifting subtly from card to card
+const HUES = [205, 190, 160, 35, 225, 175];
+const hex = (h, s2, l) => { s2 /= 100; l /= 100; const k = (n) => (n + h / 30) % 12, a2 = s2 * Math.min(l, 1 - l), f = (n) => l - a2 * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)); return '#' + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, '0')).join(''); };
+const mono = (i) => { const h = HUES[i % HUES.length]; return [hex(h, 22, 94), hex(h, 18, 80), hex(h, 16, 64), hex(h, 18, 46), hex(h, 22, 26)]; };
+function art(title, tag, blurb, idx = 0, forced = "") {
+  const h = hash(title), [bg, a, b, c, ink] = mono(idx), sx = 56 + ((h >>> 5) % 110);
+  const scene = forced || sceneOf(title, blurb, tag);
+  const sun = `<circle cx="${sx}" cy="${46 + ((h >>> 9) % 14)}" r="${20 + ((h >>> 11) % 8)}" fill="${a}"/>`;
+  const star = (_x, _y) => ''; const _starOld = (x, y) => `<g stroke="${ink}" stroke-width="2" opacity=".5"><line x1="${x - 6}" y1="${y}" x2="${x + 6}" y2="${y}"/><line x1="${x}" y1="${y - 6}" x2="${x}" y2="${y + 6}"/><line x1="${x - 4}" y1="${y - 4}" x2="${x + 4}" y2="${y + 4}"/><line x1="${x - 4}" y1="${y + 4}" x2="${x + 4}" y2="${y - 4}"/></g>`;
+  const hills = (y = 150) => `<path d="M0 ${y} C70 ${y - 34} 140 ${y - 22} 210 ${y - 10} S340 ${y - 36} 400 ${y - 18} V225 H0Z" fill="${b}"/>`;
+  const ground = (y = 178) => `<path d="M0 ${y} C90 ${y - 24} 170 ${y - 6} 250 ${y - 18} S360 ${y - 26} 400 ${y - 12} V225 H0Z" fill="${ink}" opacity=".92"/>`;
+  const house = (x, y, w, col) => `<path d="M${x} ${y} V${y - w * .55} L${x + w / 2} ${y - w * .95} L${x + w} ${y - w * .55} V${y}Z" fill="${col}" stroke="${ink}" stroke-width="2"/><rect x="${x + w * .4}" y="${y - w * .35}" width="${w * .2}" height="${w * .35}" fill="${ink}"/>`;
+  const tree = (x, y, s = 1) => `<rect x="${x - 2}" y="${y - 10 * s}" width="4" height="${10 * s}" fill="${ink}"/><path d="M${x} ${y - 46 * s} L${x + 14 * s} ${y - 10 * s} H${x - 14 * s}Z" fill="${b}" stroke="${ink}" stroke-width="1.5"/>`;
+  let fg = '', back = hills(), front = ground(), sky = sun;
+  switch (scene) {
+    case 'plane':
+      sky = sun + `<path d="M${sx + 120} 74 l120 -26 l14 6 l-40 18 l26 22 l-10 4 l-34 -16 l-62 14z" fill="${c}" stroke="${ink}" stroke-width="2"/><path d="M${sx + 40} 92 q60 -10 70 -16" stroke="${ink}" stroke-width="2" stroke-dasharray="5 6" fill="none" opacity=".5"/>`;
+      fg = `<rect x="0" y="178" width="400" height="16" fill="${ink}"/>` + [20, 80, 140, 200, 260, 320, 380].map((x) => `<rect x="${x}" y="185" width="26" height="3" fill="${bg}"/>`).join('') + `<rect x="300" y="128" width="16" height="50" fill="${bg}" stroke="${ink}" stroke-width="2"/><rect x="292" y="116" width="32" height="16" fill="${a}" stroke="${ink}" stroke-width="2"/>`;
+      front = ''; break;
+    case 'medical':
+      fg = `<rect x="120" y="90" width="160" height="88" fill="${bg}" stroke="${ink}" stroke-width="2"/><rect x="170" y="66" width="60" height="30" fill="${bg}" stroke="${ink}" stroke-width="2"/><rect x="193" y="70" width="14" height="22" fill="${c}"/><rect x="189" y="74" width="22" height="14" fill="${c}"/>` +
+        [0, 1, 2].map((r) => [0, 1, 2, 3, 4, 5].map((k) => `<rect x="${132 + k * 24}" y="${102 + r * 22}" width="14" height="12" fill="${b}"/>`).join('')).join('') + `<rect x="188" y="154" width="24" height="24" fill="${ink}"/>`; break;
+    case 'flood':
+      fg = house(70, 164, 70, c) + house(250, 160, 64, a) + [0, 1, 2].map((r) => `<path d="M0 ${150 + r * 18} q25 -12 50 0 t50 0 t50 0 t50 0 t50 0 t50 0 t50 0 t50 0 V225 H0Z" fill="${r ? ink : b}" opacity="${r ? .9 - r * .15 : .95}"/>`).join('') +
+        [0, 1, 2, 3, 4].map((k) => `<line x1="${60 + k * 70}" y1="${20 + (k % 2) * 10}" x2="${52 + k * 70}" y2="${40 + (k % 2) * 10}" stroke="${ink}" stroke-width="2" opacity=".45"/>`).join('');
+      front = ''; sky = `<circle cx="${sx}" cy="50" r="24" fill="${ink}" opacity=".18"/><ellipse cx="${sx + 30}" cy="44" rx="56" ry="18" fill="${bg}" stroke="${ink}" stroke-width="2"/>`; break;
+    case 'fire':
+      fg = [60, 110, 170, 230, 290, 340].map((x, i) => tree(x, 176, 1 + (i % 2) * .3)).join('') + `<path d="M180 176 q-30 -40 0 -70 q-4 26 16 34 q4 -30 22 -40 q-6 40 16 46 q8 20 -10 30z" fill="${c}" stroke="${ink}" stroke-width="2"/><path d="M196 176 q-10 -20 4 -34 q6 18 16 18 q2 12 -6 16z" fill="${a}"/>`;
+      sky = `<circle cx="${sx}" cy="52" r="24" fill="${c}" opacity=".85"/>` + `<path d="M200 100 q-30 -30 0 -50 q30 -20 10 -50" stroke="${ink}" stroke-width="10" fill="none" opacity=".18" stroke-linecap="round"/>`; break;
+    case 'boat':
+      back = ''; front = '';
+      fg = `<rect x="0" y="140" width="400" height="85" fill="${b}"/>` + [0, 1, 2].map((r) => `<path d="M0 ${156 + r * 20} q25 -8 50 0 t50 0 t50 0 t50 0 t50 0 t50 0 t50 0 t50 0" stroke="${bg}" stroke-width="2" fill="none" opacity=".6"/>`).join('') +
+        `<path d="M120 140 h160 l-20 24 h-120z" fill="${bg}" stroke="${ink}" stroke-width="2"/><rect x="150" y="116" width="100" height="24" fill="${c}" stroke="${ink}" stroke-width="2"/><rect x="180" y="96" width="40" height="20" fill="${a}" stroke="${ink}" stroke-width="2"/>` + [0, 1, 2, 3].map((k) => `<circle cx="${164 + k * 24}" cy="128" r="4" fill="${bg}"/>`).join('') + `<path d="M0 140 C60 110 110 120 150 140Z" fill="${ink}" opacity=".85"/>`; break;
+    case 'money':
+      fg = `<rect x="70" y="110" width="140" height="68" fill="${bg}" stroke="${ink}" stroke-width="2"/><path d="M60 110 L140 76 L220 110Z" fill="${a}" stroke="${ink}" stroke-width="2"/>` + [0, 1, 2, 3].map((k) => `<rect x="${84 + k * 32}" y="118" width="12" height="52" fill="${b}"/>`).join('') +
+        [0, 1, 2, 3, 4].map((k) => `<ellipse cx="300" cy="${172 - k * 10}" rx="34" ry="9" fill="${k % 2 ? a : c}" stroke="${ink}" stroke-width="2"/>`).join('') + `<text x="300" y="${118}" font-family="Georgia,serif" font-size="34" font-weight="700" fill="${ink}" text-anchor="middle">$</text>`; break;
+    case 'school':
+      fg = `<rect x="110" y="104" width="180" height="74" fill="${c}" stroke="${ink}" stroke-width="2"/><path d="M100 104 L200 70 L300 104Z" fill="${bg}" stroke="${ink}" stroke-width="2"/><circle cx="200" cy="92" r="9" fill="${bg}" stroke="${ink}" stroke-width="2"/>` + [0, 1, 2, 3].map((k) => `<rect x="${124 + k * 44}" y="118" width="22" height="22" fill="${bg}"/>`).join('') + `<rect x="188" y="148" width="24" height="30" fill="${ink}"/>` + tree(70, 178) + tree(340, 178, 1.2); break;
+    case 'trail':
+      fg = `<path d="M150 225 C170 200 230 196 210 176 S170 160 196 150" stroke="${bg}" stroke-width="22" fill="none"/><path d="M150 225 C170 200 230 196 210 176 S170 160 196 150" stroke="${ink}" stroke-width="2" stroke-dasharray="6 8" fill="none" opacity=".4"/>` +
+        [[40, 1.3], [90, 1], [290, 1.2], [340, 1.5], [370, .9]].map(([x, s2]) => tree(x, 190, s2)).join('') + `<circle cx="236" cy="156" r="5" fill="${c}"/><rect x="233" y="161" width="6" height="14" fill="${c}"/>`; break;
+    case 'bridge':
+      fg = `<rect x="0" y="150" width="400" height="12" fill="${c}"/>` + [40, 130, 220, 310].map((x) => `<path d="M${x} 150 A45 45 0 0 1 ${x + 90} 150" fill="none" stroke="${c}" stroke-width="8"/><rect x="${x - 3}" y="150" width="6" height="40" fill="${c}"/>`).join(''); break;
+    case 'road':
+      fg = `<path d="M150 225 L190 140 H210 L250 225Z" fill="${ink}"/>` + [0, 1, 2].map((k) => `<rect x="${198 - k}" y="${150 + k * 24}" width="${4 + k * 2}" height="${12 + k * 4}" fill="${a}"/>`).join('') +
+        `<rect x="246" y="96" width="6" height="82" fill="${ink}"/><rect x="236" y="74" width="26" height="40" rx="4" fill="${ink}"/><circle cx="249" cy="84" r="5" fill="${c}"/><circle cx="249" cy="104" r="5" fill="${b}"/>` + house(40, 178, 60, c) + house(310, 178, 56, a); front = ground(186); break;
+    case 'building':
+      fg = [[60, 70, 54], [126, 46, 78], [182, 84, 40], [276, 58, 62]].map(([x, w, ht], i) => `<rect x="${x}" y="${178 - ht - 40}" width="${w}" height="${ht + 40}" fill="${[c, a, bg, b][i]}" stroke="${ink}" stroke-width="2"/>` + Array.from({ length: 3 }, (_, r) => `<rect x="${x + 8}" y="${178 - ht - 28 + r * 20}" width="${w - 16}" height="6" fill="${ink}" opacity=".35"/>`).join('')).join('') +
+        `<path d="M350 178 V60 H392" stroke="${a}" stroke-width="5" fill="none"/><line x1="380" y1="60" x2="380" y2="96" stroke="${ink}" stroke-width="2"/><rect x="372" y="96" width="16" height="10" fill="${c}"/>`; break;
+    case 'civic':
+      fg = `<rect x="130" y="104" width="140" height="74" fill="${bg}" stroke="${ink}" stroke-width="2"/><path d="M118 104 L200 66 L282 104Z" fill="${a}" stroke="${ink}" stroke-width="2"/><rect x="118" y="172" width="164" height="8" fill="${c}"/>` + [0, 1, 2, 3, 4].map((k) => `<rect x="${142 + k * 26}" y="112" width="10" height="58" fill="${b}"/>`).join('') + `<line x1="200" y1="66" x2="200" y2="44" stroke="${ink}" stroke-width="2"/><path d="M200 44 h18 l-4 6 l4 6 h-18z" fill="${c}"/>` + tree(70, 178) + tree(340, 178, 1.2); break;
+    case 'skyline':
+      fg = [[40, 34, 60], [78, 26, 90], [108, 40, 44], [152, 30, 110], [186, 46, 70], [236, 28, 96], [268, 40, 58], [312, 30, 82], [346, 42, 50]].map(([x, w, ht], i) => `<rect x="${x}" y="${178 - ht}" width="${w}" height="${ht}" fill="${[b, c, a, ink, b, c, a, b, c][i]}"/>` + Array.from({ length: Math.floor(ht / 22) }, (_, r) => `<rect x="${x + 6}" y="${178 - ht + 8 + r * 22}" width="${w - 12}" height="4" fill="${bg}" opacity=".55"/>`).join('')).join(''); break;
+    case 'coast':
+      back = ''; front = '';
+      fg = `<path d="M0 120 C80 104 160 110 240 100 S360 92 400 98 V225 H0Z" fill="${b}"/><path d="M0 150 C100 136 200 146 300 138 S380 136 400 140 V225 H0Z" fill="${c}"/>` + [0, 1].map((r) => `<path d="M0 ${168 + r * 18} q25 -8 50 0 t50 0 t50 0 t50 0 t50 0 t50 0 t50 0 t50 0" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join('') +
+        `<rect x="300" y="64" width="18" height="52" fill="${bg}" stroke="${ink}" stroke-width="2"/><path d="M296 64 h26 l-13 -16z" fill="${ink}"/><rect x="304" y="78" width="10" height="8" fill="${a}"/><path d="M280 116 h58 l-6 10 h-46z" fill="${ink}"/>`; break;
+    case 'mountain':
+      back = `<path d="M0 150 L70 70 L120 118 L190 46 L260 120 L320 78 L400 140 V225 H0Z" fill="${b}"/><path d="M190 46 L212 70 L200 66 L188 74 L176 62Z" fill="${bg}"/><path d="M70 70 L86 88 L72 84 L60 92Z" fill="${bg}"/>`;
+      fg = house(90, 178, 54, c) + house(250, 178, 60, a) + tree(40, 182) + tree(200, 182, 1.2) + tree(350, 182, 1.1); break;
+    default:
+      fg = house(60, 176, 72, c) + house(164, 176, 72, a) + house(268, 176, 72, bg) + tree(30, 178) + tree(370, 178, 1.2);
+  }
+  return `<svg viewBox="0 0 400 225" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="400" height="225" fill="${bg}"/>${sky}${back}${front}${fg}</svg>`;
+}
+
+const itemScenes = scenesFor(items);
 ---
 {items.length > 0 && (
 <section class="ln">
   <h2 class="ln-h">{heading}</h2>
   <div class="ln-grid">
-    {items.map((n) => (
-      <button class="ln-card" type="button" data-title={n.title} data-blurb={n.blurb} data-tag={n.tag}
+    {items.map((n, i) => (
+      <button class="ln-card" type="button" style={`--k:${mono(i)[4]};--k2:${mono(i)[3]};--kbg:${mono(i)[0]}`} data-title={n.title} data-blurb={n.blurb} data-tag={n.tag}
         data-url={n.url} data-meta={`${n.source} \u00B7 ${fmt(n.published_at)}`}>
-        {n.tag && <span class="ln-tag">{n.tag}</span>}
+        <span class="ln-mast">{mast(n.source).the && <small>{mast(n.source).the}</small>}<span class={`ln-mast-n${mast(n.source).name.length > 14 ? ' is-long' : ''}`}>{mast(n.source).name}</span></span>
+        <span class="ln-dateline"><span>{townName ? `${townName}'s local news` : 'Local news'}</span><span>{fmt(n.published_at)}</span></span>
+        <span class="ln-kick">{n.tag || 'News'}</span>
         <span class="ln-title">{n.title}</span>
-        {n.blurb && <span class="ln-blurb">{n.blurb}</span>}
-        <span class="ln-meta">{n.source} &middot; {fmt(n.published_at)}</span>
+        {split(n.blurb).deck && <span class="ln-deck">{split(n.blurb).deck}</span>}
+        <span class="ln-body">
+          <span class="ln-art">
+            {n.image_url ? <img src={n.image_url} alt="" loading="lazy" /> : <Fragment set:html={art(n.title, n.tag, n.blurb, i, itemScenes[i])} />}
+          </span>
+          {split(n.blurb).body && <span class="ln-blurb">{split(n.blurb).body}</span>}
+        </span>
+        <span class="ln-foot">{items.length > 1 && <span class="ln-inside"><b>Inside:</b> {clip(items[(i + 1) % items.length].title, 52)}</span>}<span class="ln-more">Continued &rarr;</span></span>
       </button>
     ))}
   </div>
@@ -71,23 +194,44 @@ const fmt = (d) => new Date(d).toLocaleDateString('en-CA', { month: 'short', day
 </script>
 
 <style>
+  /* local-news-frontpage-v1: each card is a modern front page (Hill Times / Daily News feel) */
   .ln { width: 100%; margin: 0 0 58px; }
   .ln-h { margin-bottom: 1rem; }
-  .ln-grid { display: grid; gap: 1rem; grid-template-columns: repeat(3, minmax(0, 1fr)); } @media (max-width: 900px) { .ln-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } } @media (max-width: 560px) { .ln-grid { grid-template-columns: 1fr; } }
-  .ln-card { all: unset; cursor: pointer; display: flex; flex-direction: column; gap: .5rem; padding: 1.1rem;
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 12px; background: #fff;
-    transition: border-color .15s, transform .15s; }
-  .ln-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .ln-grid { display: grid; gap: 1.25rem; grid-template-columns: repeat(3, minmax(0, 1fr)); } @media (max-width: 900px) { .ln-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } } @media (max-width: 560px) { .ln-grid { grid-template-columns: 1fr; } }
+  .ln-card { all: unset; cursor: pointer; display: flex; flex-direction: column; gap: .5rem; padding: .85rem .95rem .9rem; box-sizing: border-box;
+    background: #fff; color: #111; border: 1px solid #e3e3e3; box-shadow: none;
+    transition: transform .15s, box-shadow .15s; }
+  .ln-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0,0,0,.08); }
+  .ln-mast { display: flex; flex-direction: column; align-items: center; line-height: .9; padding-bottom: .15rem; }
+  .ln-mast small { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-size: .62rem; letter-spacing: .12em; text-transform: uppercase; }
+  .ln-mast-n { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-size: 1.3rem; letter-spacing: -.02em; text-align: center; white-space: nowrap; }
+  .ln-mast-n.is-long { font-size: 1.15rem; }
+  .ln-dateline { display: flex; justify-content: space-between; gap: .5rem; padding: .22rem 0; border-top: 1px solid var(--k, #111); border-bottom: 1px solid var(--k, #111); color: var(--k, #111);
+    font-family: Georgia, serif; font-size: .6rem; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; }
+  .ln-kick { align-self: flex-start; margin-top: .15rem; padding: 0; background: none; color: var(--k2, #555); font-size: .62rem; font-weight: 800; text-transform: uppercase; letter-spacing: .12em; }
+  .ln-title { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-size: 1.25rem; color: var(--k, #111); line-height: 1.06; letter-spacing: -.015em; }
+  .ln-deck { font-family: Georgia, serif; font-style: italic; font-size: .9rem; line-height: 1.35; color: var(--k2, #555); padding-bottom: .45rem; border-bottom: 1px solid #e6e6e6; }
+  .ln-body { display: block; max-height: 11.5rem; overflow: hidden; -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
+  .ln-art { position: relative; display: block; float: right; width: 48%; margin: .2rem 0 .35rem .75rem; aspect-ratio: 4 / 3; overflow: hidden; background: #f1ece2; }
+  .ln-art :global(svg), .ln-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .ln-sticker { position: absolute; right: 8px; bottom: 8px; width: 46px; height: 46px; border-radius: 50%; background: #ffe13a; color: #111; display: grid; place-content: center; text-align: center;
+    font-family: Georgia, serif; font-weight: 800; font-size: 1.05rem; line-height: 1; box-shadow: 0 2px 6px rgba(0,0,0,.18); transform: rotate(-8deg); }
+  .ln-sticker b { display: block; font-size: .55rem; text-transform: uppercase; letter-spacing: .08em; }
+  .ln-blurb { display: block; font-family: Georgia, serif; font-size: .8rem; line-height: 1.5; color: #444; hyphens: auto; }
+  .ln-blurb::first-letter { font-size: 2.1em; font-weight: 700; float: left; line-height: .85; padding: .05em .08em 0 0; color: var(--k, #111); }
+  .ln-foot { margin-top: auto; display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; padding-top: .45rem; border-top: 1px solid var(--k, #111); }
+  .ln-inside { font-family: Georgia, serif; font-size: .7rem; color: #555; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ln-inside b { text-transform: uppercase; letter-spacing: .08em; font-size: .62rem; color: var(--k, #111); }
+  .ln-more { flex: none; font-size: .7rem; font-weight: 700; font-style: italic; color: var(--k2, #555); font-family: Georgia, serif; }
+  .ln-card:hover .ln-more { text-decoration: underline; }
   .ln-tag { align-self: flex-start; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; padding: .2rem .55rem;
     border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
-  .ln-title { font-weight: 600; line-height: 1.3; }
   .ln-meta { font-size: .8rem; opacity: .65; }
   .ln-modal { max-width: 520px; width: calc(100% - 32px); border: 0; border-radius: 16px; padding: 1.75rem; }
   .ln-modal::backdrop { background: rgb(0 0 0 / .45); }
   .ln-modal h3 { margin: .6rem 0 .3rem; }
   .ln-x { all: unset; cursor: pointer; float: right; font-size: 1.6rem; line-height: 1; opacity: .6; }
   .ln-link { display: inline-block; margin-top: .5rem; color: var(--accent); font-weight: 600; }
-  .ln-blurb { font-size: .88rem; line-height: 1.45; opacity: .8; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 </style>
 
 

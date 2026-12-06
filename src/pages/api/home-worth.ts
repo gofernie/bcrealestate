@@ -2,7 +2,7 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
-import { suggestAddresses } from "../../lib/cma";
+import { suggestAddresses, valueSince } from "../../lib/cma";
 import { lookupHome, estimateHome, UPDATES, RATINGS } from "../../lib/homeWorth";
 import { POST as saveLead } from "./intent-lead";
 
@@ -68,13 +68,18 @@ export const POST: APIRoute = async ({ request, url }) => {
   const q = { mls: String(b.mls || "").replace(/[^A-Za-z0-9]/g, ""), address: String(b.address || "").slice(0, 160) };
   if (!q.mls && !q.address) return json({ error: "Enter your address." }, 400);
   const edits = { type: b.type ? String(b.type) : undefined, sqft: n(b.sqft), beds: n(b.beds), baths: n(b.baths), year: n(b.year) };
-  const ans = { boughtYear: n(b.boughtYear) || null, updates: Array.isArray(b.updates) ? b.updates.map(String).slice(0, 12) : [], rating: String(b.rating || ""), notes: String(b.notes || "").slice(0, 600) };
+  const ans = { boughtYear: n(b.boughtYear) || null, updates: Array.isArray(b.updates) ? b.updates.map(String).slice(0, 12) : [], rating: String(b.rating || ""), feel: b.feel == null || b.feel === "" ? null : Number(b.feel), notes: String(b.notes || "").slice(0, 600) };
   try {
     const r: any = await estimateHome(city, q, edits, ans, { raw: !email }); // home-worth-v2
     if (r.error === "needSqft") return json({ error: "needSqft", message: "What's the finished square footage?" }, 400);
     if (r.error && !email) return json({ error: r.error, message: r.error === "fewComps" ? "There aren't enough recent sales close to your home for an instant number. Leave your email and we'll prepare one by hand." : r.error }, 400);
 
     const out = r.error ? null : { value: r.value, lo: r.lo, hi: r.hi, confidence: r.confidence, comps: r.top.map(pubComp),
+      // home-worth-v3: active competition (public listing data, so prices are fine)
+      actives: (() => { // home-worth-v5: similar-age homes first (within 25 yrs), topped up with the rest
+        const all = (r.cma.actives || []).filter((x: any) => String(x.mls) !== String(r.subject?.mls || "")), y = Number(r.subject?.year) || 0;
+        const near = y ? all.filter((x: any) => x.year && Math.abs(Number(x.year) - y) <= 25) : all;
+        return near.concat(all.filter((x: any) => !near.includes(x))); })().slice(0, 3).map((x: any) => ({ mls: x.mls, address: String(x.address || "").split(",")[0], area: x.area || null, price: x.price, beds: x.beds || null, sqft: x.sqft || null, year: x.year || null, image: x.image || null })),
       condition: { pct: r.condition.pct, updates: r.condition.updates } };
     if (!email) return json(out);
 
@@ -91,6 +96,11 @@ export const POST: APIRoute = async ({ request, url }) => {
         subject: { beds: s.beds, baths: s.baths, sqft: s.sqft, year: s.year, lot: s.lot, type: s.type || s.family, area: s.area },
         comps: (c.comps || []).slice(0, 10).map((x: any) => ({ mls: x.mls, image: x.image || null, address: x.address, area: x.area, soldDate: x.soldDate, soldPrice: x.soldPrice, sqft: x.sqft, beds: x.beds, baths: x.baths, year: x.year, lot: x.lot, distKm: x.distKm, adjusted: x.adjusted, weight: x.weight })),
         actives: (c.actives || []).slice(0, 12).map((a: any) => ({ mls: a.mls, image: a.image, address: a.address, area: a.area, price: a.price, sqft: a.sqft, beds: a.beds, year: a.year, listedAt: a.listedAt })),
+        since: await (async () => { // home-worth-v5: purchase price moved by the sold-price index, shown for reference only
+          const h: any = (s.history || [])[0], p0 = Number(h?.price) || Number(s.lastSold?.price) || 0, m0 = String(h?.date || s.lastSold?.date || "").slice(0, 7);
+          if (!p0 || !/^\d{4}-\d{2}$/.test(m0)) return null;
+          try { const v: any = await valueSince(city, s.family, m0, p0); return v && !v.error ? v : null; } catch { return null; }
+        })(),
         sellerIntel: { updates: r.condition.updates, rating: r.condition.rating, notes: ans.notes || null, conditionPct: r.condition.pct, baseFrom: r.condition.baseFrom, value: r.value },
         agent, generatedAt: new Date().toISOString(),
       };

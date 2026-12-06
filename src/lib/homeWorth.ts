@@ -21,6 +21,14 @@ export const UPDATES: Record<string, { label: string; pct: number }> = {
   exterior: { label: "Deck / exterior / landscaping", pct: 0.5 },
   suite: { label: "Added a suite", pct: 3 },
 };
+// home-worth-v6: seller's own read vs similar homes nearby (slider -2..+2). Gentle on the upside: sellers rate high.
+export const FEEL: Record<string, { label: string; pct: number }> = {
+  "-2": { label: "Well below average", pct: -8 },
+  "-1": { label: "Below average", pct: -4 },
+  "0": { label: "About average", pct: 0 },
+  "1": { label: "Above average", pct: 3 },
+  "2": { label: "Well above average", pct: 6 },
+};
 export const RATINGS: Record<string, { label: string; pct: number }> = {
   great: { label: "Move-in ready", pct: 0 },
   wear: { label: "Some wear and tear", pct: -2 },
@@ -91,7 +99,7 @@ export async function lookupHome(city: string, q: { mls?: string; address?: stri
   } };
 }
 
-export type Answers = { boughtYear?: number | null; updates?: string[]; rating?: string; notes?: string };
+export type Answers = { boughtYear?: number | null; updates?: string[]; rating?: string; feel?: number | null; notes?: string };
 export type Edits = { type?: string; sqft?: number; beds?: number; baths?: number; year?: number };
 
 /** Step 2: the number. */
@@ -126,7 +134,9 @@ export async function estimateHome(city: string, q: { mls?: string; address?: st
   const picked = (ans.updates || []).filter((k) => UPDATES[k]);
   let upd = picked.reduce((t, k) => t + UPDATES[k].pct * (done.includes(k) ? 0.5 : 1), 0) * scale; // already updated when bought = a refresh, half credit
   upd = Math.min(upd, small ? 6 : 10);
-  const rate = (RATINGS[ans.rating || ""]?.pct || 0) * scale;
+  const feel = ans.feel != null ? FEEL[String(clamp(Math.round(Number(ans.feel)) || 0, -2, 2))] : null;
+  let rate = (feel ? feel.pct : RATINGS[ans.rating || ""]?.pct || 0) * scale;
+  if (feel && rate > 0 && picked.length) rate *= 0.5; // ticked updates already explain most of an "above average" feel
   // home-worth-v2: raw = the first, plain number (comps + own sale, no condition); the seller's answers refine it later
   const condNow = opts.raw ? 0 : clamp(base + upd + rate, small ? -10 : -15, small ? 8 : 12);
   const sinceSale = opts.raw ? 0 : upd + rate; // the home's own sale already reflects how it was then
@@ -145,7 +155,7 @@ export async function estimateHome(city: string, q: { mls?: string; address?: st
   return {
     subject: s, cma, compsOnly, compsPart, ownSale: os ? { ...os, adjustedNow: Math.round(ownNow), weight: a } : null,
     value: r5(likely), lo: r5(likely * core[0]), hi: r5(likely * core[1]),
-    condition: { pct: Math.round(condNow * 10) / 10, base: Math.round(base * 10) / 10, baseFrom, baseNotes, updates: picked.map((k) => UPDATES[k].label), rating: RATINGS[ans.rating || ""]?.label || null, sinceSale: Math.round(sinceSale * 10) / 10, lastSaleMls: ls.mls, lastSaleDate: ls.date },
+    condition: { pct: Math.round(condNow * 10) / 10, base: Math.round(base * 10) / 10, baseFrom, baseNotes, updates: picked.map((k) => UPDATES[k].label), rating: feel ? feel.label : RATINGS[ans.rating || ""]?.label || null, sinceSale: Math.round(sinceSale * 10) / 10, lastSaleMls: ls.mls, lastSaleDate: ls.date },
     top, confidence: cma.confidence?.level || "medium",
   };
 }

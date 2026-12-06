@@ -10,9 +10,34 @@ const {
   daysOnMarketContext, saleToListRollingAverage, saleToListContext, islandRank, islandList,
 } = await getMarketPulse(__sb, String(city));
 const citySlug = String(city).toLowerCase().trim();
+// pulse-frontpage-v1 (homepage embed): masthead + illustration to match the front-page news cards
+const lastMonth = String(monthlyHistory.at(-1)?.month || "").slice(0, 10);
+const edition = lastMonth ? new Intl.DateTimeFormat("en-CA", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${lastMonth}T00:00:00Z`)) : "";
+const stickerMon = lastMonth ? new Intl.DateTimeFormat("en-CA", { month: "short", timeZone: "UTC" }).format(new Date(`${lastMonth}T00:00:00Z`)).replace(".", "") : "";
+const trendUp = salesYoY != null ? salesYoY >= 0 : true;
+// pulse-range-v1: up to 10 years of monthly stats for the 1Y/2Y/5Y/10Y chart
+let pulseSeries: { m: string; p: number; s: number }[] = [];
+if (showLink) {
+  try {
+    const keys = Array.from(new Set([citySlug, citySlug.replace(/-/g, " ")]));
+    const { data } = await __sb.from("market_monthly_stats").select("month_start, sales, median_single_family_sold_price").in("city", keys).order("month_start", { ascending: false }).limit(121);
+    const rows = [...(data || [])].reverse();
+    pulseSeries = rows.map((r: any, i: number) => {
+      const win = rows.slice(Math.max(0, i - 2), i + 1).map((x: any) => Number(x.median_single_family_sold_price) || 0).filter((v: number) => v > 0);
+      return { m: String(r.month_start).slice(0, 7), p: win.length ? Math.round(win.reduce((t: number, v: number) => t + v, 0) / win.length) : 0, s: Number(r.sales) || 0 };
+    });
+  } catch (e) { console.error("pulse range history failed", e); }
+}
+const pulseRanges = [[12, "1Y"], [24, "2Y"], [60, "5Y"], [120, "10Y"]].filter(([n]) => pulseSeries.length >= (n as number) * 0.9 || n === 12);
+// pulse-serious-v1: plain chart ground with faint gridlines
+const pulseArt = (() => {
+  const grid = [28, 60, 92, 124].map((y) => '<line x1="0" y1="' + y + '" x2="400" y2="' + y + '" stroke="#e1e5e8" stroke-width="1" vector-effect="non-scaling-stroke"/>').join("");
+  return '<svg viewBox="0 0 400 150" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="400" height="150" fill="#f5f6f7"/>' + grid + '</svg>';
+})();
 ---
 <div class={"mpc" + (showLink ? " mpc--embed" : "")} style="--market-ink:#17131c;--market-muted:#6d6872;--market-line:rgba(45,35,55,.11);--market-text:#17131c;color:var(--market-ink);">
 <section data-pulse-lead style="width:min(1400px, calc(100% - 4rem));margin:28px auto 8px;">
+{showLink && (<header class="mpc-top"><span class="mpc-top-t">{cityLabel} housing market</span><span class="mpc-top-m">{edition ? `${edition} data` : ""} · Sold data indexed nightly</span></header>)}
 <div
   class="market-pulse"
   style="display:grid;grid-template-columns:minmax(255px,.75fr) minmax(0,1.5fr);gap:34px;align-items:stretch;"
@@ -46,6 +71,25 @@ const citySlug = String(city).toLowerCase().trim();
 </details>)}
 </aside>
    <div class="market-pulse__story">
+                {showLink && (
+                  <div class="mpc-chart" data-pulse-chart data-series={JSON.stringify(pulseSeries)}>
+                    <div class="mpc-chart-h"><div><span class="mpc-chart-t">{pulseSeries.some((x) => x.p) ? "Median house price" : "Sales per month"}</span><span class="mpc-chart-big"><b data-st-now>—</b> <span data-st-v></span> <em data-st-l></em></span></div><span class="mpc-range" role="tablist">{pulseRanges.map(([n, l], i) => <button type="button" data-n={n} class={i === 0 ? "on" : ""}>{l}</button>)}</span></div>
+                    <div class="mpc-art"><svg class="mpc-line" aria-hidden="true"></svg><div class="mpc-tip" hidden></div></div>
+                    <p class="mpc-src">{pulseSeries.some((x) => x.p) ? "Single-family homes, 3-month rolling median sold price. Bars show sales per month." : "Sales per month."} Source: board sold data, indexed nightly.</p>
+                    <div class="mpc-board">
+                      {[
+                        ["New listings / mo", activeListingsRollingAverage != null ? Math.round(activeListingsRollingAverage).toLocaleString() : "\u2014", pulseSupplyYoY],
+                        ["Sales / mo", salesRollingAverage != null ? Math.round(salesRollingAverage).toLocaleString() : "\u2014", salesYoY],
+                        ["Sales-to-active", salesToActive != null ? `${salesToActive.toFixed(1)}%` : "\u2014", null],
+                        ["Months of supply", monthsOfSupply != null ? monthsOfSupply.toFixed(1) : "\u2014", null],
+                        ["Median DOM", daysOnMarketRollingAverage != null ? `${Math.round(daysOnMarketRollingAverage)}d` : "\u2014", null],
+                        ["Sale / list", saleToListRollingAverage != null ? `${saleToListRollingAverage.toFixed(1)}%` : "\u2014", null],
+                      ].map(([k, v, c]) => (
+                        <div><span>{k}</span><b>{v}</b>{c != null && Number.isFinite(Number(c)) ? <i class={Number(c) >= 0 ? "up" : "dn"}>{Number(c) >= 0 ? "+" : "\u2212"}{Math.abs(Number(c)).toFixed(1)}% y/y</i> : <i>3-mo avg</i>}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div class="market-pulse__number" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:12px 0 22px;">
                 <div style="min-width:0;">
                   <span style="display:block;min-height:34px;margin-bottom:7px;color:var(--market-muted);font-size:.95rem;font-weight:850;letter-spacing:.08em;line-height:1.25;text-transform:uppercase;">{pulseSupplyLabel}</span>
@@ -91,6 +135,61 @@ const citySlug = String(city).toLowerCase().trim();
           </div>
 </section>
 </div>
+{showLink && <script is:inline>
+/* pulse-range-v2: price line + sales bars, axis labels, high/low, hover readout */
+(function () {
+  document.querySelectorAll("[data-pulse-chart]").forEach(function (box) {
+    if (box.dataset.bound) return; box.dataset.bound = "1";
+    var all = []; try { all = JSON.parse(box.dataset.series || "[]"); } catch (e) {}
+    var key = all.some(function (x) { return x.p > 0; }) ? "p" : "s";
+    var svg = box.querySelector(".mpc-line"), tip = box.querySelector(".mpc-tip"), ns = "http://www.w3.org/2000/svg", INK = "#111", MUTE = "#6b7177", MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+    var money = function (v) { return v >= 1e6 ? "$" + (v / 1e6).toFixed(2) + "M" : "$" + Math.round(v / 1000) + "K"; };
+    var fmt = function (v) { return key === "p" ? money(v) : Math.round(v) + ""; };
+    var mon = function (m, long) { var d = new Date(m + "-15T12:00:00Z"); return long ? d.toLocaleDateString("en-CA", { month: "long", year: "numeric", timeZone: "UTC" }) : d.toLocaleDateString("en-CA", { month: "short", timeZone: "UTC" }) + " ’" + String(d.getUTCFullYear()).slice(2); };
+    var el = function (t, a, txt) { var e = document.createElementNS(ns, t); for (var k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+    var cur = 12;
+    function draw(n) {
+      cur = n;
+      var pts = all.slice(-n).filter(function (x) { return x[key] > 0; });
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+      if (pts.length < 2) return;
+      var W = svg.clientWidth || 600, H = svg.clientHeight || 280, L = 4, R = 56, T = 18, B = 26, PW = W - L - R, PH = H - T - B;
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+      var vals = pts.map(function (x) { return x[key]; }), lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+      var stepRaw = (hi - lo || hi * 0.05) / 3, mag = Math.pow(10, Math.floor(Math.log10(stepRaw))), step = [1, 2, 2.5, 5, 10].map(function (k) { return k * mag; }).find(function (k) { return k >= stepRaw; });
+      var y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step; if (y1 === y0) y1 = y0 + step;
+      var X = function (i) { return L + (i * PW) / (pts.length - 1); }, Y = function (v) { return T + PH - ((v - y0) / (y1 - y0)) * PH; };
+      for (var t = y0; t <= y1 + 1e-6; t += step) { el("line", { x1: L, x2: L + PW, y1: Y(t), y2: Y(t), stroke: "#e6e6e6", "stroke-width": 1, "stroke-dasharray": "2 3" }); el("text", { x: W - 4, y: Y(t) + 4, "text-anchor": "end", "font-size": 11, "font-family": MONO, fill: MUTE }, fmt(t)); }
+      if (key === "p") { var smax = Math.max.apply(null, pts.map(function (x) { return x.s || 0; })) || 1, bw = Math.max(2, PW / pts.length * 0.35);
+        pts.forEach(function (x, i) { var bh = (x.s / smax) * PH * 0.28; el("rect", { x: X(i) - bw / 2, y: T + PH - bh, width: bw, height: bh, fill: "#c9ced2" }); }); }
+      el("line", { x1: L, x2: L + PW, y1: T + PH, y2: T + PH, stroke: INK, "stroke-width": 1 });
+      var every = Math.max(1, Math.ceil(pts.length / 6));
+      pts.forEach(function (x, i) { if (i % every && i !== pts.length - 1) return; if (i !== pts.length - 1 && pts.length - 1 - i < every * 0.6) return; el("line", { x1: X(i), x2: X(i), y1: T + PH, y2: T + PH + 4, stroke: INK }); el("text", { x: X(i), y: H - 6, "text-anchor": i === 0 ? "start" : i === pts.length - 1 ? "end" : "middle", "font-size": 11, "font-family": MONO, fill: MUTE }, mon(x.m)); });
+      var d = pts.map(function (x, i) { return (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(x[key]).toFixed(1); }).join(" ");
+      
+      el("path", { d: d, fill: "none", stroke: INK, "stroke-width": 1.6, "stroke-linejoin": "round", "stroke-linecap": "round" });
+      var hiI = vals.indexOf(hi), loI = vals.indexOf(lo);
+      [[hiI, "High"], [loI, "Low"]].forEach(function (z) { if (z[0] === pts.length - 1 || hi === lo) return; var px = X(z[0]), py = Y(vals[z[0]]); el("circle", { cx: px, cy: py, r: 3, fill: "#fff", stroke: INK, "stroke-width": 1.5 }); el("text", { x: px, y: z[1] === "High" ? py - 8 : py + 16, "text-anchor": px < L + 40 ? "start" : px > L + PW - 40 ? "end" : "middle", "font-size": 10, "font-family": MONO, fill: MUTE }, z[1].toUpperCase() + " " + fmt(vals[z[0]])); });
+      var lx = X(pts.length - 1), ly = Y(vals[vals.length - 1]); el("circle", { cx: lx, cy: ly, r: 4, fill: INK });
+      var hover = el("line", { x1: 0, x2: 0, y1: T, y2: T + PH, stroke: INK, "stroke-width": 1, "stroke-dasharray": "3 3", opacity: 0 });
+      var hdot = el("circle", { cx: 0, cy: 0, r: 4, fill: "#fff", stroke: INK, "stroke-width": 2, opacity: 0 });
+      svg.onmousemove = function (ev) { var r = svg.getBoundingClientRect(), mx = ev.clientX - r.left, i = Math.max(0, Math.min(pts.length - 1, Math.round(((mx - L) / PW) * (pts.length - 1)))); var x = pts[i];
+        hover.setAttribute("x1", X(i)); hover.setAttribute("x2", X(i)); hover.setAttribute("opacity", .5); hdot.setAttribute("cx", X(i)); hdot.setAttribute("cy", Y(x[key])); hdot.setAttribute("opacity", 1);
+        tip.hidden = false; tip.innerHTML = "<b>" + mon(x.m, true) + "</b>" + (key === "p" ? "<span>Median " + money(x.p) + "</span>" : "") + "<span>" + (x.s || 0) + " sales</span>"; tip.style.left = Math.min(Math.max(X(i) - 70, 0), W - 150) + "px"; };
+      svg.onmouseleave = function () { hover.setAttribute("opacity", 0); hdot.setAttribute("opacity", 0); tip.hidden = true; };
+      var ch = vals[vals.length - 1] / vals[0] - 1, up = ch >= 0, pc = Math.abs(ch * 100);
+      box.querySelector("[data-st-now]").textContent = fmt(vals[vals.length - 1]);
+      var sv = box.querySelector("[data-st-v]"); sv.textContent = (up ? "▲ " : "▼ ") + pc.toFixed(pc < 10 ? 1 : 0) + "%"; sv.className = up ? "up" : "dn";
+      box.querySelector("[data-st-l]").textContent = "over " + (n === 12 ? "the past year" : n / 12 + " years") + " · " + mon(pts[pts.length - 1].m, true);
+    }
+    box.querySelectorAll(".mpc-range button").forEach(function (b) {
+      b.addEventListener("click", function () { box.querySelectorAll(".mpc-range button").forEach(function (x) { x.classList.toggle("on", x === b); }); draw(Number(b.dataset.n)); });
+    });
+    var rt; addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { draw(cur); }, 120); });
+    draw(12);
+  });
+})();
+</script>}
 {fx && <script is:inline>
   (() => {
     const arrows = [...document.querySelectorAll('.market-pulse [data-arrow-next-to-value-v1]')].slice(0, 2); arrows.forEach((b) => { const s = b.textContent || ''; const up = /[\u25B2\u2191]/.test(s), dn = /[\u25BC\u2193]/.test(s); if (!up && !dn) return; const d = up ? 'M5 1.6 L8.9 8.4 H1.1 Z' : 'M1.1 1.6 H8.9 L5 8.4 Z'; b.innerHTML = `<svg viewBox="0 0 10 10" width="0.6em" height="0.6em" aria-hidden="true" style="display:block;overflow:visible"><path d="${d}" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg>`; });
@@ -193,4 +292,93 @@ const citySlug = String(city).toLowerCase().trim();
   .mpc--embed section[data-pulse-lead] { width: 100% !important; margin: 28px 0 8px !important; }
   @media (max-width: 720px) { .mpc--embed section[data-pulse-lead] { width: 100% !important; margin: 16px 0 8px !important; } }  .mpc__more { display: inline-block; margin-top: 20px; padding: 11px 18px; border-radius: 4px; background: var(--ink, #2f3b38); color: #fff !important; font-size: .88rem; font-weight: 700; text-decoration: none; }
   .mpc__more:hover { filter: brightness(1.1); }
+</style>
+<style is:inline>
+  /* pulse-frontpage-v1 + pulse-serious-v1: homepage only (.mpc--embed). Quiet, single slate ink, analysis tone */
+  .mpc--embed { --pk: #2b3a45; --pk2: #5b6b76; --pline: #d9dee2; }
+  .mpc--embed section[data-pulse-lead] { background: #fff !important; border: 1px solid #e3e3e3 !important; box-shadow: none !important; padding: 22px 24px 26px !important; box-sizing: border-box !important; }
+  .mpc--embed .mpc-mast { display: flex; flex-direction: column; align-items: center; color: var(--pk); }
+  .mpc--embed .mpc-mast small { font-family: Georgia, serif; font-weight: 700; font-size: .62rem; letter-spacing: .16em; text-transform: uppercase; line-height: 1; margin-bottom: 2px; }
+  .mpc--embed .mpc-mast-n { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-size: clamp(1.5rem, 2.8vw, 2.2rem); letter-spacing: -.01em; line-height: 1.05; text-align: center; }
+  .mpc--embed .mpc-dateline { align-self: stretch; display: flex; justify-content: space-between; gap: 10px; margin: 8px 0 20px; padding: 4px 0; border-top: 1px solid var(--pk); border-bottom: 1px solid var(--pk); font-family: Georgia, serif; font-size: .64rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--pk); }
+  .mpc--embed .market-pulse { margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; gap: 28px !important; }
+  .mpc--embed .market-pulse > .market-pulse__read { align-content: start !important; position: relative; margin: 0 !important; border-radius: 0 !important; background: #f5f6f7 !important; border-top: 2px solid var(--pk) !important; padding: 22px 22px 20px !important; color: var(--pk); }
+  .mpc--embed .market-pulse__eyebrow { display: inline-block !important; justify-self: start; padding: 0 !important; background: none !important; color: var(--pk2) !important; font-size: .66rem !important; letter-spacing: .14em !important; }
+  .mpc--embed .market-pulse__read h3 { font-family: Georgia, "Times New Roman", serif !important; font-weight: 700 !important; letter-spacing: -.015em !important; line-height: 1.08 !important; color: var(--pk) !important; font-size: clamp(1.7rem, 2.6vw, 2.3rem) !important; }
+  .mpc--embed .market-pulse__read > p:not(.market-pulse__eyebrow) { font-family: Georgia, serif !important; color: #4a555d !important; font-size: .95rem !important; }
+  .mpc--embed .market-pulse__evidence { color: var(--pk) !important; border-left: 2px solid var(--pk); padding-left: 10px; }
+  .mpc--embed .market-pulse > .market-pulse__story { padding-top: 0 !important; }
+  .mpc--embed .mpc-chart-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 0 0 10px; border-bottom: 1px solid var(--pk); }
+  .mpc--embed .mpc-chart-t { font-family: Georgia, serif; font-weight: 700; font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: var(--pk); }
+  .mpc--embed .mpc-range { display: inline-flex; border: 1px solid var(--pline); }
+  .mpc--embed .mpc-range button { border: 0; border-left: 1px solid var(--pline); background: #fff; color: var(--pk2); font: 700 .7rem/1 Georgia, serif; padding: 6px 10px; cursor: pointer; }
+  .mpc--embed .mpc-range button:first-child { border-left: 0; }
+  .mpc--embed .mpc-range button.on { background: var(--pk); color: #fff; }
+  .mpc--embed .mpc-art { position: relative; height: 290px; margin: 10px 0 4px; }
+  .mpc--embed .mpc-chart-big { display: block; margin-top: 6px; font-family: Georgia, serif; color: var(--pk); }
+  .mpc--embed .mpc-chart-big b { font-size: 1.9rem; font-weight: 700; letter-spacing: -.02em; }
+  .mpc--embed .mpc-chart-big span { font-size: .95rem; font-weight: 700; margin-left: 6px; }
+  .mpc--embed .mpc-chart-big span.up { color: #2f6b4f; } .mpc--embed .mpc-chart-big span.dn { color: #8a3b2e; }
+  .mpc--embed .mpc-chart-big em { font-size: .82rem; color: var(--pk2); margin-left: 4px; }
+  .mpc--embed .mpc-tip { position: absolute; top: 6px; width: 150px; padding: 7px 9px; background: #fff; border: 1px solid var(--pline); box-shadow: 0 4px 14px rgba(0,0,0,.08); font: .74rem/1.4 Georgia, serif; color: var(--pk); pointer-events: none; }
+  .mpc--embed .mpc-tip b, .mpc--embed .mpc-tip span { display: block; }
+  .mpc--embed .mpc-src { margin: 0 0 18px !important; padding-top: 6px; border-top: 1px solid var(--pline); font: italic .72rem/1.4 Georgia, serif !important; color: var(--pk2) !important; column-count: 1 !important; }
+  .mpc--embed .mpc-art svg { display: block; width: 100%; height: 100%; }
+  .mpc--embed .mpc-art .mpc-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .mpc--embed .market-pulse__number > div > span { font-family: Georgia, serif !important; color: var(--pk2) !important; font-size: .7rem !important; }
+  .mpc--embed .market-pulse__number > div > strong { font-family: Georgia, "Times New Roman", serif !important; font-weight: 700 !important; letter-spacing: -.02em !important; color: var(--pk) !important; font-size: clamp(2.1rem, 3.4vw, 3rem) !important; }
+  .mpc--embed .market-pulse__number > div > strong > span { filter: grayscale(1); opacity: .7; }
+  .mpc--embed .market-pulse__number > div > p { color: var(--pk) !important; }
+  .mpc--embed .market-pulse__story > h3 { font-family: Georgia, "Times New Roman", serif !important; font-weight: 700 !important; letter-spacing: -.01em !important; font-size: clamp(1.4rem, 2.2vw, 1.9rem) !important; color: var(--pk) !important; padding-top: 12px !important; border-top: 1px solid var(--pk) !important; }
+  .mpc--embed .market-pulse__story > p { font-family: Georgia, serif !important; font-size: .92rem !important; line-height: 1.6 !important; color: #3c474f !important; column-count: 2; column-gap: 24px; column-rule: 1px solid var(--pline); }
+  .mpc--embed .mpc__more { border-radius: 0 !important; background: var(--pk) !important; font-family: Georgia, serif !important; }
+  .mpc--embed .market-balance__track b { background: var(--pk) !important; }
+  /* pulse-bbg-v1: analytics column reads like a data terminal page */
+  .mpc--embed .market-pulse__story { --sans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-family: var(--sans); }
+  .mpc--embed .mpc-chart-h { border-bottom: 2px solid #111 !important; }
+  .mpc--embed .mpc-chart-t { font-family: var(--sans) !important; font-weight: 700 !important; font-size: .68rem !important; letter-spacing: .08em !important; color: #111 !important; }
+  .mpc--embed .mpc-chart-big { font-family: var(--mono) !important; color: #111 !important; }
+  .mpc--embed .mpc-chart-big b { font-size: 1.75rem !important; font-weight: 600 !important; letter-spacing: -.03em !important; }
+  .mpc--embed .mpc-chart-big span { font-family: var(--mono); font-size: .9rem !important; }
+  .mpc--embed .mpc-chart-big span.up { color: #0b7a3b !important; } .mpc--embed .mpc-chart-big span.dn { color: #c4161c !important; }
+  .mpc--embed .mpc-chart-big em { font-family: var(--sans) !important; font-style: normal !important; font-size: .72rem !important; color: #6b7177 !important; text-transform: uppercase; letter-spacing: .06em; }
+  .mpc--embed .mpc-range { border: 1px solid #111 !important; }
+  .mpc--embed .mpc-range button { font: 600 .68rem/1 var(--mono) !important; color: #111 !important; border-left-color: #111 !important; padding: 6px 9px !important; }
+  .mpc--embed .mpc-range button.on { background: #111 !important; color: #fff !important; }
+  .mpc--embed .mpc-tip { font: .72rem/1.45 var(--mono) !important; color: #111 !important; border: 1px solid #111 !important; box-shadow: none !important; border-radius: 0; }
+  .mpc--embed .mpc-src { font: .66rem/1.4 var(--sans) !important; font-style: normal !important; color: #6b7177 !important; border-top: 1px solid #e3e3e3 !important; }
+  .mpc--embed .mpc-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 2px solid #111; margin: 0 0 22px; }
+  .mpc--embed .mpc-board > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 8px; padding: 9px 12px 9px 0; border-bottom: 1px solid #e3e3e3; }
+  .mpc--embed .mpc-board > div:not(:nth-child(3n+1)) { padding-left: 12px; border-left: 1px solid #e3e3e3; }
+  .mpc--embed .mpc-board span { font: 700 .62rem/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: #6b7177; }
+  .mpc--embed .mpc-board b { grid-row: span 2; font: 600 1.25rem/1 var(--mono); color: #111; text-align: right; letter-spacing: -.02em; }
+  .mpc--embed .mpc-board i { font: .66rem/1.2 var(--mono); font-style: normal; color: #6b7177; }
+  .mpc--embed .mpc-board i.up, .mpc--embed .mpc-board i.dn { font: 700 .9rem/1.2 var(--mono); margin-top: 3px; }
+  .mpc--embed .mpc-board i.up { color: #0b7a3b; } .mpc--embed .mpc-board i.dn { color: #c4161c; }
+  .mpc--embed .market-pulse__number { display: none !important; }
+  .mpc--embed .market-balance__head span { font-family: var(--sans) !important; color: #111 !important; }
+  .mpc--embed .market-balance__head strong { font-family: var(--mono) !important; font-weight: 600 !important; }
+  .mpc--embed .market-balance__head em, .mpc--embed .market-balance__scale { font-family: var(--sans) !important; }
+  .mpc--embed .market-balance__track i { border-radius: 0 !important; }
+  .mpc--embed .market-balance__track b { border-radius: 0 !important; width: 4px !important; height: 18px !important; margin-left: -2px !important; border: 0 !important; background: #111 !important; box-shadow: none !important; }
+  .mpc--embed .market-pulse__story > h3 { font-family: var(--sans) !important; font-weight: 700 !important; font-size: .74rem !important; letter-spacing: .08em !important; text-transform: uppercase; border-top: 2px solid #111 !important; padding-top: 10px !important; color: #111 !important; }
+  .mpc--embed .market-pulse__story > p { font-family: var(--sans) !important; font-size: .88rem !important; line-height: 1.55 !important; color: #222 !important; }
+  .mpc--embed .mpc__more { font-family: var(--sans) !important; font-style: normal !important; background: #111 !important; letter-spacing: .02em; }
+  /* pulse-bbg-v2: no newspaper feel anywhere in this section */
+  .mpc--embed .mpc-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding-bottom: 10px; margin-bottom: 18px; border-bottom: 2px solid #111; font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  .mpc--embed .mpc-top-t { font-size: 1.35rem; font-weight: 700; letter-spacing: -.01em; color: #111; }
+  .mpc--embed .mpc-top-m { font: .7rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #6b7177; text-transform: uppercase; letter-spacing: .04em; }
+  .mpc--embed .market-pulse > .market-pulse__read { font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif !important; background: #f6f7f8 !important; border-top: 2px solid #111 !important; color: #111 !important; }
+  .mpc--embed .market-pulse__read [data-pulse-left] span { font-family: inherit !important; }
+  .mpc--embed .market-pulse__eyebrow { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif !important; color: #6b7177 !important; }
+  .mpc--embed .market-pulse__read h3 { font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif !important; font-weight: 700 !important; letter-spacing: -.02em !important; line-height: 1.12 !important; color: #111 !important; font-size: clamp(1.5rem, 2.3vw, 2rem) !important; }
+  .mpc--embed .market-pulse__read > p:not(.market-pulse__eyebrow) { font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif !important; color: #333 !important; font-size: .9rem !important; line-height: 1.55 !important; }
+  .mpc--embed .market-pulse__evidence { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif !important; color: #111 !important; border-left: 3px solid #111 !important; }
+  .mpc--embed .market-pulse__read details { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif !important; }
+  @media (max-width: 720px) { .mpc--embed .mpc-board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mpc--embed .mpc-board > div:not(:nth-child(3n+1)) { padding-left: 0; border-left: 0; } .mpc--embed .mpc-board > div:nth-child(even) { padding-left: 12px; border-left: 1px solid #e3e3e3; } }
+  @media (max-width: 720px) {
+    .mpc--embed section[data-pulse-lead] { padding: 16px 14px 20px !important; }
+    .mpc--embed .mpc-dateline span:nth-child(3) { display: none; }
+    .mpc--embed .market-pulse__story > p { column-count: 1; }
+  }
 </style>
