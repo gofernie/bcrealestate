@@ -27,6 +27,13 @@ async function repliedRecently(sb: any, host: string, v: string) {
   return !!count;
 }
 
+// bot-online-v1: has the agent replied in this conversation lately? Then the assistant stays out of it.
+async function agentInThread(sb: any, host: string, v: string) {
+  if (!okVid(v)) return false;
+  const { count } = await sb.from("demo_chat_messages").select("id", { count: "exact", head: true }).eq("host", host).eq("visitor_id", v).eq("sender", "chris").gte("created_at", new Date(Date.now() - 2 * 3600_000).toISOString());
+  return !!count;
+}
+
 async function thread(sb: any, siteId: string, host: string, v: string) {
   const { data } = await sb.from("demo_chat_messages").select("id, created_at, sender, body, site_id").eq("host", host).eq("visitor_id", v).order("id", { ascending: true }).limit(200);
   return (data || []).filter((m: any) => !m.site_id || m.site_id === siteId).map(({ site_id, ...m }: any) => m);
@@ -77,13 +84,16 @@ export const POST: APIRoute = async ({ request, url }) => {
       } catch {}
     }
   }
-  if (!online) { // site-chat-demo-v1: demo sites get the assistant too (as the agent's site would)
+  // bot-online-v1: the assistant answers instantly even while you're online, until you reply in this conversation
+  // (demo sites too, so agents see exactly how their own site would work; Feedback is their line to you)
+  const botAnswers = !online || !(await agentInThread(sb, site.host, v).catch(() => true));
+  if (botAnswers) { // site-chat-demo-v1: demo sites get the assistant too (as the agent's site would)
     // chat-away-text-v1: you're away: text you (your sites) or email the agent on the first message of a conversation
     if (!count) {
       const who = site.demo ? site.host.split(".")[0] + " (demo)" : "a visitor on " + site.host;
       try {
         if (!pushed) {
-          if (site.chrisAnswers) await smsChris(`Chat (you're away, the assistant is answering) from ${who}: ${body.slice(0, 280)}\nJump in: https://bc.realestate/admin/chat`);
+          if (site.chrisAnswers) await smsChris(`Chat (${online ? "the assistant answered, jump in anytime" : "you're away, the assistant is answering"}) from ${who}: ${body.slice(0, 280)}\nJump in: https://bc.realestate/admin/chat`);
           else await emailAgent(site.agentEmail, `New chat on ${site.host}`, `${body}\n\nThe assistant is answering. Jump in live: https://${site.host}/admin/chat`);
         }
       } catch {}
@@ -99,7 +109,7 @@ export const POST: APIRoute = async ({ request, url }) => {
     }
     try {
       const hist = await thread(sb, site.id, site.host, v);
-      const reply = await botReply(sb, { site: { ...site, name: site.agentName }, history: hist, page: String(b.page || ""), origin: url.origin });
+      const reply = await botReply(sb, { site: { ...site, name: site.agentName }, history: hist, page: String(b.page || ""), origin: url.origin, agentOnline: online });
       const text = reply || `Sorry, I can't answer that right now. Leave your name and email or phone and ${site.agentName === "us" ? "we'll" : site.agentName + " will"} get back to you.`;
       const { error: be } = await sb.from("demo_chat_messages").insert({ site_id: site.id, host: site.host, visitor_id: v, sender: "bot", body: text });
       if (be) { console.error("site bot save", be.message); const msgs = await thread(sb, site.id, site.host, v); return json({ ok: true, online, messages: [...msgs, { id: Date.now(), created_at: new Date().toISOString(), sender: "bot", body: text }] }); }

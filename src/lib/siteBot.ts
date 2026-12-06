@@ -195,7 +195,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
   return { error: "Unknown tool" };
 }
 
-export async function botReply(sb: any, o: { site: any; history: { sender: string; body: string }[]; page: string; origin: string; asAgent?: boolean }): Promise<string | null> {
+export async function botReply(sb: any, o: { site: any; history: { sender: string; body: string }[]; page: string; origin: string; asAgent?: boolean; agentOnline?: boolean }): Promise<string | null> {
   const key = env("ANTHROPIC_API_KEY"); if (!key) return null;
   const city = (String(o.page || "").split("/")[1] || "nanaimo").toLowerCase().replace(/[^a-z-]/g, "") || "nanaimo";
   const agent = o.site.name === "us" ? "the agent" : o.site.name;
@@ -215,10 +215,14 @@ Rules:
 - For "show me more", call search_listings again with the next offset. For "which areas", use area_breakdown and list each area with its count and price range.
 - After showing homes, offer once to send the list to their email or phone so they have it (and ${agent} can help). If they give one, call send_list with those MLS numbers, then confirm.
 - Every home you mention gets a link using its url from the tools, written exactly like [#205 4971 Songbird Pl](/nanaimo/listing/1055230). For lists, one home per line: "- [address](url) · $price · 2 bed, 2 bath · area". Never make up a url.`;
-  // bot-draft-voice-v1: "Draft with assistant" writes the reply the agent will send as themselves
-  const sys = o.asAgent ? system + `
+  // bot-online-v1: the agent is online and watching this chat: hand off to them here instead of collecting contact details
+  const sysBase = o.agentOnline && !o.asAgent ? system + `
 
-You are drafting a reply that ${agent} will review and send personally, so write in first person as ${agent} (never call yourself an assistant or mention being automated). Same data rules: numbers only from your tools. ${agent} can add their own opinion before sending.` : system;
+${agent} is online right now and can see this chat. For anything you'd hand to ${agent} (price, offers, showings, advice), say ${agent} will jump in here shortly; only ask for an email or phone if the visitor wants to be contacted later.` : system;
+  // bot-draft-voice-v1: "Draft with assistant" writes the reply the agent will send as themselves
+  const sys = o.asAgent ? sysBase + `
+
+You are drafting a reply that ${agent} will review and send personally, so write in first person as ${agent} (never call yourself an assistant or mention being automated). Same data rules: numbers only from your tools. ${agent} can add their own opinion before sending.` : sysBase;
   const messages: any[] = [];
   for (const m of o.history.slice(-16)) {
     const role = m.sender === "agent" ? "user" : "assistant";

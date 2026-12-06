@@ -46,15 +46,21 @@ const DEMO_FEEDBACK_WIDGET = `
 @media (prefers-reduced-motion:reduce){#lfb-btn.lfb-hop,#lfb-btn.live,#lfb-btn.live .lfb-dot{animation:none}}
 #lfb-btn .lfb-n{display:none;margin-left:7px;background:#fff;color:#ff4f2e;border-radius:999px;padding:1px 6px;font-size:12px}
 #lfb-btn .lfb-n.on{display:inline-block}
-#lfc-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(340px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;overflow:hidden}
+#lfc-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(442px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;overflow:hidden}
 #lfc-panel.open{display:flex;flex-direction:column}
-#lfc-head{background:#16a34a;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center}
+#lfc-head{background:#16a34a;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;cursor:move;touch-action:none;user-select:none}
 #lfc-head b{font-size:15px}#lfc-head span{font-size:12px;opacity:.9;display:block}
 #lfc-x{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:5px 9px;cursor:pointer;font:inherit}
-#lfc-msgs{height:min(320px,50vh);overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px;background:#faf9f7}
+#lfc-msgs{height:min(416px,60vh);overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px;background:#faf9f7}
 .lfc-m{max-width:80%;padding:7px 11px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word}
 .lfc-m.agent{align-self:flex-end;background:#16a34a;color:#fff}.lfc-m.chris{align-self:flex-start;background:#eceae5}
 .lfc-hi{color:#5d6868;font-size:13px;text-align:center;margin:6px 0}
+.lfc-ask>div{margin-top:2px}.lfc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.lfc-chips button{border:1px solid #cfd6d6;background:#fff;color:#1f2933;border-radius:999px;padding:6px 10px;font:600 13px/1.2 system-ui,-apple-system,sans-serif;cursor:pointer}.lfc-chips button:hover{background:#f2f5f5}
+#lfc-nudge{position:fixed;left:16px;bottom:16px;z-index:2147483002;width:min(300px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.25);padding:14px 14px 12px;font:14px/1.4 system-ui,-apple-system,sans-serif;animation:lfc-in .25s ease-out}
+#lfc-nudge b{display:block;padding-right:18px;margin-bottom:3px}#lfc-nudge span{display:block;color:#5d6868;font-size:13px}
+#lfc-nudge .lfc-ngo{margin-top:10px;width:100%;border:0;border-radius:8px;background:#1f2933;color:#fff;padding:10px;font:700 14px/1 system-ui,-apple-system,sans-serif;cursor:pointer}
+#lfc-nudge .lfc-nx{position:absolute;top:6px;right:8px;border:0;background:none;font-size:20px;line-height:1;color:#8a9494;cursor:pointer}
+@keyframes lfc-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .lfc-bot>span{display:block;font-size:11px;font-weight:700;color:#5d6868;margin-bottom:2px}
 .lfc-bot,.lfc-richwrap{white-space:normal}
 .lfc-home{display:flex;gap:8px;align-items:center;background:#fff;border-radius:8px;padding:5px;margin:5px 0;text-decoration:none;color:inherit;border:1px solid #e3e1dc}
@@ -126,9 +132,9 @@ const DEMO_FEEDBACK_WIDGET = `
   function paint(){
     var end=box.scrollHeight-box.scrollTop-box.clientHeight<40;
     var bot=PUB&&!live;
-    box.innerHTML='<div class="lfc-hi">'+(live?(PUB?who+" is online. Ask anything.":"Chris is online. Ask anything about your demo site."):(PUB?"Hi! I'm an automated assistant. Ask me about homes for sale, a listing or the market here. For advice on price or offers, I'll connect you with "+(botWho==="us"?"the agent":botWho)+".":who+" is away right now. Your message is saved and you'll get a reply here."))+'</div>'+msgs.map(function(m){return m.sender==="bot"?'<div class="lfc-m chris lfc-bot"><span>Assistant</span>'+rich(m.body)+'</div>':'<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+(m.sender==="chris"?'<div class="lfc-richwrap">'+rich(m.body)+'</div>':esc(m.body))+'</div>';}).join("")+((typing||chrisTyping)?'<div class="lfc-m chris lfc-typing" aria-label="typing"><i></i><i></i><i></i></div>':'');
+    box.innerHTML='<div class="lfc-hi">'+(live?(PUB?who+" is online. Ask anything.":"Chris is online. Ask anything about your demo site."):(PUB?"Hi! I'm an automated assistant. Ask me about homes for sale, a listing or the market here. For advice on price or offers, I'll connect you with "+(botWho==="us"?"the agent":botWho)+".":who+" is away right now. Your message is saved and you'll get a reply here."))+'</div>'+msgs.map(function(m){return m.sender==="bot"?'<div class="lfc-m chris lfc-bot"><span>Assistant</span>'+rich(m.body)+'</div>':'<div class="lfc-m '+(m.sender==="chris"?"chris":"agent")+'">'+(m.sender==="chris"?'<div class="lfc-richwrap">'+rich(m.body)+'</div>':esc(m.body))+'</div>';}).join("")+askBubble()+((typing||chrisTyping)?'<div class="lfc-m chris lfc-typing" aria-label="typing"><i></i><i></i><i></i></div>':'');
     if(end)box.scrollTop=box.scrollHeight;
-    document.getElementById("lfc-sub").textContent=live?"Online now":(PUB?"Instant answers · automated assistant":"Away · replies come here");
+    document.getElementById("lfc-sub").textContent=live?(PUB?"Online now · instant answers from the assistant":"Online now"):(PUB?"Instant answers · automated assistant":"Away · replies come here");
     cp.classList.toggle("lfc-botmode",bot);
     var last=msgs.length?msgs[msgs.length-1].id:0,unread=(!live||cp.classList.contains("open"))?0:msgs.filter(function(m){return m.sender==="chris"&&m.id>seen;}).length;
     if(cp.classList.contains("open")&&last>seen){seen=last;try{localStorage.setItem("lfc_seen",String(seen));}catch(_){}}
@@ -181,10 +187,56 @@ const DEMO_FEEDBACK_WIDGET = `
   var tipEl=document.getElementById("lfb-tip");if(tipEl)tipEl.onclick=function(){tipEl.classList.remove("on");if(!cp.classList.contains("open"))window.__lfc.toggle();};
   b.addEventListener("click",function(){if(tipEl)tipEl.classList.remove("on");});
   document.getElementById("lfc-form").onsubmit=function(e){e.preventDefault();var t=inp.value.trim();if(!t)return;inp.value="";msgs.push({id:1e15,sender:"agent",body:t});typing=PUB&&!live;paint();box.scrollTop=box.scrollHeight;
-    fetch("/api/demo-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({v:vid,message:t,page:location.pathname+location.search})}).then(function(r){return r.json();}).then(function(j){typing=false;if(j.thumbs)for(var tk in j.thumbs)thumbs[tk]=j.thumbs[tk];if(j.messages){msgs=j.messages;paint();box.scrollTop=box.scrollHeight;}}).catch(function(){typing=false;paint();});};
+    fetch("/api/demo-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({v:vid,message:t,page:lfcPage()})}).then(function(r){return r.json();}).then(function(j){typing=false;if(j.thumbs)for(var tk in j.thumbs)thumbs[tk]=j.thumbs[tk];if(j.messages){msgs=j.messages;paint();box.scrollTop=box.scrollHeight;}}).catch(function(){typing=false;paint();});};
   inp.addEventListener("keydown",function(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();document.getElementById("lfc-form").requestSubmit();}});
   // check straight away when they come back to the tab (background tabs only check about once a minute)
   document.addEventListener("visibilitychange",function(){if(!document.hidden)load();});
+  // ask-home-v1: "Ask about this home" opens the chat on the listing that's open (public sites). Messages sent while
+  // a listing is open carry it in the page address (?mls=), so the assistant (or the agent) knows which home.
+  var askCtx=null;
+  function curListing(){try{var sh=document.getElementById("preview-sheet");if(!sh||!sh.classList.contains("open")||typeof window.__leadData!=="function")return null;var d=window.__leadData()||{};var id=d.mls_number||d.listing_id||"";return id?{mls:String(id),address:String(d._address||d.address||"").split(",")[0]}:null;}catch(_){return null;}}
+  function lfcPage(){var l=curListing()||askCtx;var p=location.pathname;if(!l)return p+location.search;return p+"?mls="+encodeURIComponent(l.mls);}
+  window.__lfcAsk=function(){if(!PUB)return false;var l=curListing();if(!l)return false;askCtx={mls:l.mls,address:l.address,at:msgs.length};hideNudge();if(!cp.classList.contains("open"))window.__lfc.toggle();else paint();setTimeout(function(){box.scrollTop=box.scrollHeight;},50);return true;};
+  function askBubble(){if(!askCtx||msgs.length>askCtx.at+0&&msgs.slice(askCtx.at).some(function(m){return m.sender==="agent";}))return "";
+    var q=["What are the taxes and fees?","How long has it been listed?","Can I book a showing?"];
+    return '<div class="lfc-m chris lfc-bot lfc-ask"><span>'+(live?"About this home":"Assistant")+'</span><div>Ask me anything about '+esc(askCtx.address||"this home")+': taxes, strata fees, year built, how long it has been listed. For a showing or advice on price, I will connect you with '+esc(live?who:(botWho==="us"?"the agent":botWho))+'.</div><div class="lfc-chips">'+q.map(function(t){return '<button type="button" data-lfc-q="'+esc(t)+'">'+esc(t)+'</button>';}).join("")+'</div></div>';}
+  box.addEventListener("click",function(e){var c=e.target.closest&&e.target.closest("[data-lfc-q]");if(!c)return;e.preventDefault();inp.value=c.getAttribute("data-lfc-q");document.getElementById("lfc-form").requestSubmit();});
+  // ask-home-v1: offer help once a visit, after real interest in a home: 35s on one listing, a second look at the
+  // same listing, or a 4th different listing. Never while the chat is open or once they've chatted.
+  var nudgeEl=null,nudgeT=null,dwellT=null,lastOpen="";
+  function hideNudge(){if(nudgeEl){nudgeEl.remove();nudgeEl=null;}clearTimeout(nudgeT);}
+  function nudged(){try{return !!sessionStorage.getItem("lfc_nudged");}catch(_){return true;}}
+  function showNudge(l){if(!PUB||nudged()||cp.classList.contains("open")||msgs.some(function(m){return m.sender==="agent";}))return;
+    try{sessionStorage.setItem("lfc_nudged","1");}catch(_){}
+    nudgeEl=document.createElement("div");nudgeEl.id="lfc-nudge";nudgeEl.setAttribute("role","status");
+    nudgeEl.innerHTML='<button type="button" class="lfc-nx" aria-label="Dismiss">×</button><b>Questions about '+esc(l.address||"this home")+'?</b><span>Taxes, fees, how long it has been listed. Ask and get an answer right here.</span><button type="button" class="lfc-ngo">Ask about this home</button>';
+    document.body.appendChild(nudgeEl);
+    nudgeEl.querySelector(".lfc-nx").onclick=hideNudge;
+    nudgeEl.querySelector(".lfc-ngo").onclick=function(){if(!window.__lfcAsk())hideNudge();};
+    nudgeT=setTimeout(hideNudge,20000);}
+  (function watch(){var sh=document.getElementById("preview-sheet");if(!sh||!window.MutationObserver||!PUB)return;
+    new MutationObserver(function(){clearTimeout(dwellT);
+      if(!sh.classList.contains("open")){hideNudge();askCtx=null;lastOpen="";return;}
+      setTimeout(function(){var l=curListing();if(!l||l.mls===lastOpen)return;lastOpen=l.mls;
+        var seenL=[];try{seenL=JSON.parse(sessionStorage.getItem("lfc_viewed")||"[]");}catch(_){}
+        var again=seenL.indexOf(l.mls)>=0;if(!again){seenL.push(l.mls);try{sessionStorage.setItem("lfc_viewed",JSON.stringify(seenL.slice(-50)));}catch(_){}}
+        if(again||seenL.length>=4)return void setTimeout(function(){var c=curListing();if(c&&c.mls===l.mls)showNudge(c);},4000);
+        dwellT=setTimeout(function(){var c=curListing();if(c&&c.mls===l.mls)showNudge(c);},35000);},400);
+    }).observe(sh,{attributes:true,attributeFilter:["class"]});})();
+  // chat-drag-v1: drag the chat by its header; the spot is remembered (kept on screen if the window shrinks)
+  (function(){var head=document.getElementById("lfc-head");if(!head)return;
+    var KEY="lfc_pos",drag=null;
+    function clamp(x,y){var w=cp.offsetWidth||442,h=cp.offsetHeight||480;return{x:Math.max(8,Math.min(x,innerWidth-w-8)),y:Math.max(8,Math.min(y,innerHeight-h-8))};}
+    function place(x,y){var p=clamp(x,y);cp.style.left=p.x+"px";cp.style.top=p.y+"px";cp.style.bottom="auto";return p;}
+    function restore(){var s=null;try{s=JSON.parse(localStorage.getItem(KEY)||"null");}catch(_){}if(s&&cp.classList.contains("open"))place(s.x,s.y);}
+    head.addEventListener("pointerdown",function(e){if(e.button>0||(e.target.closest&&e.target.closest("button")))return;var r=cp.getBoundingClientRect();drag={dx:e.clientX-r.left,dy:e.clientY-r.top,id:e.pointerId};try{head.setPointerCapture(e.pointerId);}catch(_){}e.preventDefault();});
+    head.addEventListener("pointermove",function(e){if(!drag||e.pointerId!==drag.id)return;place(e.clientX-drag.dx,e.clientY-drag.dy);});
+    function end(e){if(!drag)return;drag=null;var r=cp.getBoundingClientRect();try{localStorage.setItem(KEY,JSON.stringify({x:Math.round(r.left),y:Math.round(r.top)}));}catch(_){}}
+    head.addEventListener("pointerup",end);head.addEventListener("pointercancel",end);
+    head.addEventListener("dblclick",function(e){if(e.target.closest&&e.target.closest("button"))return;try{localStorage.removeItem(KEY);}catch(_){}cp.style.left="";cp.style.top="";cp.style.bottom="";});
+    new MutationObserver(restore).observe(cp,{attributes:true,attributeFilter:["class"]});
+    addEventListener("resize",function(){if(cp.style.top)place(parseFloat(cp.style.left),parseFloat(cp.style.top));});
+    restore();})();
   window.addEventListener("focus",load);
   load();schedule();
 })();
