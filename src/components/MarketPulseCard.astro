@@ -1,7 +1,7 @@
 ---
 import { createClient } from "@supabase/supabase-js";
 import { getMarketPulse } from "../lib/marketPulse";
-const { city = "nanaimo", showLink = false, fx = true } = Astro.props;
+const { city = "nanaimo", showLink = false, fx = true, skin = showLink } = Astro.props; // pulse-skin-v1: skin = data-page look without the homepage chart/link
 const __sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
 const {
   cityLabel, monthlyHistory, marketPulseRead, salesToActive, monthsOfSupply, priorSalesToActive,
@@ -17,7 +17,7 @@ const stickerMon = lastMonth ? new Intl.DateTimeFormat("en-CA", { month: "short"
 const trendUp = salesYoY != null ? salesYoY >= 0 : true;
 // pulse-range-v1: up to 10 years of monthly stats for the 1Y/2Y/5Y/10Y chart
 let pulseSeries: { m: string; p: number; s: number }[] = [];
-if (showLink) {
+if (skin) {
   try {
     const keys = Array.from(new Set([citySlug, citySlug.replace(/-/g, " ")]));
     const { data } = await __sb.from("market_monthly_stats").select("month_start, sales, median_single_family_sold_price").in("city", keys).order("month_start", { ascending: false }).limit(121);
@@ -35,9 +35,9 @@ const pulseArt = (() => {
   return '<svg viewBox="0 0 400 150" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="400" height="150" fill="#f5f6f7"/>' + grid + '</svg>';
 })();
 ---
-<div class={"mpc" + (showLink ? " mpc--embed" : "")} style="--market-ink:#17131c;--market-muted:#6d6872;--market-line:rgba(45,35,55,.11);--market-text:#17131c;color:var(--market-ink);">
+<div class={"mpc" + (skin ? " mpc--embed" : "") + (skin && !showLink ? " mpc--page" : "")} style="--market-ink:#17131c;--market-muted:#6d6872;--market-line:rgba(45,35,55,.11);--market-text:#17131c;color:var(--market-ink);">
 <section data-pulse-lead style="width:min(1400px, calc(100% - 4rem));margin:28px auto 8px;">
-{showLink && (<header class="mpc-top"><span class="mpc-top-t">{cityLabel} housing market</span><span class="mpc-top-m">{edition ? `${edition} data` : ""} · Sold data indexed nightly</span></header>)}
+{skin && (<header class="mpc-top"><span class="mpc-top-t">{cityLabel} housing market</span><span class="mpc-top-m">{edition ? `${edition} data` : ""} · Sold data indexed nightly</span></header>)}
 <div
   class="market-pulse"
   style="display:grid;grid-template-columns:minmax(255px,.75fr) minmax(0,1.5fr);gap:34px;align-items:stretch;"
@@ -71,11 +71,14 @@ const pulseArt = (() => {
 </details>)}
 </aside>
    <div class="market-pulse__story">
-                {showLink && (
+                {skin && (
                   <div class="mpc-chart" data-pulse-chart data-series={JSON.stringify(pulseSeries)}>
                     <div class="mpc-chart-h"><div><span class="mpc-chart-t">{pulseSeries.some((x) => x.p) ? "Median house price" : "Sales per month"}</span><span class="mpc-chart-big"><b data-st-now>—</b> <span data-st-v></span> <em data-st-l></em></span></div><span class="mpc-range" role="tablist">{pulseRanges.map(([n, l], i) => <button type="button" data-n={n} class={i === 0 ? "on" : ""}>{l}</button>)}</span></div>
                     <div class="mpc-art"><svg class="mpc-line" aria-hidden="true"></svg><div class="mpc-tip" hidden></div></div>
                     <p class="mpc-src">{pulseSeries.some((x) => x.p) ? "Single-family homes, 3-month rolling median sold price. Bars show sales per month." : "Sales per month."} Source: board sold data, indexed nightly.</p>
+                  </div>
+                )}
+                {skin && (
                     <div class="mpc-board">
                       {[
                         ["New listings / mo", activeListingsRollingAverage != null ? Math.round(activeListingsRollingAverage).toLocaleString() : "\u2014", pulseSupplyYoY],
@@ -88,7 +91,6 @@ const pulseArt = (() => {
                         <div><span>{k}</span><b>{v}</b>{c != null && Number.isFinite(Number(c)) ? <i class={Number(c) >= 0 ? "up" : "dn"}>{Number(c) >= 0 ? "+" : "\u2212"}{Math.abs(Number(c)).toFixed(1)}% y/y</i> : <i>3-mo avg</i>}</div>
                       ))}
                     </div>
-                  </div>
                 )}
                 <div class="market-pulse__number" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:12px 0 22px;">
                 <div style="min-width:0;">
@@ -135,7 +137,7 @@ const pulseArt = (() => {
           </div>
 </section>
 </div>
-{showLink && <script is:inline>
+{skin && <script is:inline>
 /* pulse-range-v2: price line + sales bars, axis labels, high/low, hover readout */
 (function () {
   document.querySelectorAll("[data-pulse-chart]").forEach(function (box) {
@@ -185,8 +187,11 @@ const pulseArt = (() => {
     box.querySelectorAll(".mpc-range button").forEach(function (b) {
       b.addEventListener("click", function () { box.querySelectorAll(".mpc-range button").forEach(function (x) { x.classList.toggle("on", x === b); }); draw(Number(b.dataset.n)); });
     });
-    var rt; addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { draw(cur); }, 120); });
-    draw(12);
+    // pulse-range-v3: redraw whenever the chart box changes size (styles can land after this script runs)
+    var rt, lastW = 0; var redraw = function () { var w = svg.clientWidth; if (!w || w === lastW) return; lastW = w; draw(cur); };
+    if (window.ResizeObserver) new ResizeObserver(function () { clearTimeout(rt); rt = setTimeout(redraw, 60); }).observe(svg);
+    addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(redraw, 120); });
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { lastW = 0; redraw(); }); else requestAnimationFrame(function () { lastW = 0; redraw(); });
   });
 })();
 </script>}
@@ -212,7 +217,7 @@ const pulseArt = (() => {
 (function () {
   function flat() {
     document.querySelectorAll(".mpc--embed").forEach(function (card) {
-      var host = card.parentElement; if (!host || host === document.body) return;
+      var host = card.parentElement; if (!host || host === document.body || host.classList.contains("locus-home-market")) return;
       ["border", "background", "box-shadow", "padding"].forEach(function (k) { host.style.setProperty(k, k === "background" ? "none" : k === "box-shadow" ? "none" : "0", "important"); });
       var sec = card.querySelector("section[data-pulse-lead]");
       if (sec) { sec.style.setProperty("width", "100%", "important"); sec.style.setProperty("margin-left", "0", "important"); sec.style.setProperty("margin-right", "0", "important"); }
@@ -288,7 +293,7 @@ const pulseArt = (() => {
     section[data-pulse-lead] .market-balance__head > span { flex-basis: 100% !important; }
   }
   /* embed-v1: on other pages, drop the host's old frame so the card matches Market Intel */
-  *:has(> .mpc--embed) { border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 !important; }
+  *:has(> .mpc--embed):not(.locus-home-market) { border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 !important; } /* site-bands-v2: the homepage host is a tone band now */
   .mpc--embed section[data-pulse-lead] { width: 100% !important; margin: 28px 0 8px !important; }
   @media (max-width: 720px) { .mpc--embed section[data-pulse-lead] { width: 100% !important; margin: 16px 0 8px !important; } }  .mpc__more { display: inline-block; margin-top: 20px; padding: 11px 18px; border-radius: 4px; background: var(--ink, #2f3b38); color: #fff !important; font-size: .88rem; font-weight: 700; text-decoration: none; }
   .mpc__more:hover { filter: brightness(1.1); }
@@ -324,7 +329,8 @@ const pulseArt = (() => {
   .mpc--embed .mpc-tip b, .mpc--embed .mpc-tip span { display: block; }
   .mpc--embed .mpc-src { margin: 0 0 18px !important; padding-top: 6px; border-top: 1px solid var(--pline); font: italic .72rem/1.4 Georgia, serif !important; color: var(--pk2) !important; column-count: 1 !important; }
   .mpc--embed .mpc-art svg { display: block; width: 100%; height: 100%; }
-  .mpc--embed .mpc-art .mpc-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  html body .mpc--embed .mpc-art svg.mpc-line text { font-size: 11px !important; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; font-weight: 400 !important; letter-spacing: 0 !important; }
+  html body .mpc--embed .mpc-art svg.mpc-line { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; overflow: visible; }
   .mpc--embed .market-pulse__number > div > span { font-family: Georgia, serif !important; color: var(--pk2) !important; font-size: .7rem !important; }
   .mpc--embed .market-pulse__number > div > strong { font-family: Georgia, "Times New Roman", serif !important; font-weight: 700 !important; letter-spacing: -.02em !important; color: var(--pk) !important; font-size: clamp(2.1rem, 3.4vw, 3rem) !important; }
   .mpc--embed .market-pulse__number > div > strong > span { filter: grayscale(1); opacity: .7; }
