@@ -4,6 +4,7 @@ import AdminTopNav from "../../components/AdminTopNav.astro";
 export const prerender = false;
 const access: any = (Astro.locals as any).adminAccess || null;
 if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents answer their own sites' chats here
+const vapidKey = String((import.meta.env as any).PUBLIC_VAPID_KEY || (globalThis as any).process?.env?.PUBLIC_VAPID_KEY || ""); // chat-push-v1
 ---
 <html lang="en">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex, nofollow" /><title>Chat · Locus Admin</title>
@@ -32,7 +33,7 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
   <AdminTopNav />
   <main class="cw">
     <h1>Chat</h1>
-    <p class="sub">While this page is open, visitors to your sites see a green "Chat" button and can message you live. Close it (or click Go away) and the button goes back to "Ask a question", which comes to you as a lead.</p>
+    <p class="sub">While this page is open, visitors to your sites see a green "Chat" button and can message you live. Close it (or click Go away) and the button goes back to "Ask a question", which comes to you as a lead. On your phone, leaving the app keeps you online until you tap Go away, and texts you each new chat.</p>
     <div class="bar">
       <span class="st" id="st"><i></i><span id="st-t">Online</span></span>
       <button class="btn ghost" id="away" type="button">Go away</button>
@@ -45,7 +46,7 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
         <div class="botbar"><button class="btn ghost" id="bot-draft" type="button">✨ Draft with assistant</button><button class="btn ghost" id="bot-send" type="button">Let assistant answer</button><span id="bot-m"></span></div></div>
     </div>
   </main>
-<script is:inline>
+<script is:inline define:vars={{ vapidKey }}>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
@@ -78,7 +79,7 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
       var newest = 0, from = "";
       threads.forEach(function (t) { t.messages.forEach(function (m) { if (m.sender === "agent" && m.id > newest) { newest = m.id; from = t.host.split(".")[0] + ": " + m.body; } }); });
       if (newest > lastAgentId) {
-        if (lastAgentId) { beep(); try { if (Notification.permission === "granted" && document.hidden) new Notification("Chat from " + from.split(":")[0], { body: from.slice(from.indexOf(":") + 2) }); } catch (e) {} }
+        if (lastAgentId) { beep(); try { if (Notification.permission === "granted" && document.hidden) new Notification("Chat from " + from.split(":")[0], { body: from.slice(from.indexOf(":") + 2), tag: "chat" }); } catch (e) {} }
         lastAgentId = newest; localStorage.setItem("chat_last_agent", String(newest));
       }
       if (!cur && threads[0]) cur = threads[0].key;
@@ -120,12 +121,33 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
   });
   $("txt").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
   $("away").onclick = function () { away = !away; try { localStorage.setItem("chat_away", away ? "1" : ""); } catch (e) {} $("st").classList.toggle("away", away); $("st-t").textContent = away ? "Away (visitors see Ask a question)" : "Online"; $("away").textContent = away ? "I'm back" : "Go away"; poll(); };
-  // demo-chat-v1: the button asks for permission, then sends a test alert so you can see one
-  $("notif").onclick = function () { try { Notification.requestPermission().then(function (p) {
-    if (p === "granted") { $("notif").textContent = "Send a test alert"; new Notification("Test alert from Locus chat", { body: "This is what a new chat message looks like." }); }
-    else $("notif").textContent = "Alerts blocked in this browser";
-  }); } catch (e) {} };
-  try { if (Notification.permission === "granted") $("notif").textContent = "Send a test alert"; } catch (e) {}
+  // chat-push-v1: "Turn on alerts" subscribes this device to push (works with the app closed), then the server sends a test.
+  // Falls back to the old in-page pop-ups where push isn't available.
+  var canPush = !!(vapidKey && "serviceWorker" in navigator && "PushManager" in window);
+  function b64u(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; var r = atob(s), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+  function pushOn() {
+    $("notif").textContent = "Turning on…";
+    return Notification.requestPermission().then(function (p) {
+      if (p !== "granted") { $("notif").textContent = "Alerts blocked (allow them in Site settings)"; return; }
+      return navigator.serviceWorker.register("/chat-sw.js").then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+        return reg.pushManager.getSubscription().then(function (s) { return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(vapidKey) }); });
+      }).then(function (sub) { return api({ action: "push-sub", sub: sub.toJSON() }); }).then(function (j) {
+        $("notif").textContent = j && j.ok ? "Alerts on ✓ (tap to test)" : "Couldn't turn on alerts";
+      });
+    }).catch(function () { $("notif").textContent = "Couldn't turn on alerts"; });
+  }
+  $("notif").textContent = canPush ? "Turn on alerts" : "Turn on pop-up alerts";
+  $("notif").onclick = function () {
+    if (canPush) { pushOn(); return; }
+    try { Notification.requestPermission().then(function (p) {
+      if (p === "granted") { $("notif").textContent = "Send a test alert"; new Notification("Test alert from Locus chat", { body: "This is what a new chat message looks like." }); }
+      else $("notif").textContent = "Alerts blocked in this browser";
+    }); } catch (e) {}
+  };
+  try {
+    if (canPush && Notification.permission === "granted") navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (s) { if (s) $("notif").textContent = "Alerts on ✓ (tap to test)"; });
+    else if (!canPush && Notification.permission === "granted") $("notif").textContent = "Send a test alert";
+  } catch (e) {}
   // chat-mobile-away-v1: on a phone, leaving the page (switching apps, locking it) marks you away straight away,
   // since a phone tab left open in the background would otherwise keep you "online" whenever it wakes up
   try { if (localStorage.getItem("chat_away")) { away = true; $("st").classList.add("away"); $("st-t").textContent = "Away (visitors see Ask a question)"; $("away").textContent = "I'm back"; } } catch (e) {}
@@ -138,7 +160,9 @@ if (!access?.userId) return Astro.redirect("/admin"); // site-chat-v1: agents an
     if (document.hidden || Date.now() - lastResume < 1000) return; lastResume = Date.now();
     paint(); poll(); setTimeout(poll, 1500); setTimeout(poll, 5000); startPolling();
   }
-  function goOffline() { try { navigator.sendBeacon("/admin/api/demo-chat", new Blob([JSON.stringify({ action: "offline", at: Date.now() })], { type: "application/json" })); } catch (e) {} }
+  function beacon(action) { try { navigator.sendBeacon("/admin/api/demo-chat", new Blob([JSON.stringify({ action: action, at: Date.now() })], { type: "application/json" })); } catch (e) {} }
+  // chat-hold-v1: on a phone, leaving the app keeps you Online for a while (you get a text for new chats); Away still means away
+  function goOffline() { if (away) return; beacon(phone ? "background" : "offline"); }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) resume(); else if (phone) goOffline(); });
   window.addEventListener("pageshow", function (e) { if (e.persisted) resume(); });
   window.addEventListener("focus", resume);

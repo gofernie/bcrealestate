@@ -1,8 +1,9 @@
 // demo-chat-v1 / site-chat-v1: the answering side. poll = heartbeat (marks you online for your sites) + your sites' conversations; reply.
 // Platform admin sees every chat; an agent sees their own sites' chats.
 import type { APIRoute } from "astro";
-import { sbChat, chatSiteFor } from "../../../lib/demoChat";
+import { sbChat, chatSiteFor, ONLINE_MS } from "../../../lib/demoChat";
 import { botReply } from "../../../lib/siteBot";
+import { pushTo } from "../../../lib/chatPush";
 export const prerender = false;
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
@@ -14,7 +15,15 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
   const b: any = await request.json().catch(() => ({}));
   const sb = sbChat();
   if (b.action === "poll") {
-    await sb.from("chat_presence").upsert({ user_id: access.userId, last_seen: new Date().toISOString(), away: !!b.away });
+    // chat-hold-v3: a check-in never cuts short a "stay on" your phone set (last_seen pushed ahead), so closing the
+    // computer's chat page doesn't take you offline. Go away (from any device) ends it.
+    const nowIso = new Date().toISOString();
+    let seen = nowIso;
+    if (!b.away) {
+      const { data: cur } = await sb.from("chat_presence").select("last_seen").eq("user_id", access.userId).maybeSingle();
+      if (cur?.last_seen && new Date(cur.last_seen).getTime() > Date.now()) seen = cur.last_seen;
+    }
+    await sb.from("chat_presence").upsert({ user_id: access.userId, last_seen: seen, away: !!b.away });
     const since = new Date(Date.now() - 14 * 864e5).toISOString();
     let q = sb.from("demo_chat_messages").select("id, created_at, site_id, host, visitor_id, sender, body, page").gte("created_at", since).order("id", { ascending: true }).limit(3000);
     if (!all) q = q.in("site_id", mine);
@@ -58,6 +67,23 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
     if (!all && !mine.includes(siteId)) return json({ ok: false }, 403);
     await sb.from("chat_typing").upsert({ host, visitor_id: v, until: new Date(Date.now() + (b.stop ? 0 : 6000)).toISOString() });
     return json({ ok: true });
+  }
+  // chat-hold-v2: phone app went to the background: stay online until you tap Go away
+  // (or for CHAT_PHONE_HOLD_MIN minutes, if that's set). "online" means last_seen within ONLINE_MS, so push last_seen ahead.
+  if (b.action === "background") {
+    const mins = Number((import.meta.env as any).CHAT_PHONE_HOLD_MIN || 0);
+    const holdMs = mins > 0 ? mins * 60_000 : 50 * 365 * 864e5;
+    await sb.from("chat_presence").upsert({ user_id: access.userId, last_seen: new Date(Date.now() + holdMs - ONLINE_MS).toISOString(), away: false });
+    return json({ ok: true });
+  }
+  // chat-push-v1: save this device's push subscription (one row per device), then send a test
+  if (b.action === "push-sub") {
+    const sub = b.sub || {}, endpoint = String(sub.endpoint || "");
+    if (!/^https:\/\//.test(endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) return json({ ok: false, error: "Bad subscription" }, 400);
+    const { error } = await sb.from("chat_push_subs").upsert({ endpoint, user_id: access.userId, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, ua: String(request.headers.get("user-agent") || "").slice(0, 200) });
+    if (error) return json({ ok: false, error: error.message }, 500);
+    const sent = await pushTo(sb, [access.userId], { title: "Locus Chat alerts are on", body: "New chats will show up here, even with the app closed.", tag: "test" });
+    return json({ ok: true, sent });
   }
   if (b.action === "offline") {
     // chat-resume-v1: phones can deliver this beacon late (after they wake and check in again), so ignore it

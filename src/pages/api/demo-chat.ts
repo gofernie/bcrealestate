@@ -2,6 +2,7 @@
 // GET = is someone online to answer + this visitor's thread; POST = send a message.
 import type { APIRoute } from "astro";
 import { sbChat, chatHost, chatSiteFor, siteOnline, smsChris, emailAgent } from "../../lib/demoChat";
+import { pushTo, answererIds } from "../../lib/chatPush";
 import { botReply } from "../../lib/siteBot";
 export const prerender = false;
 
@@ -65,6 +66,7 @@ export const POST: APIRoute = async ({ request, url }) => {
     if ((recent || 0) <= 1) {
       const who = site.demo ? site.host.split(".")[0] + " (demo)" : "visitor on " + site.host;
       try {
+        await pushTo(sb, answererIds(site), { title: `${who} replied`, body, tag: site.host + "|" + v }).catch(() => 0); // chat-push-v1
         if (site.chrisAnswers) await smsChris(`${who} replied: ${body.slice(0, 280)}\nhttps://bc.realestate/admin/chat`);
         else await emailAgent(site.agentEmail, `New chat message on ${site.host}`, `${body}\n\nReply: https://${site.host}/admin/chat`);
       } catch {}
@@ -75,6 +77,7 @@ export const POST: APIRoute = async ({ request, url }) => {
     if (!count) {
       const who = site.demo ? site.host.split(".")[0] + " (demo)" : "a visitor on " + site.host;
       try {
+        await pushTo(sb, answererIds(site), { title: `Chat from ${who} (assistant answering)`, body, tag: site.host + "|" + v }).catch(() => 0); // chat-push-v1
         if (site.chrisAnswers) await smsChris(`Chat (you're away, the assistant is answering) from ${who}: ${body.slice(0, 280)}\nJump in: https://bc.realestate/admin/chat`);
         else await emailAgent(site.agentEmail, `New chat on ${site.host}`, `${body}\n\nThe assistant is answering. Jump in live: https://${site.host}/admin/chat`);
       } catch {}
@@ -100,6 +103,7 @@ export const POST: APIRoute = async ({ request, url }) => {
   if (!count) {
     const who = site.demo ? site.host.split(".")[0] : "a visitor on " + site.host;
     try {
+      await pushTo(sb, answererIds(site), { title: `Chat from ${who}`, body, tag: site.host + "|" + v }).catch(() => 0); // chat-push-v1
       if (site.chrisAnswers) await smsChris(`Chat from ${who}: ${body.slice(0, 300)}\nReply: https://bc.realestate/admin/chat`);
       else await emailAgent(site.agentEmail, `New chat on ${site.host}`, `${body}\n\nReply live: https://${site.host}/admin/chat`);
     } catch {}
