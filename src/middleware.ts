@@ -7,6 +7,7 @@ import { PLATFORM_ADMIN_IDS } from "./lib/guideAccess";
 import { readCrmDemo, crmDemoBlock, CRM_DEMO_COOKIE } from "./lib/crmDemo";
 import { injectDemoFeedback } from "./lib/demoFeedback";
 import { readDemoShot } from "./lib/demoShot";
+import { hoistBodyStyles } from "./lib/hoistStyles";
 
 const tagSafe = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const SHARED_HOSTS = new Set(["bc.realestate"]);
@@ -364,8 +365,12 @@ const handleRequest = defineMiddleware(async (context, next) => {
 
 export const onRequest = defineMiddleware(async (context, next) => {
   try {
-    const res: any = await handleRequest(context, next);
+    let res: any = await handleRequest(context, next);
     if (res && res.status >= 500 && isPublicPage(context) && (res.headers?.get("content-type") || "").includes("text/html")) return busyPage();
+    // style-hoist-v1: public HTML pages get their body <style> blocks moved into <head> (no flash of old styles)
+    if (res && res.status === 200 && context.request.method === "GET" && !context.url.pathname.startsWith("/admin") && (res.headers?.get("content-type") || "").includes("text/html")) {
+      try { const h = new Headers(res.headers); h.delete("content-length"); res = new Response(hoistBodyStyles(await res.text()), { status: res.status, statusText: res.statusText, headers: h }); } catch {}
+    }
     return res;
   } catch (e) {
     console.error("page failed", context.url.pathname, e);
