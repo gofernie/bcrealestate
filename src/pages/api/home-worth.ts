@@ -43,6 +43,39 @@ async function siteAndAgent(req: Request, city: string) {
   return { siteId: site?.id || null, agent: { agentName: agentName || String(site?.site_name || "") || "Chris Crump", agentEmail, siteName: String(site?.site_name || ""), brokerage } };
 }
 
+// home-worth-funnel v1: every attempt is saved (partial lead) and updated as they go; hwId comes back to the browser
+const STAGES = ["address", "details", "estimate", "report"];
+const UUIDRE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function saveHw(req: Request, origin: string, city: string, hwId: any, patch: Record<string, any>) {
+  try {
+    const s = sb(), now = new Date().toISOString();
+    const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+    if (UUIDRE.test(String(hwId || ""))) {
+      const { data: cur } = await s.from("home_worth_leads").select("stage").eq("id", hwId).maybeSingle();
+      if (cur && clean.stage && STAGES.indexOf(String(cur.stage)) > STAGES.indexOf(String(clean.stage))) delete clean.stage; // never step back (e.g. re-estimating after the report)
+      const { data } = await s.from("home_worth_leads").update({ ...clean, updated_at: now }).eq("id", hwId).select("id").maybeSingle();
+      if (data?.id) return data.id as string;
+    }
+    // home-worth-funnel v2: same visitor + same street again (reload, different match) = same row, not a new one
+    const sid = String(clean.session_id || "");
+    const st = String(clean.address || "").split(",")[0].trim();
+    if (sid || st) {
+      let dq = s.from("home_worth_leads").select("id, stage").eq("city", city).gte("created_at", new Date(Date.now() - 86400000).toISOString()).order("created_at", { ascending: false }).limit(1);
+      dq = sid ? dq.eq("session_id", sid) : dq.is("email", null).ilike("address", st.replace(/[%_]/g, "") + "%");
+      const { data: prev } = await dq.maybeSingle();
+      if (prev?.id) {
+        if (clean.stage && STAGES.indexOf(String(prev.stage)) > STAGES.indexOf(String(clean.stage))) delete clean.stage;
+        await s.from("home_worth_leads").update({ ...clean, updated_at: now }).eq("id", prev.id);
+        return prev.id as string;
+      }
+    }
+    const { siteId } = await siteAndAgent(req, city);
+    const { data, error } = await s.from("home_worth_leads").insert({ ...clean, city, site_id: siteId, origin, updated_at: now }).select("id").single();
+    if (error) console.error("home-worth save", error.message);
+    return (data?.id as string) || null;
+  } catch (e) { console.error("home-worth save", e); return null; }
+}
+
 const pubComp = (c: any) => ({
   address: String(c.address || "").split(",")[0], area: c.area || null, soldMonth: String(c.soldDate || "").slice(0, 7),
   beds: c.beds || null, baths: c.baths || null, sqft: c.sqft || null, year: c.year || null, distKm: c.distKm ?? null,
@@ -54,7 +87,15 @@ export const GET: APIRoute = async ({ url, request }) => {
   try {
     if (p.get("suggest") != null) return json({ items: (await suggestAddresses(city, String(p.get("suggest") || ""))).map((x: any) => ({ address: x.address, mls: x.byAddress ? null : x.mls, area: x.area })) });
     if (limited(request, 60)) return json({ error: "Too many lookups, try again later." }, 429);
-    if (p.get("address") || p.get("mls")) return json({ ...(await lookupHome(city, { mls: p.get("mls") || "", address: p.get("address") || "" })), updates: UPDATES, ratings: RATINGS });
+    if (p.get("address") || p.get("mls")) {
+      const r: any = await lookupHome(city, { mls: p.get("mls") || "", address: p.get("address") || "" });
+      let hwId: string | null = null;
+      if (!r.matches?.length) { // home-worth-funnel v1: partial lead as soon as we know the address
+        const h = r.home || {};
+        hwId = await saveHw(request, url.origin, city, p.get("hw"), { stage: "address", session_id: String(p.get("sid") || "").slice(0, 80) || null, address: String(h.address || p.get("address") || "").slice(0, 160), mls: h.mls || p.get("mls") || null, family: h.family || null });
+      }
+      return json({ ...r, hwId, updates: UPDATES, ratings: RATINGS });
+    }
     return json({ updates: UPDATES, ratings: RATINGS });
   } catch (e: any) { console.error("home-worth GET", e); return json({ error: "Lookup failed" }, 500); }
 };
@@ -72,7 +113,7 @@ export const POST: APIRoute = async ({ request, url }) => {
   try {
     const r: any = await estimateHome(city, q, edits, ans, { raw: !email }); // home-worth-v2
     if (r.error === "needSqft") return json({ error: "needSqft", message: "What's the finished square footage?" }, 400);
-    if (r.error && !email) return json({ error: r.error, message: r.error === "fewComps" ? "There aren't enough recent sales close to your home for an instant number. Leave your email and we'll prepare one by hand." : r.error }, 400);
+    if (r.error && !email) return json({ error: r.error, hwId: r.error === "fewComps" ? await saveHw(request, url.origin, city, b.hw, { stage: "details", home: { edits, answers: ans } }) : undefined, message: r.error === "fewComps" ? "There aren't enough recent sales close to your home for an instant number. Leave your email and we'll prepare one by hand." : r.error }, 400);
 
     const out = r.error ? null : { value: r.value, lo: r.lo, hi: r.hi, confidence: r.confidence, comps: r.top.map(pubComp),
       // home-worth-v3: active competition (public listing data, so prices are fine)
@@ -81,7 +122,12 @@ export const POST: APIRoute = async ({ request, url }) => {
         const near = y ? all.filter((x: any) => x.year && Math.abs(Number(x.year) - y) <= 25) : all;
         return near.concat(all.filter((x: any) => !near.includes(x))); })().slice(0, 3).map((x: any) => ({ mls: x.mls, address: String(x.address || "").split(",")[0], area: x.area || null, price: x.price, beds: x.beds || null, sqft: x.sqft || null, year: x.year || null, image: x.image || null })),
       condition: { pct: r.condition.pct, updates: r.condition.updates } };
-    if (!email) return json(out);
+    // home-worth-funnel v1: keep the partial lead current
+    const hwBase = { lat: Number(r.subject?.lat) || undefined, lng: Number(r.subject?.lng) || undefined, family: r.subject?.family || undefined, home: { edits, answers: ans } };
+    if (!email) {
+      const hwId = await saveHw(request, url.origin, city, b.hw, { ...hwBase, stage: out ? "estimate" : "details", estimate: out ? Math.round(out.value) : undefined, session_id: String(b.sid || "").slice(0, 80) || undefined, address: q.address || undefined, mls: q.mls || undefined });
+      return json(out ? { ...out, hwId } : { error: r.error, hwId });
+    }
 
     // Full report: save it, record the lead, email the seller the link
     const { siteId, agent } = await siteAndAgent(request, city);
@@ -110,12 +156,16 @@ export const POST: APIRoute = async ({ request, url }) => {
     }
 
     const name = String(b.name || "").trim().slice(0, 80), phone = String(b.phone || "").trim().slice(0, 30);
+    const nbUpdates = b.nbUpdates === true || b.nbUpdates === "1"; // home-worth-funnel v1: explicit opt-in only (CASL)
+    await saveHw(request, url.origin, city, b.hw, { ...hwBase, stage: "report", name: name || null, email: email.toLowerCase(), phone: phone || null, address: q.address || undefined, mls: q.mls || r.subject?.mls || undefined,
+      estimate: out ? Math.round(out.value) : undefined, last_estimate: out ? Math.round(out.value) : undefined, updates_opt_in: nbUpdates, updates_active: nbUpdates ? true : undefined, session_id: String(b.sid || "").slice(0, 80) || undefined });
     const message = [
       out ? `Home value estimate: ${money(out.value)} (range ${money(out.lo)} - ${money(out.hi)})` : "Asked for a home value; not enough comps for an instant number. Prepare one by hand.",
       "TO DO: check the last-sale photos/description against their updates and get back to them",
       ans.updates.length ? `Updates since buying: ${r.condition?.updates?.join(", ") || ans.updates.join(", ")}` : "No updates ticked",
       r.condition?.rating ? `Seller says: ${r.condition.rating}` : "",
       ans.notes ? `Seller notes: ${ans.notes}` : "",
+      nbUpdates ? "Opted in to monthly neighbourhood updates (For Sale / Sold near them)" : "",
       out ? `Condition used: ${r.condition.pct > 0 ? "+" : ""}${r.condition.pct}% (last sale read from ${r.condition.baseFrom})` : "",
       reportUrl ? `Report: ${reportUrl}` : "",
     ].filter(Boolean).join("\n");

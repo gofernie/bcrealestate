@@ -894,3 +894,13 @@ export async function suggestAddresses(city: string, q: string) {
   for (const r of sold as any[]) add({ address: cleanAddr(r.address), mls: r.mls_number, area: r.normalized_area || r.raw_area, city: r.city, status: `sold ${String(r.sold_date || "").slice(0, 7)}` });
   return out.slice(0, 8);
 }
+
+// home-worth-funnel v1: recent sales near a point (same merged Matrix + Repliers pool the CMA uses), for neighbourhood update emails
+export async function soldNear(city: string, family: Family, lat: number, lng: number, sinceIso: string, maxKm = 1.5) {
+  const ctx: any = await getContext(city, family);
+  return (ctx.comps0 as any[])
+    .filter((c) => c.lat && c.lng && c.soldDate >= sinceIso && (c.family === family || (family === "condo" && c.family === "townhouse") || (family === "townhouse" && c.family === "condo")))
+    .map((c) => ({ ...c, distKm: km(lat, lng, c.lat, c.lng) }))
+    .filter((c) => c.distKm <= maxKm)
+    .sort((a, b) => (a.soldDate < b.soldDate ? 1 : -1));
+}

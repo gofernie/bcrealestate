@@ -62,6 +62,8 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
   .hw-act:hover { border-color:var(--accent,#2f6f73); }
   .hw-act img { width:72px; height:54px; object-fit:cover; border-radius:6px; flex:none; }
   .hw-gate { padding:16px; border-radius:12px; background:color-mix(in srgb, var(--accent,#2f6f73) 7%, white); }
+  .hw-opt { display:flex !important; gap:8px; align-items:flex-start; font-weight:500 !important; font-size:.88rem !important; margin:2px 0 14px !important; color:#3f4a4a; }
+  .hw-opt input { margin-top:3px; accent-color:var(--accent,#2f6f73); flex:none; }
   .hw-fine { font-size:.78rem; color:#6b7676; margin:12px 0 0; }
   .hw-row { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-top:6px; }
   @media (max-width:520px) { .hw-grid, .hw-checks { grid-template-columns:1fr; } .hw-cta { padding:22px 20px; } }
@@ -90,7 +92,10 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
         fit(); setTimeout(fit, 400); addEventListener("resize", function () { setTimeout(fit, 60); });
       })(0);
       var body = dlg.querySelector("[data-hw-body]");
-      var st = { home: null, mls: "", address: "", opts: null, est: null, inputs: {} };
+      var st = { home: null, mls: "", address: "", opts: null, est: null, inputs: {}, hw: null };
+      try { st.hw = sessionStorage.getItem("hw_id") || null; } catch (e) {} // home-worth-funnel v2: survives reloads
+      var keepHw = function (id) { if (!id) return; st.hw = id; try { sessionStorage.setItem("hw_id", id); } catch (e) {} }; // home-worth-funnel v1: hw = saved (partial) lead id
+      var sid = function () { try { var v = localStorage.getItem("intent_session_id") || sessionStorage.getItem("intent_session_id") || ""; return String(v).replace(/^"|"$/g, "").slice(0, 80); } catch (e) { return ""; } };
       var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
       var money = function (v) { return "$" + Math.round(Number(v) || 0).toLocaleString("en-CA"); };
       var mon = function (m) { return m ? new Date(m + "-15T12:00:00").toLocaleDateString("en-CA", { month: "long", year: "numeric" }) : ""; };
@@ -125,7 +130,8 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
         st.address = (body.querySelector("[data-a]") || {}).value || st.address;
         if (!st.address.trim()) return;
         var b = body.querySelector("[data-go]"); if (b) { b.disabled = true; b.textContent = "Looking it up…"; }
-        api((st.mls ? "mls=" + encodeURIComponent(st.mls) + "&" : "") + "address=" + encodeURIComponent(st.address.trim())).then(function (j) {
+        api((st.mls ? "mls=" + encodeURIComponent(st.mls) + "&" : "") + "address=" + encodeURIComponent(st.address.trim()) + (st.hw ? "&hw=" + encodeURIComponent(st.hw) : "") + "&sid=" + encodeURIComponent(sid())).then(function (j) {
+          keepHw(j.hwId);
           st.opts = { updates: j.updates || {}, ratings: j.ratings || {} };
           if (j.matches && j.matches.length) return stepPick(j.matches);
           if (j.error) return stepAddress(j.error);
@@ -157,6 +163,7 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
           var b = this; b.disabled = true; b.textContent = "Working it out\u2026";
           post({}).then(function (j) {
             b.disabled = false; b.textContent = "See my estimate \u2192";
+            keepHw(j.hwId);
             if (j.error) { if (j.error === "fewComps") return stepResult(null); e.textContent = j.message || j.error; e.hidden = false; return; }
             st.est = j; track("home worth estimate"); stepResult(j);
           }).catch(function () { b.disabled = false; b.textContent = "See my estimate \u2192"; });
@@ -164,7 +171,7 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
       }
 
       function post(extra) {
-        var p = Object.assign({ city: city, mls: st.mls, address: st.address }, st.inputs, extra);
+        var p = Object.assign({ city: city, mls: st.mls, address: st.address, hw: st.hw, sid: sid() }, st.inputs, extra);
         return fetch("/api/home-worth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(p) }).then(function (r) { return r.json(); });
       }
 
@@ -190,6 +197,7 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
           '<label>Anything else? <span style="font-weight:400;color:#6b7676">(optional)</span><textarea rows="2" data-n placeholder="e.g. finished the basement, new hot water tank"></textarea></label>' +
           '<div class="hw-grid"><label>Name<input type="text" data-c="name" autocomplete="name" /></label><label>Email<input type="email" data-c="email" autocomplete="email" required /></label></div>' +
           '<label>Phone <span style="font-weight:400;color:#6b7676">(optional)</span><input type="tel" data-c="phone" autocomplete="tel" /></label>' +
+          '<label class="hw-opt"><input type="checkbox" data-nb /> <span>Also send me a monthly update: my home\u2019s new estimate, plus what\u2019s listed and sold near me. Unsubscribe anytime.</span></label>' +
           '<p class="hw-err" data-e hidden></p><button type="button" class="hw-btn" data-go style="width:100%">Send me the refined number</button></div>' +
           '<p class="hw-fine">An estimate from recent sales, not an appraisal. <button type="button" class="hw-link" data-again>Try another address</button></p>';
         // home-worth-v3: actives open in the site's own listing sheet (same as the homepage cards); new tab only as a fallback
@@ -219,19 +227,20 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
         });
         var fl = body.querySelector("[data-feel]"), FL = { "-2": "well below average", "-1": "below average", "0": "about average", "1": "above average", "2": "well above average" };
         if (fl) fl.oninput = function () { body.querySelector("[data-feel-v]").textContent = FL[fl.value]; };
-        var again = body.querySelector("[data-again]"); if (again) again.onclick = function () { st.est = null; st.mls = ""; st.address = ""; st.inputs = {}; stepAddress(); };
+        var again = body.querySelector("[data-again]"); if (again) again.onclick = function () { st.est = null; st.mls = ""; st.address = ""; st.inputs = {}; st.hw = null; try { sessionStorage.removeItem("hw_id"); } catch (e) {} stepAddress(); };
         body.querySelector("[data-go]").onclick = function () {
           var c = {}; body.querySelectorAll("[data-c]").forEach(function (i) { c[i.dataset.c] = i.value.trim(); });
           c.updates = Array.prototype.map.call(body.querySelectorAll("[data-u]:checked"), function (x) { return x.value; });
           c.feel = Number(body.querySelector("[data-feel]").value);
           c.notes = body.querySelector("[data-n]").value;
+          c.nbUpdates = !!(body.querySelector("[data-nb]") || {}).checked;
           var e = body.querySelector("[data-e]");
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email || "")) { e.textContent = "Add your email so I can send it."; e.hidden = false; return; }
           var b = this; b.disabled = true; b.textContent = "Sending\u2026";
           post(c).then(function (r) {
             if (r.error) { b.disabled = false; b.textContent = "Send me the refined number"; e.textContent = r.message || r.error; e.hidden = false; return; }
-            track("home worth report");
-            body.querySelector("[data-g]").innerHTML = '<p class="hw-q" style="margin:0">Got it \u2713</p><p class="hw-sub" style="margin:4px 0 0">Your refined number and full report are on their way to ' + esc(c.email) + ". I\u2019ll look over your home\u2019s history and be in touch if anything changes it.</p>";
+            track("home worth report"); if (c.nbUpdates) track("home worth updates opt-in");
+            body.querySelector("[data-g]").innerHTML = '<p class="hw-q" style="margin:0">Got it \u2713</p><p class="hw-sub" style="margin:4px 0 0">Your refined number and full report are on their way to ' + esc(c.email) + ". I\u2019ll look over your home\u2019s history and be in touch if anything changes it." + (c.nbUpdates ? " You\u2019ll also get a monthly update on what\u2019s listed and sold near you." : "") + "</p>";
           }).catch(function () { b.disabled = false; b.textContent = "Send me the refined number"; });
         };
       }

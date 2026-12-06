@@ -1,0 +1,8 @@
+// home-worth-funnel v1: once a day (~9:20am Pacific) send due neighbourhood updates to home-value leads who opted in
+export default async () => {
+  const base = process.env.URL || "https://bc.realestate";
+  const r = await fetch(`${base}/api/home-worth-updates-run`, { method: "POST", headers: { "x-drip-secret": process.env.DRIP_SECRET || "" } });
+  console.log("home-worth-updates-run", r.status, (await r.text()).slice(0, 3000));
+  return new Response("ok");
+};
+export const config = { schedule: "20 17 * * *" };

@@ -1,0 +1,75 @@
+---
+// home-worth-funnel v1: everyone who started "What's my home worth" (partial = address only, no contact yet) and who gets neighbourhood updates.
+import { createClient } from "@supabase/supabase-js";
+import AdminTopNav from "../../components/AdminTopNav.astro";
+export const prerender = false;
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const acc: any = (Astro.locals as any).adminAccess || {};
+const siteId = acc.isPlatformAdmin ? String(Astro.url.searchParams.get("site_id") || "") : String(acc.currentSiteId || "");
+const show = Astro.url.searchParams.get("show") || "all"; // all | contacts | partial | updates
+let q = sb.from("home_worth_leads").select("*").order("updated_at", { ascending: false }).limit(300);
+if (siteId) q = q.eq("site_id", siteId);
+else if (!acc.isPlatformAdmin) q = q.eq("site_id", "00000000-0000-0000-0000-000000000000");
+if (show === "contacts") q = q.not("email", "is", null);
+if (show === "partial") q = q.is("email", null);
+if (show === "updates") q = q.eq("updates_opt_in", true);
+const { data: rows } = await q;
+const list: any[] = rows || [];
+const money = (v: any) => (v ? "$" + Math.round(Number(v)).toLocaleString("en-CA") : "—");
+const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric", timeZone: "America/Vancouver" }) + " " + new Date(t).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit", timeZone: "America/Vancouver" }) : "");
+const stageLabel: Record<string, string> = { address: "Entered address", details: "Entered details", estimate: "Saw estimate", report: "Got report" };
+const tab = (k: string, label: string) => { const u = new URL(Astro.url); u.searchParams.set("show", k); return { k, label, href: u.pathname + u.search }; };
+const tabs = [tab("all", "All"), tab("contacts", "With contact"), tab("partial", "Partial (no contact)"), tab("updates", "Getting updates")];
+const counts = { partial: list.filter((r) => !r.email).length, report: list.filter((r) => r.email).length, updates: list.filter((r) => r.updates_opt_in && r.updates_active).length };
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Home value leads · Locus Admin</title>
+  <style>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 60px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; } .sub { color: #5d6868; margin: 0 0 18px; }
+    .pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 16px; }
+    .pills a { padding: 6px 12px; border-radius: 999px; border: 1px solid #d6dcda; text-decoration: none; color: #1f2a2a; font-size: 14px; background: #fff; }
+    .pills a.on { background: #2f6f73; border-color: #2f6f73; color: #fff; }
+    .stats { display: flex; gap: 22px; margin: 0 0 16px; font-size: 14px; color: #5d6868; } .stats b { color: #1f2a2a; font-size: 18px; margin-right: 4px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef1f0; vertical-align: top; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #5d6868; background: #fbfbfa; }
+    .muted { color: #8a9393; font-size: 13px; } .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #eef4f3; color: #2f6f73; }
+    .tag.off { background: #f1f1f1; color: #8a9393; } .tag.part { background: #fbf3e6; color: #93621a; }
+    a { color: #2f6f73; }
+    @media (max-width: 760px) { .hide-sm { display: none; } }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <main class="wrap">
+    <h1>Home value leads</h1>
+    <p class="sub">Everyone who started “What’s your home worth?”. Partial ones left before giving an email; the address alone tells you who’s thinking of selling.</p>
+    <div class="stats"><span><b>{counts.report}</b>with contact</span><span><b>{counts.partial}</b>partial</span><span><b>{counts.updates}</b>getting monthly updates</span></div>
+    <div class="pills">{tabs.map((t) => <a href={t.href} class:list={{ on: t.k === show }}>{t.label}</a>)}</div>
+    {list.length === 0 ? <p class="muted">Nothing yet.</p> : (
+      <table>
+        <thead><tr><th>Home</th><th>Progress</th><th>Estimate</th><th>Contact</th><th class="hide-sm">Updates</th><th class="hide-sm">Last activity</th></tr></thead>
+        <tbody>
+          {list.map((r) => {
+            const key = r.email ? "e:" + String(r.email).toLowerCase() : "";
+            return (
+              <tr>
+                <td><b>{String(r.address || "—").split(",")[0]}</b><div class="muted">{[r.city, r.family, r.mls ? "MLS " + r.mls : ""].filter(Boolean).join(" · ")}</div></td>
+                <td><span class:list={["tag", { part: !r.email }]}>{stageLabel[r.stage] || r.stage}</span></td>
+                <td>{money(r.last_estimate || r.estimate)}{r.last_estimate && r.estimate && r.last_estimate !== r.estimate ? <div class="muted">first {money(r.estimate)}</div> : null}</td>
+                <td>{r.email ? <Fragment><a href={`/admin/person?site_id=${encodeURIComponent(r.site_id || "")}&key=${encodeURIComponent(key)}`}>{r.name || r.email}</a>{r.name ? <div class="muted">{r.email}</div> : null}{r.phone ? <div class="muted">{r.phone}</div> : null}</Fragment> : <span class="muted">Anonymous</span>}</td>
+                <td class="hide-sm">{r.updates_opt_in ? (r.updates_active ? <Fragment><span class="tag">Monthly</span><div class="muted">{r.updates_sent || 0} sent{r.last_update_at ? " · last " + when(r.last_update_at) : ""}</div></Fragment> : <span class="tag off">Unsubscribed</span>) : <span class="muted">—</span>}</td>
+                <td class="hide-sm muted">{when(r.updated_at)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    )}
+  </main>
+</body>
+</html>
