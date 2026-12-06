@@ -36,6 +36,28 @@ const TOOLS = [
 const COLS = "mls_number, address, price, beds, baths, sqft, normalized_type, normalized_area, normalized_city, year_built, lot_size_sqft, lot_size_acres, waterfront, status";
 const brief = (r: any) => ({ mls: r.mls_number, url: `/${String(r.normalized_city || "").toLowerCase().replace(/\s+/g, "-")}/listing/${encodeURIComponent(String(r.mls_number || ""))}`, address: String(r.address || "").split(",")[0], price: money(r.price), beds: r.beds, baths: r.baths, sqft: r.sqft, type: r.normalized_type, area: r.normalized_area, city: titleCity(String(r.normalized_city || "")) });
 
+// listing-tax-v1: property tax can sit in different places depending on the board (taxes.annualAmount, details, ...):
+// take the first tax-looking number anywhere in the listing, with its year if there is one
+function findTax(raw: any): any {
+  if (!raw) return null;
+  const t = raw.taxes;
+  if (t && typeof t === "object" && Number(t.annualAmount) > 0) return { annual: money(t.annualAmount), year: t.assessmentYear || null };
+  let hit: any = null;
+  const walk = (o: any, depth: number) => {
+    if (hit || !o || typeof o !== "object" || depth > 5) return;
+    for (const [k, v] of Object.entries(o)) {
+      if (hit) return;
+      if (/tax/i.test(k) && !/exempt|incl|gst|pst|transfer/i.test(k)) {
+        if (typeof v === "number" || (typeof v === "string" && /^\$?[\d,.]+$/.test(v.trim()))) { const n = Number(String(v).replace(/[$,]/g, "")); if (n > 50) { hit = { annual: money(n), year: (o as any).taxYear || (o as any).assessmentYear || null }; return; } }
+        if (v && typeof v === "object" && Number((v as any).annualAmount) > 0) { hit = { annual: money((v as any).annualAmount), year: (v as any).assessmentYear || null }; return; }
+      }
+      if (v && typeof v === "object") walk(v, depth + 1);
+    }
+  };
+  walk(raw, 0);
+  return hit;
+}
+
 async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any> {
   if (name === "search_listings") {
     let q = sb.from("listing_rows").select(COLS).eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000);
@@ -82,7 +104,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
     const raw = r.raw || {};
     return { ...brief(r), status: r.status === "A" ? "for sale" : "not currently for sale", year_built: r.year_built, lot: r.lot_size_acres ? r.lot_size_acres + " acres" : r.lot_size_sqft ? r.lot_size_sqft + " sq ft" : null,
       building: r.building_name || null, waterfront: !!r.waterfront, listed: r.listed_at ? String(r.listed_at).slice(0, 10) : null,
-      taxes: raw?.taxes || null, strata_fees: raw?.condominium?.fees || null, open_house: raw?.openHouse || null,
+      taxes: findTax(raw), strata_fees: raw?.condominium?.fees || null, open_house: raw?.openHouse || null,
       details: JSON.stringify(raw?.details || {}).slice(0, 1500), description: String(r.description || "").slice(0, 1500) };
   }
   if (name === "market_snapshot") {
@@ -188,6 +210,7 @@ Rules:
 - Be brief and friendly: 1 to 3 short sentences, or a short list of homes. Plain text, no markdown headings or bold. Canadian spelling.
 - Never say you sent, saved or did something unless the tool result for it says ok. Things already done in earlier replies are marked "(Already done in this reply, confirmed: ...)": they really happened, so never correct or redo them unless the visitor asks again.
 - For how the market has changed over time (since a year, rising or falling), use market_history. Give the % change and a couple of yearly figures in a sentence or two, mention the current year is partial, and link the market page from the tool, e.g. [Fernie market data](/fernie/market-intelligence). Report the numbers only; whether it's a good time to buy or sell is for the agent.
+- If the page address has ?mls=<number> or /listing/<number>, the visitor is looking at that home: "this home", "it" and "this one" mean it, so call get_listing with that MLS number before answering. For a showing request, collect their name and an email or phone and use request_follow_up with the home in the question.
 - Asking prices under $10,000 are data errors; ignore them.
 - For "show me more", call search_listings again with the next offset. For "which areas", use area_breakdown and list each area with its count and price range.
 - After showing homes, offer once to send the list to their email or phone so they have it (and ${agent} can help). If they give one, call send_list with those MLS numbers, then confirm.

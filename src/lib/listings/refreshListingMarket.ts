@@ -525,7 +525,7 @@ export async function refreshListingMarket(
     /* raw-details-v1: keep the MLS details / condo / lot sections so features can be derived later */
     {
       const rawRows = allListings
-        .map((l: any) => ({ id: String(l?.mlsNumber || l?.id || ""), raw: { details: l?.details ?? null, condominium: l?.condominium ?? null, lot: l?.lot ?? null, agents: Array.isArray(l?.agents) ? l.agents : null } }))
+        .map((l: any) => ({ id: String(l?.mlsNumber || l?.id || ""), raw: { details: l?.details ?? null, condominium: l?.condominium ?? null, lot: l?.lot ?? null, taxes: l?.taxes ?? null /* listing-tax-v1 */, agents: Array.isArray(l?.agents) ? l.agents : null } }))
         .filter((r: any) => r.id);
       let next = 0, failed = 0;
       const worker = async () => {
