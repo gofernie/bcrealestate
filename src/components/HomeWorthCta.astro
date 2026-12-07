@@ -13,7 +13,7 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
   </div>
   <form class="hw-cta__form" data-hw-quick autocomplete="off">
     <label class="hw-sr" for={`hw-q-${city}`}>Your address</label>
-    <span class="hw-qwrap"><input id={`hw-q-${city}`} type="text" data-hw-qa placeholder=" " /><span class="hw-roll" aria-hidden="true"><span data-hw-roll>Enter your address</span></span></span>
+    <span class="hw-qwrap"><input id={`hw-q-${city}`} type="text" data-hw-qa placeholder=" " /><span class="hw-roll" aria-hidden="true"><span data-hw-roll>Enter your address</span></span><div class="hw-qs" data-hw-qs role="listbox" hidden></div></span>
     <button type="submit" class="hw-btn" data-hw-open>Get my estimate <span class="hw-arrow" aria-hidden="true">→</span></button>
   </form>
 </section>
@@ -56,6 +56,19 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
   html body section.hw-cta .hw-qwrap input[data-hw-qa]:not(:placeholder-shown) + .hw-roll,
   html body section.hw-cta .hw-qwrap input[data-hw-qa]:focus + .hw-roll { opacity: 0; }
   html body section.hw-cta .hw-roll { transition: opacity .15s ease; }
+  /* hw-qsuggest-v2: suggestions styled like the CMA type-ahead */
+  html body section.hw-cta.hw-cta .hw-qwrap .hw-qs { position: absolute !important; left: -6px; right: -6px; top: calc(100% + 10px); z-index: 60; display: block; background: #fff; border: 1px solid #d6d1c4; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.15); overflow: hidden; margin: 0; padding: 0; }
+  html body section.hw-cta.hw-cta .hw-qwrap .hw-qs[hidden] { display: none !important; }
+  html body section.hw-cta.hw-cta .hw-qs .hw-qs-i { display: block !important; width: 100% !important; height: auto !important; text-align: left; background: #fff; color: #1f2a2a; border: 0; border-bottom: 1px solid #f0ece3; border-radius: 0; padding: 9px 12px !important; margin: 0; font: inherit; cursor: pointer; box-shadow: none; }
+  html body section.hw-cta.hw-cta .hw-qs .hw-qs-i:last-child { border-bottom: 0; }
+  html body section.hw-cta.hw-cta .hw-qs .hw-qs-i b { display: block; font-size: 15px; font-weight: 700; line-height: 1.3; }
+  html body section.hw-cta.hw-cta .hw-qs .hw-qs-i span { display: block; font-size: 12px; color: #5d6868; font-weight: 400; line-height: 1.35; margin-top: 1px; }
+  html body section.hw-cta.hw-cta .hw-qs .hw-qs-i:hover, html body section.hw-cta.hw-cta .hw-qs .hw-qs-i.on { background: #eef5f4; }
+  /* home-worth-cellgate v1 */
+  .hw-val strong.hw-range { font-size: clamp(1.6rem, 5vw, 2.2rem) !important; white-space: nowrap; }
+  .hw-val .hw-nudge { margin: 12px auto 0; max-width: 440px; padding: 10px 14px; border-left: 4px solid var(--accent,#2f6f73); background: color-mix(in srgb, var(--accent,#2f6f73) 9%, white); color: #1f2a2a; font-size: 1rem; line-height: 1.45; text-align: left; border-radius: 0 6px 6px 0; }
+  .hw-val .hw-nudge b { display: block; margin-top: 2px; color: var(--accent,#2f6f73); font-weight: 700; }
+  .hw-more { border-top: 1px solid #dfe6e4; padding-top: 14px; }
   .hw-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   @media (max-width: 620px) { html body section.hw-cta .hw-cta__form { flex-direction: column; max-width: none; } html body section.hw-cta.hw-cta { padding: 22px 20px !important; } }
   .hw-cta { display:flex; align-items:center; justify-content:space-between; gap:20px; flex-wrap:wrap; margin:0 0 48px; padding:26px 28px; border-radius:16px; background:color-mix(in srgb, var(--accent,#2f6f73) 9%, white); border:1px solid color-mix(in srgb, var(--accent,#2f6f73) 22%, white); }
@@ -170,6 +183,44 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
         var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { if (!timer) timer = setInterval(tick, 2800); } else { clearInterval(timer); timer = null; } }); });
         io.observe(cta);
       })();
+      // hw-qsuggest-v1: suggest addresses as they type in the on-page box; picking one opens the estimate
+      (function () {
+        var inp = cta.querySelector("[data-hw-qa]"), ul = cta.querySelector("[data-hw-qs]"), t = null, items = [], on = -1, seq = 0;
+        if (!inp || !ul) return;
+        var hide = function () { ul.hidden = true; on = -1; };
+        var pick = function (x) {
+          hide(); inp.value = x.address; st.est = null; st.address = x.address; st.mls = x.mls || "";
+          stepAddress(); dlg.showModal(); track("home worth open"); lookup();
+        };
+        var mark = function () { ul.querySelectorAll(".hw-qs-i").forEach(function (li, i) { li.classList.toggle("on", i === on); }); };
+        inp.addEventListener("input", function () {
+          st.mls = ""; clearTimeout(t);
+          var q = inp.value.trim();
+          if (q.length < 3) { hide(); return; }
+          t = setTimeout(function () {
+            var my = ++seq;
+            api("suggest=" + encodeURIComponent(q)).then(function (j) {
+              if (my !== seq) return;
+              items = (j.items || []).slice(0, 6); on = -1;
+              ul.innerHTML = items.map(function (x, i) {
+                var stat = []; String(x.status || "").split(" · ").forEach(function (p) { if (p && stat.indexOf(p) < 0) stat.push(p); });
+                var sub = [[x.area, x.city].filter(Boolean).join(", ")].concat(stat).concat(x.mlsNo ? ["MLS® " + x.mlsNo] : []).filter(Boolean).join(" · ");
+                return '<button type="button" role="option" class="hw-qs-i" data-i="' + i + '"><b>' + esc(x.address) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</button>";
+              }).join("");
+              ul.hidden = !items.length;
+              ul.querySelectorAll(".hw-qs-i").forEach(function (b) { b.addEventListener("mousedown", function (e) { e.preventDefault(); pick(items[+b.dataset.i]); }); });
+            }).catch(hide);
+          }, 220);
+        });
+        inp.addEventListener("keydown", function (e) {
+          if (ul.hidden || !items.length) return;
+          if (e.key === "ArrowDown") { e.preventDefault(); on = (on + 1) % items.length; mark(); }
+          else if (e.key === "ArrowUp") { e.preventDefault(); on = (on - 1 + items.length) % items.length; mark(); }
+          else if (e.key === "Enter" && on >= 0) { e.preventDefault(); pick(items[on]); }
+          else if (e.key === "Escape") hide();
+        });
+        inp.addEventListener("blur", function () { setTimeout(hide, 150); });
+      })();
       cta.querySelector("[data-hw-quick]").addEventListener("submit", function (ev) { // hw-aware-v1: inline address box
         ev.preventDefault();
         var typed = (cta.querySelector("[data-hw-qa]").value || "").trim();
@@ -252,27 +303,24 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
         var street = esc(st.address.split(",")[0]);
         var u = st.opts.updates || {}, rt = st.opts.ratings || {};
         var h = st.home || {}, yr = h.lastSoldMonth ? h.lastSoldMonth.slice(0, 4) : st.inputs.boughtYear || "";
-        var top = j ? '<div class="hw-val"><span>Estimated value of ' + street + "</span><strong>" + money(j.value) + "</strong><span>Most similar homes: " + money(j.lo) + " \u2013 " + money(j.hi) + "</span></div>" +
+        var top = j ? '<div class="hw-val"><span>' + street + " is likely worth</span><strong class=\"hw-range\">" + money(j.lo) + " \u2013 " + money(j.hi) + "</strong><p class=\"hw-nudge\">That\u2019s a wide range because I can\u2019t see inside your home yet. <b>Tell me what you\u2019ve done and I\u2019ll text you a tighter estimate \u2193</b></p></div>" + // home-worth-cellgate v1: range only until they leave a cell
           '<p class="hw-q">Recent sales it\u2019s based on</p><div class="hw-comps">' + (j.comps || []).map(function (c) {
-            return '<div class="hw-comp"><b>' + esc(c.address) + "</b><span>" + esc(["Sold " + mon(c.soldMonth), c.soldPrice ? money(c.soldPrice) : "", c.beds ? c.beds + " bd" : "", c.sqft ? Number(c.sqft).toLocaleString("en-CA") + " sq ft" : "", c.year ? "built " + c.year : "", c.distKm != null ? c.distKm + " km away" : c.area].filter(Boolean).join(" \u00b7 ")) + "</span></div>";
+            return '<div class="hw-comp"><b>' + esc(c.address) + "</b><span>" + esc(["Sold " + mon(c.soldMonth), c.soldPrice ? money(c.soldPrice) : "", c.beds ? c.beds + " bd" : "", c.sqft ? Math.round(Number(c.sqft)).toLocaleString("en-CA") + " sq ft" : "", c.year ? "built " + c.year : "", c.distKm != null ? c.distKm + " km away" : c.area].filter(Boolean).join(" \u00b7 ")) + "</span></div>";
           }).join("") + "</div>" +
           ((j.actives || []).length ? '<p class="hw-q">For sale near you now</p><div class="hw-comps">' + j.actives.map(function (a) {
-            return '<a class="hw-comp hw-act" href="/' + encodeURIComponent(city) + '/listing/' + encodeURIComponent(a.mls) + '" target="_blank" rel="noopener">' + (a.image ? '<img src="' + esc(a.image) + '" alt="" loading="lazy" />' : "") + "<div><b>" + esc(a.address) + " \u00b7 " + money(a.price) + "</b><span>" + esc([a.beds ? a.beds + " bd" : "", a.sqft ? Number(a.sqft).toLocaleString("en-CA") + " sq ft" : "", a.year ? "built " + a.year : "", a.area].filter(Boolean).join(" \u00b7 ")) + "</span></div></a>";
+            return '<a class="hw-comp hw-act" href="/' + encodeURIComponent(city) + '/listing/' + encodeURIComponent(a.mls) + '" target="_blank" rel="noopener">' + (a.image ? '<img src="' + esc(a.image) + '" alt="" loading="lazy" />' : "") + "<div><b>" + esc(a.address) + " \u00b7 " + money(a.price) + "</b><span>" + esc([a.beds ? a.beds + " bd" : "", a.sqft ? Math.round(Number(a.sqft)).toLocaleString("en-CA") + " sq ft" : "", a.year ? "built " + a.year : "", a.area].filter(Boolean).join(" \u00b7 ")) + "</span></div></a>";
           }).join("") + "</div>" : "") +
-          '<p class="hw-fine" style="margin:-6px 0 16px">This is straight from recent sales. It can\u2019t see renovations or condition.</p>'
+          '<p class="hw-fine" style="margin:-6px 0 16px">House numbers and sold prices come with your full report.</p>'
           : "<h3>We\u2019ll need a closer look</h3><p class=\"hw-sub\">There aren\u2019t enough recent sales close to " + street + " for a reliable instant number. Tell us a bit more and we\u2019ll prepare one by hand.</p>";
         body.innerHTML = top + '<div class="hw-gate" data-g>' +
           '<p class="hw-q" style="font-size:1rem;margin-bottom:4px">Done anything since you bought' + (yr ? " in " + esc(yr) : "") + "?</p>" +
-          '<p class="hw-sub" style="margin:0 0 12px">Tell me what you\u2019ve changed and I\u2019ll check it against your home\u2019s previous listing history (the photos and description from when it last sold), then send you a refined number with the full report' + (h.lastSoldMonth ? ", including what you paid in " + esc(yr) + " and what that\u2019s worth in today\u2019s market" : "") + ".</p>" +
+          '<p class="hw-sub" style="margin:0 0 12px">Tell me what you\u2019ve changed and I\u2019ll check it against your home\u2019s previous listing history (the photos and description from when it last sold), then text you an updated estimate' + (h.lastSoldMonth ? ", plus what you paid in " + esc(yr) + " and what that\u2019s worth today" : "") + ".</p>" +
           '<div class="hw-checks">' + Object.keys(u).map(function (k) { return '<label><input type="checkbox" value="' + k + '" data-u /> ' + esc(u[k].label) + "</label>"; }).join("") + "</div>" +
           '<p class="hw-q">Compared with similar homes nearby, yours is <b class="hw-feel-v" data-feel-v>about average</b></p>' +
           '<div class="hw-feel"><input type="range" min="-2" max="2" step="1" value="0" data-feel aria-label="Compared with similar homes nearby" /><div class="hw-feel-l"><span>Below</span><span>Average</span><span>Above</span></div></div>' +
           '<label>Anything else? <span style="font-weight:400;color:#6b7676">(optional)</span><textarea rows="2" data-n placeholder="e.g. finished the basement, new hot water tank"></textarea></label>' +
-          '<div class="hw-grid"><label>Name<input type="text" data-c="name" autocomplete="name" /></label><label>Email<input type="email" data-c="email" autocomplete="email" required /></label></div>' +
-          '<label>Phone <span style="font-weight:400;color:#6b7676">(optional)</span><input type="tel" data-c="phone" autocomplete="tel" /></label>' +
-          '<label class="hw-opt"><input type="checkbox" data-nb /> <span>Also send me a monthly update: my home\u2019s new estimate, plus what\u2019s listed and sold near me. Unsubscribe anytime.</span></label>' +
-          '<p class="hw-err" data-e hidden></p><button type="button" class="hw-btn" data-go style="width:100%">Send me the refined number</button></div>' +
-          '<p class="hw-fine">An estimate from recent sales, not an appraisal. <button type="button" class="hw-link" data-again>Try another address</button></p>';
+          '<p class="hw-err" data-e hidden></p><button type="button" class="hw-btn" data-go style="width:100%">Get my updated estimate \u2192</button></div>' +
+          '<p class="hw-fine"><b>An automated estimate, not an appraisal.</b> It\u2019s calculated from recent sales and what you tell us, without anyone seeing your home, and isn\u2019t a REALTOR\u00ae\u2019s opinion of value. Please don\u2019t rely on it to buy, sell, borrow or insure. <button type="button" class="hw-link" data-again>Try another address</button></p>';
         // home-worth-v3: actives open in the site's own listing sheet (same as the homepage cards); new tab only as a fallback
         body.querySelectorAll(".hw-act").forEach(function (el) {
           el.addEventListener("click", function (ev) {
@@ -301,20 +349,49 @@ const label = cityName || city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUp
         var fl = body.querySelector("[data-feel]"), FL = { "-2": "well below average", "-1": "below average", "0": "about average", "1": "above average", "2": "well above average" };
         if (fl) fl.oninput = function () { body.querySelector("[data-feel-v]").textContent = FL[fl.value]; };
         var again = body.querySelector("[data-again]"); if (again) again.onclick = function () { st.est = null; st.mls = ""; st.address = ""; st.inputs = {}; st.hw = null; try { sessionStorage.removeItem("hw_id"); } catch (e) {} stepAddress(); };
+        // home-worth-cellgate v1: step 1 = what they've done (no contact info), step 2 = first name + cell, then an optional email for the full report
         body.querySelector("[data-go]").onclick = function () {
-          var c = {}; body.querySelectorAll("[data-c]").forEach(function (i) { c[i.dataset.c] = i.value.trim(); });
-          c.updates = Array.prototype.map.call(body.querySelectorAll("[data-u]:checked"), function (x) { return x.value; });
-          c.feel = Number(body.querySelector("[data-feel]").value);
-          c.notes = body.querySelector("[data-n]").value;
-          c.nbUpdates = !!(body.querySelector("[data-nb]") || {}).checked;
-          var e = body.querySelector("[data-e]");
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email || "")) { e.textContent = "Add your email so I can send it."; e.hidden = false; return; }
-          var b = this; b.disabled = true; b.textContent = "Sending\u2026";
-          post(c).then(function (r) {
-            if (r.error) { b.disabled = false; b.textContent = "Send me the refined number"; e.textContent = r.message || r.error; e.hidden = false; return; }
-            track("home worth report"); if (c.nbUpdates) track("home worth updates opt-in");
-            body.querySelector("[data-g]").innerHTML = '<p class="hw-q" style="margin:0">Got it \u2713</p><p class="hw-sub" style="margin:4px 0 0">Your refined number and full report are on their way to ' + esc(c.email) + ". I\u2019ll look over your home\u2019s history and be in touch if anything changes it." + (c.nbUpdates ? " You\u2019ll also get a monthly update on what\u2019s listed and sold near you." : "") + "</p>";
-          }).catch(function () { b.disabled = false; b.textContent = "Send me the refined number"; });
+          var c = {
+            updates: Array.prototype.map.call(body.querySelectorAll("[data-u]:checked"), function (x) { return x.value; }),
+            feel: Number(body.querySelector("[data-feel]").value),
+            notes: body.querySelector("[data-n]").value,
+          };
+          track("home worth updates");
+          var g = body.querySelector("[data-g]");
+          g.innerHTML = '<p class="hw-q" style="font-size:1.05rem;margin:0 0 4px">Where should I text your updated estimate?</p>' +
+            '<p class="hw-sub" style="margin:0 0 12px">I\u2019ll text you personally, usually within the hour. No spam, no robo-calls.</p>' +
+            '<div class="hw-grid"><label>First name<input type="text" data-c="name" autocomplete="given-name" /></label><label>Cell<input type="tel" data-c="phone" autocomplete="tel" inputmode="tel" placeholder="250 555 0123" /></label></div>' +
+            '<p class="hw-err" data-e hidden></p><button type="button" class="hw-btn" data-send style="width:100%">Text me my number</button>' +
+            '<p class="hw-fine" style="margin:8px 0 0">By sending, you agree I can text you about your home\u2019s value.</p>';
+          var nm = g.querySelector('[data-c="name"]'); if (nm) nm.focus();
+          g.querySelector("[data-send]").onclick = function () {
+            g.querySelectorAll("[data-c]").forEach(function (i) { c[i.dataset.c] = i.value.trim(); });
+            var e = g.querySelector("[data-e]"), digits = (c.phone || "").replace(/\D/g, "");
+            if (!c.name) { e.textContent = "Add your first name."; e.hidden = false; return; }
+            if (digits.length < 10 || digits.length > 11) { e.textContent = "Add your cell number, with the area code."; e.hidden = false; return; }
+            var btn = this; btn.disabled = true; btn.textContent = "Sending\u2026";
+            post(c).then(function (r) {
+              if (r.error) { btn.disabled = false; btn.textContent = "Text me my number"; e.textContent = r.message || r.error; e.hidden = false; return; }
+              track("home worth cell");
+              var reportId = r.reportId || null;
+              g.innerHTML = '<p class="hw-q" style="margin:0">Got it, ' + esc(c.name) + ' \u2713</p><p class="hw-sub" style="margin:4px 0 14px">Your updated estimate is on its way to ' + esc(c.phone) + " by text. I\u2019ll also check your home\u2019s last listing against your updates and let you know if it changes anything.</p>" +
+                '<div class="hw-more"><p class="hw-q" style="margin:0 0 4px">Want the full report too?</p><p class="hw-sub" style="margin:0 0 10px">Every comparable sale with its address and sold price, how each compares with your home, and what\u2019s for sale near you.</p>' +
+                '<label>Email<input type="email" data-c="email" autocomplete="email" /></label>' +
+                '<label class="hw-opt"><input type="checkbox" data-nb /> <span>Also send me a monthly update: my home\u2019s new estimate, plus what\u2019s listed and sold near me. Unsubscribe anytime.</span></label>' +
+                '<p class="hw-err" data-e hidden></p><button type="button" class="hw-btn" data-mail style="width:100%">Email me the report</button></div>';
+              g.querySelector("[data-mail]").onclick = function () {
+                var em = g.querySelector('[data-c="email"]').value.trim(), e2 = g.querySelector("[data-e]"), nb = !!g.querySelector("[data-nb]").checked;
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { e2.textContent = "That email doesn\u2019t look right."; e2.hidden = false; return; }
+                var mb = this; mb.disabled = true; mb.textContent = "Sending\u2026";
+                fetch("/api/home-worth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ followup: true, city: city, hw: st.hw, reportId: reportId, address: st.address, name: c.name, phone: c.phone, email: em, nbUpdates: nb }) })
+                  .then(function (x) { return x.json(); }).then(function (r2) {
+                    if (r2.error) { mb.disabled = false; mb.textContent = "Email me the report"; e2.textContent = r2.message || r2.error; e2.hidden = false; return; }
+                    track("home worth report"); if (nb) track("home worth updates opt-in");
+                    g.querySelector(".hw-more").innerHTML = '<p class="hw-sub" style="margin:0">Your full report is on its way to ' + esc(em) + "." + (nb ? " You\u2019ll also get a monthly update on what\u2019s listed and sold near you." : "") + "</p>";
+                  }).catch(function () { mb.disabled = false; mb.textContent = "Email me the report"; });
+              };
+            }).catch(function () { btn.disabled = false; btn.textContent = "Text me my number"; });
+          };
         };
       }
     });

@@ -2,6 +2,7 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
+import { sendSms } from "../../lib/morning";
 import { suggestAddresses, valueSince } from "../../lib/cma";
 import { lookupHome, estimateHome, UPDATES, RATINGS } from "../../lib/homeWorth";
 import { POST as saveLead } from "./intent-lead";
@@ -79,8 +80,10 @@ async function saveHw(req: Request, origin: string, city: string, hwId: any, pat
   } catch (e) { console.error("home-worth save", e); return null; }
 }
 
-const pubComp = (c: any) => ({
-  address: String(c.address || "").split(",")[0], area: c.area || null, soldMonth: String(c.soldDate || "").slice(0, 7),
+// home-worth-cellgate v1: before they leave a number, comps show the street only (no house number)
+const maskAddr = (a: any) => { const st = String(a || "").split(",")[0].trim(); const m = st.match(/^#?[\w-]*\d[\w-]*\s+(.+)$/); return m ? "\u2022\u2022\u2022\u2022 " + m[1] : st; };
+const pubComp = (c: any, masked = false) => ({
+  address: masked ? maskAddr(c.address) : String(c.address || "").split(",")[0], area: c.area || null, soldMonth: String(c.soldDate || "").slice(0, 7),
   beds: c.beds || null, baths: c.baths || null, sqft: c.sqft || null, year: c.year || null, distKm: c.distKm ?? null,
   ...(SHOW_COMP_PRICES ? { soldPrice: c.soldPrice } : {}),
 });
@@ -88,7 +91,7 @@ const pubComp = (c: any) => ({
 export const GET: APIRoute = async ({ url, request }) => {
   const p = url.searchParams, city = cityOf(p.get("city"));
   try {
-    if (p.get("suggest") != null) return json({ items: (await suggestAddresses(city, String(p.get("suggest") || ""))).map((x: any) => ({ address: x.address, mls: x.byAddress ? null : x.mls, area: x.area })) });
+    if (p.get("suggest") != null) return json({ items: (await suggestAddresses(city, String(p.get("suggest") || ""))).map((x: any) => ({ address: x.address, mls: x.byAddress ? null : x.mls, mlsNo: x.mls || null, area: x.area, city: x.city || null, status: x.status || null })) });
     if (limited(request, 60)) return json({ error: "Too many lookups, try again later." }, 429);
     if (p.get("address") || p.get("mls")) {
       const r: any = await lookupHome(city, { mls: p.get("mls") || "", address: p.get("address") || "" });
@@ -108,17 +111,22 @@ export const POST: APIRoute = async ({ request, url }) => {
   const city = cityOf(b.city);
   const email = String(b.email || "").trim();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "That email doesn't look right." }, 400);
-  if (limited(request, email ? 10 : 20)) return json({ error: "Too many estimates, try again later." }, 429);
+  // home-worth-cellgate v1: a cell number alone is enough to get the refined number (texted personally); email is asked for after
+  const phoneRaw = String(b.phone || "").trim().slice(0, 30), phoneDigits = phoneRaw.replace(/\D/g, "");
+  if (phoneRaw && (phoneDigits.length < 10 || phoneDigits.length > 11)) return json({ error: "badPhone", message: "That number doesn't look right. Include the area code." }, 400);
+  const lead = !!(email || phoneRaw);
+  if (limited(request, lead ? 10 : 20)) return json({ error: "Too many estimates, try again later." }, 429);
+  if (b.followup) return followup(request, url, city, b, email);
   const q = { mls: String(b.mls || "").replace(/[^A-Za-z0-9]/g, ""), address: String(b.address || "").slice(0, 160) };
   if (!q.mls && !q.address) return json({ error: "Enter your address." }, 400);
   const edits = { type: b.type ? String(b.type) : undefined, sqft: n(b.sqft), beds: n(b.beds), baths: n(b.baths), year: n(b.year) };
   const ans = { boughtYear: n(b.boughtYear) || null, updates: Array.isArray(b.updates) ? b.updates.map(String).slice(0, 12) : [], rating: String(b.rating || ""), feel: b.feel == null || b.feel === "" ? null : Number(b.feel), notes: String(b.notes || "").slice(0, 600) };
   try {
-    const r: any = await estimateHome(city, q, edits, ans, { raw: !email }); // home-worth-v2
+    const r: any = await estimateHome(city, q, edits, ans, { raw: !lead }); // home-worth-v2
     if (r.error === "needSqft") return json({ error: "needSqft", message: "What's the finished square footage?" }, 400);
-    if (r.error && !email) return json({ error: r.error, hwId: r.error === "fewComps" ? await saveHw(request, url.origin, city, b.hw, { stage: "details", home: { edits, answers: ans } }) : undefined, message: r.error === "fewComps" ? "There aren't enough recent sales close to your home for an instant number. Leave your email and we'll prepare one by hand." : r.error }, 400);
+    if (r.error && !lead) return json({ error: r.error, hwId: r.error === "fewComps" ? await saveHw(request, url.origin, city, b.hw, { stage: "details", home: { edits, answers: ans } }) : undefined, message: r.error === "fewComps" ? "There aren't enough recent sales close to your home for an instant number. Leave your number and I'll prepare one by hand." : r.error }, 400);
 
-    const out = r.error ? null : { value: r.value, lo: r.lo, hi: r.hi, confidence: r.confidence, comps: r.top.map(pubComp),
+    const out = r.error ? null : { value: r.value, lo: r.lo, hi: r.hi, confidence: r.confidence, comps: r.top.map((c: any) => pubComp(c, !lead)),
       // home-worth-v3: active competition (public listing data, so prices are fine)
       actives: (() => { // home-worth-v5: similar-age homes first (within 25 yrs), topped up with the rest
         const all = (r.cma.actives || []).filter((x: any) => String(x.mls) !== String(r.subject?.mls || "")), y = Number(r.subject?.year) || 0;
@@ -127,9 +135,9 @@ export const POST: APIRoute = async ({ request, url }) => {
       condition: { pct: r.condition.pct, updates: r.condition.updates } };
     // home-worth-funnel v1: keep the partial lead current
     const hwBase = { lat: Number(r.subject?.lat) || undefined, lng: Number(r.subject?.lng) || undefined, family: r.subject?.family || undefined, home: { edits, answers: ans } };
-    if (!email) {
+    if (!lead) {
       const hwId = await saveHw(request, url.origin, city, b.hw, { ...hwBase, stage: out ? "estimate" : "details", estimate: out ? Math.round(out.value) : undefined, session_id: String(b.sid || "").slice(0, 80) || undefined, address: q.address || undefined, mls: q.mls || undefined });
-      return json(out ? { ...out, hwId } : { error: r.error, hwId });
+      return json(out ? { ...out, value: undefined, hwId } : { error: r.error, hwId }); // home-worth-cellgate v1: range only until they leave a number
     }
 
     // Full report: save it, record the lead, email the seller the link
@@ -158,11 +166,12 @@ export const POST: APIRoute = async ({ request, url }) => {
       if (ins?.id) reportUrl = `${url.origin}/report/${ins.id}`;
     }
 
-    const name = String(b.name || "").trim().slice(0, 80), phone = String(b.phone || "").trim().slice(0, 30);
+    const name = String(b.name || "").trim().slice(0, 80), phone = phoneRaw;
     const nbUpdates = b.nbUpdates === true || b.nbUpdates === "1"; // home-worth-funnel v1: explicit opt-in only (CASL)
-    await saveHw(request, url.origin, city, b.hw, { ...hwBase, stage: "report", name: name || null, email: email.toLowerCase(), phone: phone || null, address: q.address || undefined, mls: q.mls || r.subject?.mls || undefined,
+    await saveHw(request, url.origin, city, b.hw, { ...hwBase, stage: "report", name: name || null, email: email ? email.toLowerCase() : null, phone: phone || null, address: q.address || undefined, mls: q.mls || r.subject?.mls || undefined,
       estimate: out ? Math.round(out.value) : undefined, last_estimate: out ? Math.round(out.value) : undefined, updates_opt_in: nbUpdates, updates_active: nbUpdates ? true : undefined, session_id: String(b.sid || "").slice(0, 80) || undefined });
     const message = [
+      !email && phone ? `Got the automated estimate by text at ${phone}; follow up personally (send DORTS before giving your own opinion of value)` : "",
       out ? `Home value estimate: ${money(out.value)} (range ${money(out.lo)} - ${money(out.hi)})` : "Asked for a home value; not enough comps for an instant number. Prepare one by hand.",
       "TO DO: check the last-sale photos/description against their updates and get back to them",
       ans.updates.length ? `Updates since buying: ${r.condition?.updates?.join(", ") || ans.updates.join(", ")}` : "No updates ticked",
@@ -178,26 +187,85 @@ export const POST: APIRoute = async ({ request, url }) => {
       await saveLead({ request: new Request(new URL("/api/intent-lead", url.origin), { method: "POST", headers: fwd, body: JSON.stringify({ site_id: siteId, city, slug: "home-worth", name, email, phone, source: "home_worth", address: q.address, mls_number: q.mls, message }) }) } as any);
     } catch (e) { console.error("home-worth lead", e); }
 
-    const key = import.meta.env.RESEND_API_KEY;
-    if (key) {
-      const from = import.meta.env.LEAD_EMAIL_FROM || "Locus Leads <onboarding@resend.dev>";
-      const street = String(q.address || r.subject?.address || "your home").split(",")[0];
-      const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:28px 20px;color:#1f2a2a;line-height:1.55">
-        <p style="margin:0 0 6px;color:#6b7676;font-size:12px;text-transform:uppercase;letter-spacing:.08em">Home value report</p>
-        <h2 style="margin:0 0 14px">${esc(street)}</h2>
-        ${out ? `<p style="margin:0 0 4px;color:#6b7676;font-size:14px">${ans.updates.length ? "With the updates you told me about" : "Based on recent sales"}</p><p style="font-size:30px;font-weight:800;margin:0;color:#2f6f73">${money(out.value)}</p><p style="margin:2px 0 18px;color:#6b7676">Most similar homes sold between ${money(out.lo)} and ${money(out.hi)}</p>` : `<p>There weren't enough recent sales close to your home for an instant number, so I'll put one together by hand and send it over.</p>`}
-        ${reportUrl ? `<p><a href="${reportUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#2f6f73;color:#fff;text-decoration:none;font-weight:700">See the full report →</a></p><p style="font-size:13px;color:#6b7676">Every comparable sale, what it sold for, how it compares with your home, and what's for sale near you now.</p>` : ""}
-        <p>I'll also go through your home's previous listing history (the photos and description from when it last sold) against what you've updated since, and let you know if that changes the number.</p>
-        <p style="font-size:13px;color:#6b7676;margin-top:22px">An estimate from recent sales and what you told me, not an appraisal. Just reply if you'd like me to walk through it in person.</p>
-        <p style="margin-top:18px">${esc(agent.agentName)}${agent.brokerage ? `<br><span style="color:#6b7676">${esc(agent.brokerage)}</span>` : ""}</p></div>`;
-      try {
-        await new Resend(key).emails.send({ from, to: [email], ...(agent.agentEmail ? { replyTo: agent.agentEmail } : {}), subject: out ? `Your home value: ${money(out.value)}` : `Your home value report for ${street}`, html,
-          text: `${street}\n${out ? `Estimate: ${money(out.value)} (range ${money(out.lo)} - ${money(out.hi)})\n` : ""}${reportUrl ? `Full report: ${reportUrl}\n` : ""}\n${agent.agentName}` });
-      } catch (e) { console.error("home-worth email", e); }
+    const streetName = String(q.address || r.subject?.address || "your home").split(",")[0];
+    const lists = out ? listsFrom(r.cma) : { comps: [], actives: [] };
+    if (email) await sendSellerEmail(agent, email, streetName, out, reportUrl, ans.updates.length > 0, lists);
+    // home-worth-sellertext v1: "Text me my number" — the refined number goes straight to their cell
+    if (phone) {
+      const to = e164(phone), first = name.split(/\s+/)[0] || "there", who = agent.agentName || "your REALTOR";
+      const body = out
+        ? `Hi ${first}, it's ${who}. The calculator's updated estimate for ${streetName}: ${money(out.value)} (similar homes ${money(out.lo)}-${money(out.hi)}). It's automated from recent sales and what you told us, not an appraisal or my opinion of value, so please don't rely on it for any decision.${reportUrl ? ` Full report with the comps: ${reportUrl}` : ""} If you'd like a proper opinion, I'm happy to look at your home. Reply STOP to opt out.`
+        : `Hi ${first}, it's ${who}. There aren't enough recent sales near ${streetName} for an instant number, so I'll put one together by hand and text you. Reply STOP to opt out.`;
+      if (to) { try { await sendSms(to, body); } catch (e) { console.error("home-worth seller sms", e); } }
     }
-    return json({ ok: true, sent: true, ...(out || {}) });
+    const reportId = reportUrl ? reportUrl.split("/").pop() : null;
+    return json({ ok: true, sent: !!email, reportId }); // home-worth-cellgate v1: the refined number goes out by text/email, not back to the page
   } catch (e: any) {
     console.error("home-worth POST", e);
     return json({ error: "Estimate failed", message: "Something went wrong working that out. Try again in a minute." }, 500);
   }
 };
+
+// home-worth-cellgate v1: seller report email (used for an email given up front, or added after the cell step)
+const e164 = (raw: string) => { const d = String(raw || "").replace(/\D/g, ""); return d.length === 10 ? "+1" + d : d.length === 11 && d.startsWith("1") ? "+" + d : ""; };
+// home-worth-sellertext v1: top comps (with sold prices, they're registered now) and actives for the email
+function listsFrom(c: any) {
+  const comps = (c?.comps || []).slice(0, 3).map((x: any) => ({ address: String(x.address || "").split(",")[0], soldPrice: x.soldPrice, soldDate: x.soldDate, beds: x.beds, sqft: x.sqft, year: x.year, distKm: x.distKm }));
+  const actives = (c?.actives || []).slice(0, 3).map((x: any) => ({ address: String(x.address || "").split(",")[0], price: x.price, beds: x.beds, sqft: x.sqft, year: x.year, image: x.image }));
+  return { comps, actives };
+}
+function listHtml(title: string, rows: string[]) {
+  return rows.length ? `<p style="margin:22px 0 8px;font-weight:700">${title}</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${rows.join("")}</table>` : "";
+}
+function rowHtml(main: string, sub: string, img?: string) {
+  return `<tr><td style="padding:10px 0;border-top:1px solid #e6ebea;vertical-align:top">${img ? `<img src="${esc(img)}" width="72" height="54" alt="" style="float:left;width:72px;height:54px;object-fit:cover;border-radius:4px;margin-right:12px" />` : ""}<div style="font-weight:700">${main}</div><div style="color:#6b7676;font-size:13px">${esc(sub)}</div></td></tr>`;
+}
+async function sendSellerEmail(agent: any, email: string, street: string, out: { value: number; lo: number; hi: number } | null, reportUrl: string, hadUpdates: boolean, lists: { comps: any[]; actives: any[] } = { comps: [], actives: [] }) {
+  const key = import.meta.env.RESEND_API_KEY;
+  if (!key) return;
+  const from = import.meta.env.LEAD_EMAIL_FROM || "Locus Leads <onboarding@resend.dev>";
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:28px 20px;color:#1f2a2a;line-height:1.55">
+    <p style="margin:0 0 6px;color:#6b7676;font-size:12px;text-transform:uppercase;letter-spacing:.08em">Automated home value estimate</p>
+    <h2 style="margin:0 0 14px">${esc(street)}</h2>
+    ${out ? `<p style="margin:0 0 4px;color:#6b7676;font-size:14px">${hadUpdates ? "Automated estimate, with the updates you told us about" : "Automated estimate from recent sales"}</p><p style="font-size:30px;font-weight:800;margin:0;color:#2f6f73">${money(out.value)}</p><p style="margin:2px 0 6px;color:#6b7676">Most similar homes sold between ${money(out.lo)} and ${money(out.hi)}</p><p style="margin:0 0 18px;font-size:13px;color:#8a5a00"><b>Not an appraisal or a REALTOR&reg;'s opinion of value.</b> Please don't rely on it for any decision (details below).</p>` : `<p>There weren't enough recent sales close to your home for an instant number, so I'll put one together by hand and send it over.</p>`}
+    ${reportUrl ? `<p><a href="${reportUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#2f6f73;color:#fff;text-decoration:none;font-weight:700">See the full report \u2192</a></p><p style="font-size:13px;color:#6b7676">Every comparable sale, what it sold for, how it compares with your home, and what's for sale near you now.</p>` : ""}
+    ${listHtml("Recent sales it's based on", lists.comps.map((c: any) => rowHtml(`${esc(c.address)}${c.soldPrice ? " &middot; " + money(c.soldPrice) : ""}`, [c.soldDate ? "Sold " + new Date(String(c.soldDate).slice(0, 7) + "-15T12:00:00").toLocaleDateString("en-CA", { month: "long", year: "numeric" }) : "", c.beds ? c.beds + " bd" : "", c.sqft ? Math.round(Number(c.sqft)).toLocaleString("en-CA") + " sq ft" : "", c.year ? "built " + c.year : "", c.distKm != null ? Number(c.distKm).toFixed(1) + " km away" : ""].filter(Boolean).join(" · "))))}
+    ${listHtml("For sale near you now", lists.actives.map((a: any) => rowHtml(`${esc(a.address)}${a.price ? " &middot; " + money(a.price) : ""}`, [a.beds ? a.beds + " bd" : "", a.sqft ? Math.round(Number(a.sqft)).toLocaleString("en-CA") + " sq ft" : "", a.year ? "built " + a.year : ""].filter(Boolean).join(" · "), a.image)))}
+    <p style="margin-top:22px">I'll also go through your home's previous listing history (the photos and description from when it last sold) against what you've updated since, and let you know if that changes the number.</p>
+    <p style="font-size:13px;color:#4b5555;margin-top:22px;padding:10px 12px;background:#f4f6f6;border-radius:6px"><b>Please read:</b> this is an automated estimate calculated from recent MLS&reg; sales and what you told us, without anyone seeing your home. It is not an appraisal and not a REALTOR&reg;'s opinion of value, and it shouldn't be relied on to buy, sell, borrow, insure or make any other decision. If you'd like a proper opinion of value, just reply and I'll set up a time to see the home.</p>
+    <p style="margin-top:18px">${esc(agent.agentName)}${agent.brokerage ? `<br><span style="color:#6b7676">${esc(agent.brokerage)}</span>` : ""}</p></div>`;
+  try {
+    await new Resend(key).emails.send({ from, to: [email], ...(agent.agentEmail ? { replyTo: agent.agentEmail } : {}), subject: out ? `Your automated home value estimate: ${money(out.value)}` : `Your home value report for ${street}`, html,
+      text: `${street}\n${out ? `Estimate: ${money(out.value)} (range ${money(out.lo)} - ${money(out.hi)})\n` : ""}${reportUrl ? `Full report: ${reportUrl}\n` : ""}\n${agent.agentName}` });
+  } catch (e) { console.error("home-worth email", e); }
+}
+
+// home-worth-cellgate v1: they already left a cell; now they add an email for the full report (and maybe monthly updates)
+async function followup(request: Request, url: URL, city: string, b: any, email: string) {
+  if (!email) return json({ error: "Add your email so I can send it." }, 400);
+  if (!UUIDRE.test(String(b.hw || ""))) return json({ error: "Start again with your address." }, 400);
+  const reportId = UUIDRE.test(String(b.reportId || "")) ? String(b.reportId) : null;
+  const { siteId, agent } = await siteAndAgent(request, city);
+  let out: any = null, street = String(b.address || "your home").split(",")[0], reportUrl = "", reportLists: any = { comps: [], actives: [] };
+  if (reportId) {
+    const { data: rep } = await sb().from("cma_reports").select("id, data").eq("id", reportId).maybeSingle();
+    const d: any = rep?.data;
+    if (d?.homeWorth) {
+      reportUrl = `${url.origin}/report/${rep!.id}`;
+      street = String(d.address || street).split(",")[0];
+      const v = Number(d.sellerIntel?.value) || Number(d.likely) || 0;
+      if (v) out = { value: v, lo: Number(d.lo) || v, hi: Number(d.hi) || v };
+      reportLists = listsFrom(d);
+    }
+  }
+  const nbUpdates = b.nbUpdates === true || b.nbUpdates === "1"; // explicit opt-in only (CASL)
+  await saveHw(request, url.origin, city, b.hw, { stage: "report", email: email.toLowerCase(), updates_opt_in: nbUpdates, updates_active: nbUpdates ? true : undefined });
+  try {
+    const fwd = new Headers({ "content-type": "application/json" });
+    for (const h of ["host", "x-forwarded-host"]) { const v = request.headers.get(h); if (v) fwd.set(h, v); }
+    const message = ["Added their email for the full home value report", nbUpdates ? "Opted in to monthly neighbourhood updates (For Sale / Sold near them)" : "", reportUrl ? `Report: ${reportUrl}` : ""].filter(Boolean).join("\n");
+    await saveLead({ request: new Request(new URL("/api/intent-lead", url.origin), { method: "POST", headers: fwd, body: JSON.stringify({ site_id: siteId, city, slug: "home-worth", name: String(b.name || "").trim().slice(0, 80), email, phone: String(b.phone || "").trim().slice(0, 30), source: "home_worth", address: b.address, message }) }) } as any);
+  } catch (e) { console.error("home-worth followup lead", e); }
+  await sendSellerEmail(agent, email, street, out, reportUrl, false, reportLists);
+  return json({ ok: true, sent: true });
+}
