@@ -285,6 +285,7 @@ const message = [
         question ? `Question: ${question}` : "",
         body.address ? `Property: ${body.address}` : "",
         body.mls_number ? `MLS: ${body.mls_number}` : "",
+        /^https?:\/\//.test(String(body.alert_link || "")) ? `Review: ${String(body.alert_link).slice(0, 300)}` : "", // home-worth-review v1
       ].filter(Boolean).join("\n");
 
       try {

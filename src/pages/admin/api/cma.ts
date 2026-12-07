@@ -11,6 +11,17 @@ const n = (v: string | null) => { const x = Number(String(v ?? "").replace(/[^0-
 
 import { readCondition } from "../../../lib/cmaVision"; // cma-vision-v1 (moved to lib for /api/report-photoread)
 
+// cma-dropphotos-v1: photo read from photos the agent saved from Matrix (sent as resized data URLs)
+export const POST: APIRoute = async ({ request, locals }) => {
+  if (!(locals as any).adminAccess) return json({ error: "Not signed in" }, 401);
+  const b: any = await request.json().catch(() => ({}));
+  const mls = String(b.mls || "").replace(/[^A-Za-z0-9]/g, "");
+  const images = Array.isArray(b.images) ? b.images.filter((x: any) => typeof x === "string" && x.length < 2_500_000).slice(0, 15) : [];
+  if (!images.length) return json({ error: "No photos received." }, 400);
+  try { return json(await readCondition(mls || "upload", (locals as any).adminAccess, true, images)); }
+  catch (e: any) { console.error("cma photo upload read", e); return json({ error: "Photo read failed." }, 500); }
+};
+
 export const GET: APIRoute = async ({ url, locals }) => {
   if (!(locals as any).adminAccess) return json({ error: "Not signed in" }, 401);
   const p = url.searchParams;

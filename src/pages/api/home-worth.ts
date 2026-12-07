@@ -170,6 +170,9 @@ export const POST: APIRoute = async ({ request, url }) => {
     const nbUpdates = b.nbUpdates === true || b.nbUpdates === "1"; // home-worth-funnel v1: explicit opt-in only (CASL)
     await saveHw(request, url.origin, city, b.hw, { ...hwBase, stage: "report", name: name || null, email: email ? email.toLowerCase() : null, phone: phone || null, address: q.address || undefined, mls: q.mls || r.subject?.mls || undefined,
       estimate: out ? Math.round(out.value) : undefined, last_estimate: out ? Math.round(out.value) : undefined, updates_opt_in: nbUpdates, updates_active: nbUpdates ? true : undefined, session_id: String(b.sid || "").slice(0, 80) || undefined });
+    // home-worth-review v1: one tap from the lead alert opens the agent CMA on this home and runs the photo read
+    const reviewMls = String(q.mls || r.subject?.mls || (r.subject?.history || [])[0]?.mls || "").replace(/[^A-Za-z0-9]/g, "");
+    const reviewUrl = reviewMls ? `${url.origin}/admin/cma?city=${encodeURIComponent(city)}&mls=${encodeURIComponent(reviewMls)}` : "";
     const message = [
       !email && phone ? `Got the automated estimate by text at ${phone}; follow up personally (send DORTS before giving your own opinion of value)` : "",
       out ? `Home value estimate: ${money(out.value)} (range ${money(out.lo)} - ${money(out.hi)})` : "Asked for a home value; not enough comps for an instant number. Prepare one by hand.",
@@ -180,11 +183,12 @@ export const POST: APIRoute = async ({ request, url }) => {
       nbUpdates ? "Opted in to monthly neighbourhood updates (For Sale / Sold near them)" : "",
       out ? `Condition used: ${r.condition.pct > 0 ? "+" : ""}${r.condition.pct}% (last sale read from ${r.condition.baseFrom})` : "",
       reportUrl ? `Report: ${reportUrl}` : "",
+      reviewUrl ? `Review the old listing photos (runs the photo read): ${reviewUrl}` : "",
     ].filter(Boolean).join("\n");
     try {
       const fwd = new Headers({ "content-type": "application/json" });
       for (const h of ["host", "x-forwarded-host"]) { const v = request.headers.get(h); if (v) fwd.set(h, v); }
-      await saveLead({ request: new Request(new URL("/api/intent-lead", url.origin), { method: "POST", headers: fwd, body: JSON.stringify({ site_id: siteId, city, slug: "home-worth", name, email, phone, source: "home_worth", address: q.address, mls_number: q.mls, message }) }) } as any);
+      await saveLead({ request: new Request(new URL("/api/intent-lead", url.origin), { method: "POST", headers: fwd, body: JSON.stringify({ site_id: siteId, city, slug: "home-worth", name, email, phone, source: "home_worth", address: q.address, mls_number: q.mls, message, alert_link: reviewUrl || undefined }) }) } as any);
     } catch (e) { console.error("home-worth lead", e); }
 
     const streetName = String(q.address || r.subject?.address || "your home").split(",")[0];
@@ -194,7 +198,7 @@ export const POST: APIRoute = async ({ request, url }) => {
     if (phone) {
       const to = e164(phone), first = name.split(/\s+/)[0] || "there", who = agent.agentName || "your REALTOR";
       const body = out
-        ? `Hi ${first}, it's ${who}. The calculator's updated estimate for ${streetName}: ${money(out.value)} (similar homes ${money(out.lo)}-${money(out.hi)}). It's automated from recent sales and what you told us, not an appraisal or my opinion of value, so please don't rely on it for any decision.${reportUrl ? ` Full report with the comps: ${reportUrl}` : ""} If you'd like a proper opinion, I'm happy to look at your home. Reply STOP to opt out.`
+        ? `Hi ${first}, it's ${who}. Calculator estimate for ${streetName}: ${money(out.value)} (similar homes ${money(out.lo)}-${money(out.hi)}).\n\nPLEASE NOTE: this is numbers only. No one has reviewed your home, its photos or its condition, so it can be well off. It's not an appraisal or my opinion of value, so don't rely on it. An in-person review is the only way to an accurate value, and I'm happy to do one.${reportUrl ? `\n\nFull report: ${reportUrl}` : ""}\n\nReply STOP to opt out.`
         : `Hi ${first}, it's ${who}. There aren't enough recent sales near ${streetName} for an instant number, so I'll put one together by hand and text you. Reply STOP to opt out.`;
       if (to) { try { await sendSms(to, body); } catch (e) { console.error("home-worth seller sms", e); } }
     }
@@ -227,12 +231,11 @@ async function sendSellerEmail(agent: any, email: string, street: string, out: {
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:28px 20px;color:#1f2a2a;line-height:1.55">
     <p style="margin:0 0 6px;color:#6b7676;font-size:12px;text-transform:uppercase;letter-spacing:.08em">Automated home value estimate</p>
     <h2 style="margin:0 0 14px">${esc(street)}</h2>
-    ${out ? `<p style="margin:0 0 4px;color:#6b7676;font-size:14px">${hadUpdates ? "Automated estimate, with the updates you told us about" : "Automated estimate from recent sales"}</p><p style="font-size:30px;font-weight:800;margin:0;color:#2f6f73">${money(out.value)}</p><p style="margin:2px 0 6px;color:#6b7676">Most similar homes sold between ${money(out.lo)} and ${money(out.hi)}</p><p style="margin:0 0 18px;font-size:13px;color:#8a5a00"><b>Not an appraisal or a REALTOR&reg;'s opinion of value.</b> Please don't rely on it for any decision (details below).</p>` : `<p>There weren't enough recent sales close to your home for an instant number, so I'll put one together by hand and send it over.</p>`}
+    ${out ? `<p style="margin:0 0 4px;color:#6b7676;font-size:14px">${hadUpdates ? "Automated estimate, with the updates you told us about" : "Automated estimate from recent sales"}</p><p style="font-size:30px;font-weight:800;margin:0;color:#2f6f73">${money(out.value)}</p><p style="margin:2px 0 6px;color:#6b7676">Most similar homes sold between ${money(out.lo)} and ${money(out.hi)}</p><p style="margin:8px 0 18px;padding:10px 12px;border:1px solid #e3c27a;border-left:4px solid #c58a00;background:#fff8e6;color:#3d2f0a;font-size:14px;line-height:1.45"><b>Numbers only, not a review of your home.</b> This was calculated by computer from recent sales and your answers. No one has looked at your home, its photos or its condition, so it can be well off. It is not an appraisal or a REALTOR&reg;'s opinion of value. <b>An independent, in-person review is the only way to get an accurate value.</b></p>` : `<p>There weren't enough recent sales close to your home for an instant number, so I'll put one together by hand and send it over.</p>`}
     ${reportUrl ? `<p><a href="${reportUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#2f6f73;color:#fff;text-decoration:none;font-weight:700">See the full report \u2192</a></p><p style="font-size:13px;color:#6b7676">Every comparable sale, what it sold for, how it compares with your home, and what's for sale near you now.</p>` : ""}
     ${listHtml("Recent sales it's based on", lists.comps.map((c: any) => rowHtml(`${esc(c.address)}${c.soldPrice ? " &middot; " + money(c.soldPrice) : ""}`, [c.soldDate ? "Sold " + new Date(String(c.soldDate).slice(0, 7) + "-15T12:00:00").toLocaleDateString("en-CA", { month: "long", year: "numeric" }) : "", c.beds ? c.beds + " bd" : "", c.sqft ? Math.round(Number(c.sqft)).toLocaleString("en-CA") + " sq ft" : "", c.year ? "built " + c.year : "", c.distKm != null ? Number(c.distKm).toFixed(1) + " km away" : ""].filter(Boolean).join(" · "))))}
     ${listHtml("For sale near you now", lists.actives.map((a: any) => rowHtml(`${esc(a.address)}${a.price ? " &middot; " + money(a.price) : ""}`, [a.beds ? a.beds + " bd" : "", a.sqft ? Math.round(Number(a.sqft)).toLocaleString("en-CA") + " sq ft" : "", a.year ? "built " + a.year : ""].filter(Boolean).join(" · "), a.image)))}
-    <p style="margin-top:22px">I'll also go through your home's previous listing history (the photos and description from when it last sold) against what you've updated since, and let you know if that changes the number.</p>
-    <p style="font-size:13px;color:#4b5555;margin-top:22px;padding:10px 12px;background:#f4f6f6;border-radius:6px"><b>Please read:</b> this is an automated estimate calculated from recent MLS&reg; sales and what you told us, without anyone seeing your home. It is not an appraisal and not a REALTOR&reg;'s opinion of value, and it shouldn't be relied on to buy, sell, borrow, insure or make any other decision. If you'd like a proper opinion of value, just reply and I'll set up a time to see the home.</p>
+    <p style="font-size:13px;color:#4b5555;margin-top:22px;padding:10px 12px;background:#f4f6f6;border-radius:6px"><b>Please read:</b> this is a by-the-numbers estimate calculated by computer from recent MLS&reg; sales and what you told us. No one has seen your home or reviewed its photos or condition. It is not an appraisal or a REALTOR&reg;'s opinion of value, and it shouldn't be relied on to buy, sell, borrow, insure or make any other decision. An independent, in-person review is the only way to get an accurate value. Just reply and I'll set up a time to see the home.</p>
     <p style="margin-top:18px">${esc(agent.agentName)}${agent.brokerage ? `<br><span style="color:#6b7676">${esc(agent.brokerage)}</span>` : ""}</p></div>`;
   try {
     await new Resend(key).emails.send({ from, to: [email], ...(agent.agentEmail ? { replyTo: agent.agentEmail } : {}), subject: out ? `Your automated home value estimate: ${money(out.value)}` : `Your home value report for ${street}`, html,
