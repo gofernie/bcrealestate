@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { cachedFetch } from "../../lib/cachedFetch";
 import Layout from "../../layouts/Layout.astro";
 import SlugSaveSearch from "../../components/SlugSaveSearch.astro";
+import HomeWorthCta from "../../components/HomeWorthCta.astro"; // area-homeworth-v1
 import IntentModalController from "../../components/IntentModalController.astro";
 import SiteNav from "../../components/SiteNav.astro";
 import { getSite } from "../../lib/getSite";
@@ -2775,6 +2776,14 @@ const typePageDomValues = listings
   .filter((d: any) => d != null)
   .sort((a: any, b: any) => a - b);
 const typePageMedianDom: number | null = typePageDomValues.length ? typePageDomValues[Math.floor(typePageDomValues.length / 2)] : null;
+// overview-glance-v1: market figures for the overview cards (active listings in this area)
+// (no "/" operators here: Astro's frontmatter scanner can misread "a / b" after a name as a regex)
+const glancePpsfList: number[] = (listings || []).map((l: any) => { const pr = Number(l.price || 0), sq = Number(l.sqft || 0); return pr > 0 && sq > 300 ? pr * Math.pow(sq, -1) : 0; }).filter((x: number) => x > 0).sort((a: number, b: number) => a - b);
+const glancePpsf: number | null = glancePpsfList.length >= 3 ? Math.round(glancePpsfList[Math.floor(glancePpsfList.length * 0.5)]) : null;
+const glanceMoney = (x: number) => (x >= 1000000 ? "$" + (x >= 10000000 ? String(Math.round(x * 0.000001)) : (Math.round(x * 0.00001) * 0.1).toFixed(1).replace(".0", "")) + "M" : "$" + Math.round(x * 0.001) + "K");
+const glancePrices: number[] = (listings || []).map((l: any) => Number(l.price || 0)).filter((x: number) => x > 0).sort((a: number, b: number) => a - b);
+const glanceAt = (k: number): number => glancePrices[Math.min(glancePrices.length - 1, Math.max(0, Math.round(k * (glancePrices.length - 1))))];
+const glanceRange: string | null = glancePrices.length >= 3 ? glanceMoney(glanceAt(0.1)) + "\u2013" + glanceMoney(glanceAt(0.9)) : null;
 const { data: lastRefreshRun } = await supabase
   .from("listing_refresh_runs")
   .select("completed_at")
@@ -10083,17 +10092,26 @@ grid-template-columns: 30px minmax(0, 1fr);
 </span>
 
         <div>
-          <strong>
-            {osmSummary.schools +
-              osmSummary.parks +
-              osmSummary.grocery +
-              osmSummary.restaurants}
-          </strong>
-          <span>Nearby places</span>
-          <small>Within roughly 2 km</small>
+          {/* area-dom-stat-v1: days on market tells a buyer more than a count of nearby places */}
+          {typePageMedianDom != null ? (
+            <>
+              <strong>{typePageMedianDom} day{typePageMedianDom === 1 ? "" : "s"}</strong>
+              <span>Median days on market</span>
+              <small>Current listings</small>
+            </>
+          ) : (
+            <>
+              <strong>{osmSummary.schools + osmSummary.parks + osmSummary.grocery + osmSummary.restaurants}</strong>
+              <span>Nearby places</span>
+              <small>Within roughly 2 km</small>
+            </>
+          )}
         </div>
       </article>
     </section>
+
+    {/* area-homeworth-v1: owners reading about their own neighbourhood get the seller hook */}
+    {city !== "greater-victoria" && <HomeWorthCta city={city} cityName={titleCase(page.area || slug)} />}
 
     <section class="area-flow">
       <nav class="area-flow__tabs">
@@ -10110,8 +10128,9 @@ grid-template-columns: 30px minmax(0, 1fr);
           <a href="#type-listings">See {listingCount} homes for sale →</a>
 
 <!-- census-in-area-overview -->
-{(censusData?.population_2021 || censusData?.pop_change_pct != null || censusData?.median_age || censusData?.pct_owned != null) && (
-  <div class="area-flow__census" aria-label="Neighbourhood census snapshot">
+{(censusData?.population_2021 || censusData?.pop_change_pct != null || censusData?.median_age || censusData?.pct_owned != null || glancePpsf || glanceRange) && (
+  <div class="area-flow__census" aria-label="Neighbourhood at a glance">
+    <p class="area-glance__head">At a glance</p>
     {censusData?.population_2021 && (
       <div>
         <strong>{Number(censusData.population_2021).toLocaleString()}</strong>
@@ -10136,6 +10155,19 @@ grid-template-columns: 30px minmax(0, 1fr);
         <span>Owner-occupied</span>
       </div>
     )}
+    {glancePpsf && (
+      <div class="glance-mkt">
+        <strong>${glancePpsf}</strong>
+        <span>Median $/sq ft · for sale now</span>
+      </div>
+    )}
+    {glanceRange && (
+      <div class="glance-mkt">
+        <strong>{glanceRange}</strong>
+        <span>Typical asking range</span>
+      </div>
+    )}
+    <p class="area-glance__src">{[(glancePpsf || glanceRange) && "For-sale figures from current MLS\u00ae listings, updated nightly", (censusData?.population_2021 || censusData?.pop_change_pct != null || censusData?.median_age || censusData?.pct_owned != null) && "Statistics Canada, 2021 Census"].filter(Boolean).join(" \u00b7 ")}</p>
   </div>
 )}
 
@@ -14646,6 +14678,16 @@ function prepareTypeHeroMap() {
       );
 
     let heroCurrentCard = featuredCard;
+    // area-hero-credit-v1: an MLS® photo in the hero is credited to its listing brokerage
+    const setHeroCredit = (card) => {
+      if (!(featuredHero instanceof HTMLElement)) return;
+      const box = featuredHero; // area-hero-credit-v2: in the photo's top-right corner, not inside the info box
+      let el = featuredHero.querySelector(".area-hero-credit");
+      const t = String(card?.querySelector?.(".card-brokerage")?.textContent || "").replace(/\s+/g, " ").trim();
+      if (!el) { el = document.createElement("div"); el.className = "area-hero-credit"; box.appendChild(el); }
+      el.textContent = t ? "Photo: MLS\u00ae listing \u00b7 " + t : "Photo: MLS\u00ae listing";
+    };
+    setHeroCredit(featuredCard);
 const openFeaturedListing = () => {
   const card = heroCurrentCard || featuredCard;
   if (!(card instanceof HTMLElement)) return;
@@ -14712,6 +14754,7 @@ const openFeaturedListing = () => {
       mk("hero-step-details__facts", facts);
     }
     if (label) label.hidden = true;
+    setHeroCredit(c);
     const bd = c ? c.dataset : {};
     let ageDays = String(bd.dom || "").trim() !== "" && Number.isFinite(Number(bd.dom)) ? Number(bd.dom) : NaN;
     if (!Number.isFinite(ageDays) && bd.listedAt) { const t0 = new Date(bd.listedAt).getTime(); if (Number.isFinite(t0)) ageDays = (Date.now() - t0) / 86400000; }
@@ -18491,8 +18534,29 @@ html body .area-hero-visual .hero-step-details__price { white-space: nowrap; }
   /* slug-data-v1: type + area pages in the homepage data-page style (photos and maps untouched) */
   html body { --dk: #111; --dk2: #6b7177; --dline: #e3e3e3; --dsans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; --dmono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   /* hero */
-  html body section.type-hero h1 { font-family: var(--dsans) !important; font-weight: 700 !important; letter-spacing: -.035em !important; color: var(--dk) !important; }
+  html body section.type-hero h1 { font-family: var(--dsans) !important; font-weight: 600 !important; font-size: clamp(2.1rem, 3.5vw, 3.3rem) !important; letter-spacing: -.03em !important; line-height: 1.04 !important; color: var(--dk) !important; } /* h1-lighter-v1: was 700 at up to 5rem */
   html body section.type-hero h1 span, html body section.type-hero h1 em { color: inherit !important; }
+  /* area-homeworth-v1: sits inside the page column, not the homepage width */
+  html body .intent-content-shell > section.hw-cta { width: 100% !important; margin: 8px 0 40px !important; }
+  html body .area-hero-visual .area-hero-credit { position: absolute; right: 10px; top: 8px; z-index: 3; max-width: 46%; font-size: 10.5px; line-height: 1.3; font-weight: 500; letter-spacing: 0; text-transform: none; text-align: right; color: rgba(255,255,255,.88); text-shadow: 0 1px 3px rgba(0,0,0,.75); pointer-events: none; }
+  @media (max-width: 640px) { html body .area-hero-visual .area-hero-credit { max-width: 70%; font-size: 10px; top: 6px; right: 8px; } }
+  /* overview-2col-v2: text at reading width, "At a glance" cards (census + market) filling the right, full text (no clamp) */
+  html body .area-glance__head { display: none; }
+  html body .area-glance__src { grid-column: 1 / -1; margin: 4px 0 0 !important; font-size: .72rem !important; line-height: 1.4; color: #8a9095; }
+  @media (min-width: 900px) {
+    html body .area-flow__overview.area-flow__overview { display: grid !important; grid-template-columns: minmax(0, 60ch) minmax(420px, 1fr) !important; column-gap: 48px !important; align-items: start !important; }
+    html body .area-flow__overview > :not(.area-flow__census) { grid-column: 1 !important; }
+    html body .area-flow__overview > p:not(.area-flow__eyebrow) { display: block !important; -webkit-line-clamp: unset !important; overflow: visible !important; }
+    html body .area-flow__overview > .area-flow__census.area-flow__census { grid-column: 2 !important; grid-row: 1 / span 6 !important; align-self: start !important; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; margin: 0 !important; padding: 0 !important; border: 0 !important; }
+    html body .area-glance__head { display: block; grid-column: 1 / -1; margin: 0 0 2px !important; font-size: .72rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #6b7177; }
+    html body .area-flow__overview > .area-flow__census > div { padding: 18px 20px !important; margin: 0 !important; background: #fff !important; border: 1px solid #e3e3e3 !important; border-radius: 10px !important; }
+    html body .area-flow__overview > .area-flow__census > div.glance-mkt { background: color-mix(in srgb, var(--accent, #2f6f73) 6%, white) !important; }
+    html body .area-flow__overview > .area-flow__census > div:only-of-type, html body .area-flow__overview > .area-flow__census > div:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
+    html body .area-flow__overview > .area-flow__census strong { display: block; white-space: nowrap; font-size: 1.75rem !important; line-height: 1.1 !important; letter-spacing: -.02em; }
+    html body .area-flow__overview > .area-flow__census span { font-size: .8rem !important; margin-top: 4px; }
+  }
+  /* overview-measure-v1: ~75 characters a line instead of the full page width */
+  html body .area-flow__overview > p:not(.area-flow__eyebrow), html body .area-flow__overview > h2 { max-width: 75ch !important; }
   html body section.type-hero .type-hero__copy p { font-family: var(--dsans) !important; color: #333 !important; }
   html body section.type-hero .eyebrow, html body section.type-hero [class*="eyebrow"] { font-family: var(--dsans) !important; color: var(--dk2) !important; letter-spacing: .1em !important; }
   html body section.type-hero a, html body section.type-hero button { border-radius: 0 !important; box-shadow: none !important; font-family: var(--dsans) !important; }
@@ -18501,14 +18565,14 @@ html body .area-hero-visual .hero-step-details__price { white-space: nowrap; }
   html body section.type-hero .type-map-card, html body section.type-hero .type-map-card * { border-radius: 0 !important; }
   html body section.type-hero .type-map-card strong { font-family: var(--dmono) !important; }
   /* stat strip = quote board */
-  html body section.type-stats { gap: 0 !important; background: #fff !important; border: 0 !important; border-top: 2px solid var(--dk) !important; border-bottom: 1px solid var(--dline) !important; border-radius: 0 !important; box-shadow: none !important; }
+  html body section.type-stats { gap: 0 !important; background: #fff !important; border: 0 !important; border-top: 2px solid #c9ced2 !important; /* stats-rule-soft-v1: was solid black */ border-bottom: 1px solid var(--dline) !important; border-radius: 0 !important; box-shadow: none !important; }
   html body section.type-stats article { background: #fff !important; border: 0 !important; border-left: 1px solid var(--dline) !important; border-radius: 0 !important; box-shadow: none !important; }
   html body section.type-stats article:first-child { border-left: 0 !important; }
   html body section.type-stats .type-stat-icon { display: none !important; }
   html body section.type-stats article strong, html body section.type-stats article b { font-family: var(--dmono) !important; font-weight: 600 !important; letter-spacing: -.03em !important; color: var(--dk) !important; }
   html body section.type-stats article span:not(.type-stat-icon), html body section.type-stats article small, html body section.type-stats article p { font-family: var(--dsans) !important; color: var(--dk2) !important; }
   /* filters + save search */
-  html body section.intent-controls { border-radius: 0 !important; box-shadow: none !important; border: 1px solid var(--dline) !important; border-top: 2px solid var(--dk) !important; }
+  html body section.intent-controls { border-radius: 0 !important; box-shadow: none !important; border: 1px solid var(--dline) !important; border-top: 2px solid #c9ced2 !important; }
   html body section.intent-controls * { border-radius: 0 !important; }
   html body section.intent-controls .view-toggle button.is-active, html body section.intent-controls .view-toggle .is-active, html body section.intent-controls .view-toggle [aria-pressed="true"] { background: var(--dk) !important; color: #fff !important; }
   html body section.intent-controls button, html body section.intent-controls label, html body section.intent-controls span { font-family: var(--dsans) !important; }
@@ -18532,9 +18596,9 @@ html body .area-hero-visual .hero-step-details__price { white-space: nowrap; }
   html body section.area-intelligence strong, html body section.area-intelligence b { font-family: var(--dmono) !important; }
   html body section.area-flow p, html body section.area-intelligence p, html body section.intent-guide p, html body section.intent-guide li { font-family: var(--dsans) !important; }
   /* "keep browsing" + market snapshot boxes */
-  html body #show-more-listings-wrap > section { background: #fff !important; border: 1px solid var(--dline) !important; border-top: 2px solid var(--dk) !important; border-radius: 0 !important; box-shadow: none !important; }
+  html body #show-more-listings-wrap > section { background: #fff !important; border: 1px solid var(--dline) !important; border-top: 2px solid #c9ced2 !important; border-radius: 0 !important; box-shadow: none !important; }
   html body #show-more-listings-wrap button, html body #show-more-listings-wrap a { border-radius: 0 !important; }
-  html body .market-snap { background: #fff !important; border: 1px solid var(--dline) !important; border-top: 2px solid var(--dk) !important; border-radius: 0 !important; }
+  html body .market-snap { background: #fff !important; border: 1px solid var(--dline) !important; border-top: 2px solid #c9ced2 !important; border-radius: 0 !important; }
   html body .market-snap > div:first-child { background: #f2f4f6 !important; color: var(--dk) !important; border-radius: 0 !important; }
   html body .market-snap strong, html body .market-snap b { font-family: var(--dmono) !important; }
   html body .market-snap h2, html body .market-snap h3, html body .market-snap p { font-family: var(--dsans) !important; }

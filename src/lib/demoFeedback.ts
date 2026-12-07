@@ -143,7 +143,8 @@ const DEMO_FEEDBACK_WIDGET = `
     // demo-chat-v3: when Chris comes online, the button turns green, hops 3 times and says so
     var tip=document.getElementById("lfb-tip");
     if(live&&!wasLive){b.classList.remove("lfb-hop");void b.offsetWidth;b.classList.add("lfb-hop");
-      if(tip&&!cp.classList.contains("open")){tip.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tip.classList.remove("on");},8000);}}
+      var tipSeen=false;try{tipSeen=sessionStorage.getItem("lfb_tip_seen")==="1";}catch(_){} /* chat-tip-once-v1: once per visit, 5s, never over the content again */
+      if(tip&&!tipSeen&&!cp.classList.contains("open")){try{sessionStorage.setItem("lfb_tip_seen","1");}catch(_){}tip.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tip.classList.remove("on");},5000);}}
     if(!live&&tip)tip.classList.remove("on");
     wasLive=live;
     document.body.classList.toggle("lfc-live",live); // demo sites: the separate Feedback button steps aside while live chat is on
