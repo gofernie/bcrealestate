@@ -1874,6 +1874,12 @@ const homepageListingCount = isGreaterVictoriaMarket
   ? homepageListingTotal
   : homepageListingTotal || homepageInventory.length;
 
+// hero-line-v1: generic hero copy swapped for a live count (unique per city page, and shorter on phones); custom copy is kept
+const __genericHero = /simple, curated place to explore homes|Real estate insights, beautiful listings/i;
+const heroCountLine = !isNanaimoMobilesSite && homepageListingCount > 0 && (!site?.hero_copy || __genericHero.test(String(site?.hero_copy)))
+  ? `${Number(homepageListingCount).toLocaleString("en-CA")} ${homepageListingCount === 1 ? "listing" : "listings"} for sale in ${cityName}`
+  : "";
+
 const homepageSearchTypeCounts = new Map<string, number>();
 
 homepageInventory.forEach((listing: any) => {
@@ -2462,6 +2468,25 @@ const useFeaturedHero = !!featuredHeroImage && (explicitFeaturedHero || siteHome
 const perfHeroSrc = useFeaturedHero ? perfViaNetlify(featuredHeroImage, 1280) : homepageHeroImageUrl;
 const perfHeroSrcSet = useFeaturedHero ? perfSrcSet(featuredHeroImage, [640, 960, 1280, 1600]) : homepageHeroImageSrcSet;
 const perfFeaturedSrc = featuredImage ? perfViaNetlify(featuredImage, 800) : featuredImage;
+// hero-credit-v1: an MLS listing photo used as the hero gets a credit (address + listing brokerage), linked to the listing while it's active
+let heroCredit: { address: string; brokerage: string; href: string | null } | null = null;
+try {
+  const raw = String(useFeaturedHero ? featuredHeroImage : homepageHeroImageOriginal || "");
+  let file = "", mls = useFeaturedHero ? String(featuredListingMls || featuredListing?.mls_number || "").trim() : "";
+  try { const u = new URL(raw); if (/repliers\.io$/i.test(u.hostname) || /\/IMG-/i.test(u.pathname)) file = decodeURIComponent(u.pathname.split("/").pop() || ""); } catch {}
+  if (!mls && file) mls = (file.match(/IMG-([A-Za-z]?\d{5,})_/) || [])[1] || "";
+  if (mls || file) {
+    let q = supabase.from("listing_rows").select("mls_number, address, listing_brokerage, status").limit(1);
+    q = mls ? q.eq("mls_number", mls) : q.ilike("image_url", `%${file.replace(/[%_]/g, "")}%`);
+    const { data: __hc } = await q;
+    const r: any = __hc?.[0];
+    if (r && (r.listing_brokerage || r.address)) heroCredit = {
+      address: String(r.address || "").split(",")[0].trim(),
+      brokerage: String(r.listing_brokerage || "").trim(),
+      href: r.status === "A" && r.mls_number ? `/${city || "nanaimo"}/?listing_id=${encodeURIComponent(String(r.mls_number))}` : null,
+    };
+  }
+} catch (e) { console.error("hero credit", e); }
 const perfFeaturedSrcSet = featuredImage ? perfSrcSet(featuredImage, [480, 800, 1000]) : undefined;
 /* hero-facts-v1 */
 let heroFacts: any[] = []; let heroSlugs: string[] = [];
@@ -2572,6 +2597,7 @@ window.__JAWG_ATTRIBUTION__ = jawgAccessToken
   />
 
 
+  {heroCredit && (() => { const t = ["Photo: " + (heroCredit.address || "MLS\u00ae listing"), heroCredit.brokerage && "Courtesy of " + heroCredit.brokerage].filter(Boolean).join(" \u00b7 "); return heroCredit.href ? <a class="hero-credit" href={heroCredit.href}>{t}</a> : <span class="hero-credit">{t}</span>; })()}
   <div class="locus-home-hero__inner">
 
     <div class="locus-home-hero__copy">
@@ -2585,11 +2611,11 @@ window.__JAWG_ATTRIBUTION__ = jawgAccessToken
       </h1>
 
       <p class="locus-home-hero__lede">
-        {homepageHeroCopy}
+        {heroCountLine ? <Fragment><strong>{heroCountLine}</strong> <span class="hero-line-sub">· updated daily</span></Fragment> : homepageHeroCopy}
       </p>
     </div>
     <style is:inline>/* featured-mobile-off-v1: no "Home to watch" card on phones */@media (max-width: 760px){html body .locus-home-hero .locus-home-featured{display:none !important}html body .locus-home-hero.locus-home-hero.locus-home-hero{min-height:440px !important;display:flex !important;flex-direction:column !important;justify-content:flex-end !important}html body .locus-home-hero .locus-home-hero__inner{margin-top:auto !important;padding-top:64px !important;padding-bottom:26px !important;background:none !important;position:relative;z-index:2}html body .locus-home-hero.locus-home-hero::before{content:"" !important;position:absolute !important;inset:0 !important;z-index:1 !important;pointer-events:none !important;background:linear-gradient(to bottom,rgba(0,0,0,0) 30%,rgba(0,0,0,.45) 62%,rgba(0,0,0,.72)) !important}html body .locus-home-hero.locus-home-hero .locus-home-hero__copy .locus-home-hero__lede.locus-home-hero__lede{font-size:15px !important;line-height:1.5 !important;margin-bottom:0 !important}html body .locus-home-hero .locus-home-hero__copy > :first-child{margin-top:0 !important}} /* hero-mobile-bottom-v1: copy sits at the foot of the photo on a soft fade */</style>
-    {featuredListing && (
+    {featuredListing && !isNetworkHomepage /* hero-featured-agent-only-v1: bc.realestate city pages skip the "Home to watch" card; agent/team sites keep it */ && (
       <a
         class="locus-home-featured"
         href={featuredHref}
@@ -16634,7 +16660,7 @@ document.querySelectorAll("a.locus-home-featured").forEach((a) => {
 /* mobile-hero-css-v1: the look the mobile-hero script applies, moved into CSS so the first paint is already right */
 @media (max-width: 700px) {
   html body .locus-home-hero {
-    background-image: linear-gradient(180deg, rgba(10,14,16,.58) 0%, rgba(10,14,16,.38) 45%, rgba(10,14,16,.78) 100%), var(--hero-image) !important;
+    background-image: var(--hero-image) !important; /* hero-mobile-fade-v2 */
     background-size: cover !important;
     background-position: center !important;
   }
@@ -16654,7 +16680,33 @@ html body .locus-home-hero__copy, html body a.locus-home-featured { border-radiu
 html body a.locus-home-featured .locus-home-featured__eyebrow, html body a.locus-home-featured .locus-home-featured__image, html body a.locus-home-featured .locus-home-featured__link { border-radius: 3px !important; }
 </style>
 <!-- mobile-hero: photo, compact card, lighter CTAs -->
-<script is:inline src="/js/inline/index-city-0febe7fb22.js"></script>
+<script is:inline src="/js/inline/index-city-0febe7fb23.js"></script>
+<!-- hero-parallax-v1: desktop only, photo drifts down at ~12% of scroll speed (max 36px, inside the image's existing overscan). rAF + passive listener, stops when the hero is off screen, off for reduced-motion. -->
+<style is:global>
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  html body header.locus-home-hero > img.locus-home-hero__image { will-change: transform; }
+}
+</style>
+<script is:inline>
+(() => {
+  if (!matchMedia("(min-width: 761px) and (prefers-reduced-motion: no-preference)").matches) return;
+  const hero = document.querySelector("header.locus-home-hero"), img = hero && hero.querySelector(":scope > img.locus-home-hero__image");
+  if (!img || getComputedStyle(img).display === "none") return;
+  let ticking = false, last = -1;
+  const paint = () => {
+    ticking = false;
+    const r = hero.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > innerHeight) return;
+    const y = Math.round(Math.min(Math.max(-r.top, 0) * 0.12, 36));
+    if (y === last) return; last = y;
+    img.style.setProperty("transform", "translate3d(0," + y + "px,0) scale(1.13)", "important");
+    // parallax-v2: no overflow clipping on the hero (the search bar lives inside it); instead open the photo's own top crop by the drift, so its top edge stays put
+    img.style.setProperty("clip-path", "inset(calc(5.75% - " + (y / 1.13).toFixed(1) + "px) 0 5.75% 11.5%)", "important");
+  };
+  addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(paint); } }, { passive: true });
+  paint();
+})();
+</script>
 <script define:vars={{ mobileHeroUrl: useFeaturedHero ? perfViaNetlify(featuredHeroImage, 960) : homepageHeroImageUrl }}>window.__mobileHeroUrl = mobileHeroUrl || '';</script>
 
 <style is:global>
@@ -16733,6 +16785,26 @@ html body a.locus-home-featured .locus-home-featured__eyebrow, html body a.locus
     html header.locus-home-hero { position: relative; }
   html header.locus-home-hero > .locus-home-hero__inner { position: relative; z-index: 2; }
   html header.locus-home-hero::after { background: linear-gradient(180deg, rgba(10,14,18,.15) 0%, rgba(10,14,18,.38) 100%); }
+  }
+  /* hero-mobile-fade-v2: phones get one gradient from the bottom only, ending lower, so the photo's colours come through */
+  @media (max-width: 760px) {
+    html body header.locus-home-hero.locus-home-hero { background-image: var(--hero-image) !important; }
+    html body header.locus-home-hero.locus-home-hero::after { background: none !important; }
+    html body .locus-home-hero.locus-home-hero.locus-home-hero::before { background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0) 48%, rgba(0,0,0,.38) 70%, rgba(0,0,0,.66) 100%) !important; }
+    html body .locus-home-hero .hero-line-sub { opacity: .85; font-weight: 400; }
+  }
+  html body .locus-home-hero .locus-home-hero__lede strong { font-weight: 700; }
+  /* hero-credit-v1 */
+  html body header.locus-home-hero .hero-credit { position: absolute; z-index: 3; right: 16px; bottom: 84px; max-width: min(420px, 60%); font-size: 11.5px; line-height: 1.35; color: rgba(255,255,255,.82) !important; text-decoration: none; text-shadow: 0 1px 3px rgba(0,0,0,.7); text-align: right; }
+  html body header.locus-home-hero a.hero-credit:hover { color: #fff !important; text-decoration: underline; }
+  @media (max-width: 760px) { html body header.locus-home-hero .hero-credit { top: 8px; bottom: auto; right: 10px; max-width: 75%; font-size: 10.5px; } }
+  /* hero-copy-low-v1: desktop, no featured card (bc.realestate) = copy sits at the foot of the photo, just above the search bar */
+  @media (min-width: 761px) {
+    html body header.locus-home-hero.locus-home-hero:not(:has(.locus-home-featured)) { display: flex !important; flex-direction: column !important; justify-content: flex-end !important; }
+    html body header.locus-home-hero.locus-home-hero:not(:has(.locus-home-featured)) > .locus-home-hero__inner { margin-top: auto !important; padding-bottom: 72px !important; align-items: flex-end !important; }
+    /* hero-desktop-fade-v2: same single bottom fade as phones (no side wash), so the photo keeps its colour */
+    html body header.locus-home-hero.locus-home-hero:not(:has(.locus-home-featured))::after { background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0) 48%, rgba(0,0,0,.38) 70%, rgba(0,0,0,.66) 100%) !important; }
+    html body header.locus-home-hero.locus-home-hero:not(:has(.locus-home-featured))::before { background: none !important; }
   }
 </style>
 
