@@ -819,7 +819,43 @@ html {
     </button>
   </nav></aside>
 <script is:inline src="/js/intent-activity.js"></script>
-<script is:inline defer src="/js/intent-review-modal.js"></script>
+<script is:inline>
+/* lazy-modal-v1: the listing preview sheet script (~48 KB) loads on demand: at once for a shared listing link, else on the first
+   pointer/touch/scroll/key, or after a few seconds. Clicks that arrive before it is ready are held and replayed; window.openSheet is stubbed meanwhile. */
+(function () {
+  if (window.__lhModalLoader) return; window.__lhModalLoader = true;
+  var src = "/js/intent-review-modal.js", p = null, held = null;
+  var ready = function () { return !!(window.__intentModalLifecycle && window.openSheet && !window.openSheet.__stub); };
+  function load() {
+    if (p) return p;
+    p = new Promise(function (res) {
+      var s = document.createElement("script"); s.src = src; s.async = true;
+      s.onload = function () { var n = 0; (function wait() { if (ready() || n++ > 40) return res(); setTimeout(wait, 50); })(); };
+      s.onerror = function () { res(); };
+      document.head.appendChild(s);
+    });
+    p.then(function () { if (held) { var t = held; held = null; try { t.click(); } catch (e) {} } });
+    return p;
+  }
+  var stub = function () { var a = arguments; load().then(function () { if (window.openSheet && !window.openSheet.__stub) window.openSheet.apply(window, a); }); };
+  stub.__stub = true;
+  if (!window.openSheet) window.openSheet = stub;
+  window.__lhLoadModal = load;
+  // hold clicks on listing cards / map pins until the sheet script is ready, then replay them
+  document.addEventListener("click", function (e) {
+    if (ready()) return;
+    var t = e.target && e.target.closest && e.target.closest(".card, [data-listing-id], [data-mls], .leaflet-marker-icon, [data-open-sheet]");
+    if (!t || (e.target.closest("a[href]") && !t.matches(".card"))) return;
+    e.preventDefault(); e.stopImmediatePropagation(); held = e.target; load();
+  }, true);
+  var go = function () { ["pointerdown", "pointermove", "touchstart", "keydown", "scroll", "wheel"].forEach(function (ev) { removeEventListener(ev, go, true); }); load(); };
+  if (/[?&]listing_id=/.test(location.search)) load();
+  else {
+    ["pointerdown", "pointermove", "touchstart", "keydown", "scroll", "wheel"].forEach(function (ev) { addEventListener(ev, go, { capture: true, passive: true }); });
+    setTimeout(load, 6000);
+  }
+})();
+</script>
 <style>
   [data-end-action="unlock-more"] {
     display: none !important;
