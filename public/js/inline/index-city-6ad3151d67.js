@@ -35,6 +35,7 @@
     });
   };
 
+  window.__placeHomeSearch = placeSearch; /* cls-fix-v1 */
   const initialise = () => {
     placeSearch();
 
