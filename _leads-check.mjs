@@ -1,0 +1,14 @@
+﻿import "dotenv/config";
+import { createClient } from "@supabase/supabase-js";
+const sb = createClient(process.env.PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+const since = new Date(Date.now() - 14 * 864e5).toISOString();
+const { data: leads, error: e1 } = await sb.from("intent_leads").select("created_at,source,city,email,question").gte("created_at", since).order("created_at", { ascending: false });
+console.log("intent_leads (questions/leads):", e1?.message || leads.length);
+console.table((leads || []).map(r => ({ when: r.created_at.slice(0, 16), source: r.source, city: r.city, email: r.email, q: (r.question || "").slice(0, 40) })));
+const { data: ss, error: e2 } = await sb.from("saved_searches").select("created_at,city,email,channel").gte("created_at", since).order("created_at", { ascending: false });
+console.log("saved_searches:", e2?.message || ss.length);
+console.table((ss || []).map(r => ({ when: r.created_at.slice(0, 16), city: r.city, email: r.email, channel: r.channel })));
+const { data: u, error: e3 } = await sb.auth.admin.listUsers({ perPage: 200 });
+const recent = (u?.users || []).filter(x => x.created_at >= since);
+console.log("new accounts:", e3?.message || recent.length);
+console.table(recent.map(x => ({ when: x.created_at.slice(0, 16), email: x.email, confirmed: !!x.email_confirmed_at, last_login: (x.last_sign_in_at || "").slice(0, 16) })));
