@@ -239,7 +239,7 @@ const DEMO_FEEDBACK_WIDGET = `
     addEventListener("resize",function(){if(cp.style.top)place(parseFloat(cp.style.left),parseFloat(cp.style.top));});
     restore();})();
   // chat-font-v1: friendlier type for the chat
-  try{if(!document.querySelector('link[href*="family=DM+Sans"]')){var fl=document.createElement("link");fl.rel="stylesheet";fl.href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&display=swap";document.head.appendChild(fl);}}catch(_){}
+  try{if(!document.querySelector('link[href*="family=DM+Sans"]')&&!document.querySelector('link[href*="dm-sans-latin"]')){var fl=document.createElement("link");fl.rel="stylesheet";fl.href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&display=swap";document.head.appendChild(fl);}}catch(_){}
   window.addEventListener("focus",load);
   load();schedule();
 })();
