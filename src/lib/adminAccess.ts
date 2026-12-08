@@ -23,7 +23,7 @@ const db = () => createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.e
 // Screens only the platform admin uses.
 const PLATFORM_ONLY = [
   /^\/admin\/sites\/?$/,
-  /^\/admin\/(agents|drafts|ai-costs|area-boundaries|fetch-status|city-traffic|market-intelligence|news|prospect-email|new-demo|intent-test|buyers-old|agent-page)(\/|$)/,
+  /^\/admin\/(agents|drafts|ai-costs|area-boundaries|fetch-status|city-traffic|market-intelligence|news|prospect-email|new-demo|intent-test|buyers-old|agent-page|press)(\/|$)/, /* press-portal v1 */
   /^\/admin\/api\/(create-demo|demo-scrape)(\/|$)/,
 ];
 // Screens about one site, and the query param that names it.
@@ -117,7 +117,7 @@ export function forbiddenPage(message: string) {
 }
 
 // admin-api-guard-v1: agents can only read/write data that belongs to their own site(s).
-const PLATFORM_ONLY_API = /^\/(api\/admin\/(area-boundary|imported-boundary-lines)|api\/create-agent|api\/prospect-pages\/|admin\/api\/(create-demo|demo-scrape))(\/|$)/;
+const PLATFORM_ONLY_API = /^\/(api\/admin\/(area-boundary|imported-boundary-lines)|api\/create-agent|api\/prospect-pages\/|admin\/api\/(create-demo|demo-scrape|press))(\/|$)/; /* press-portal v1 */
 // Endpoints that check ownership themselves or touch no site data.
 const SELF_CHECKED_API = /^\/(admin\/api\/(generate-guide|guide-[a-z-]+|intent-autofill)|api\/auth\/)(\/|$)/;
 

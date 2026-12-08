@@ -1,0 +1,117 @@
+---
+// press-portal v1: approve journalists, see what they took, post quotes by city.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { pressDb } from "../../lib/press";
+export const prerender = false;
+const db = pressDb();
+const { data: cRows } = await db.from("press_contacts").select("*").order("created_at", { ascending: false }).limit(300);
+const contacts: any[] = cRows || [];
+const { data: dRows } = await db.from("press_downloads").select("*").order("created_at", { ascending: false }).limit(150);
+const downloads: any[] = dRows || [];
+const { data: qRows } = await db.from("press_quotes").select("*").order("city");
+const quotes: any[] = qRows || [];
+const byId = new Map(contacts.map((c) => [c.id, c]));
+const when = (t: any) => (t ? new Date(t).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Edmonton" }) : "\u2014");
+const pending = contacts.filter((c) => c.status === "pending");
+const approved = contacts.filter((c) => c.status === "approved");
+const blocked = contacts.filter((c) => c.status === "blocked");
+const kindLabel: Record<string, string> = { csv: "Downloaded CSV", chart: "Downloaded chart", "copy-table": "Copied table", "copy-quote": "Copied quote", "open-guide": "Opened page", interview: "Clicked interview request" };
+const detailText = (d: any) => { const x = d?.detail || {}; return x.metric ? `${x.metric}, ${x.months} mo` : x.url ? String(x.url).replace("https://", "") : x.months ? `${x.months} months` : ""; };
+const takesBy = new Map<string, number>();
+for (const d of downloads) if (d.contact_id) takesBy.set(d.contact_id, (takesBy.get(d.contact_id) || 0) + 1);
+const { data: cityRows } = await db.from("market_monthly_stats").select("city").gte("month_start", new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10)).limit(5000);
+const cityOpts = [...new Set(((cityRows || []) as any[]).map((r) => String(r.city || "").toLowerCase().trim().replace(/\s+/g, "-")).filter(Boolean))].sort();
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Press room · Locus Admin</title>
+  <style>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 60px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; } h2 { font-size: 1.1rem; margin: 28px 0 10px; } .sub { color: #5d6868; margin: 0 0 18px; }
+    .stats { display: flex; gap: 22px; margin: 0 0 8px; font-size: 14px; color: #5d6868; } .stats b { color: #1f2a2a; font-size: 18px; margin-right: 4px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef1f0; vertical-align: top; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #5d6868; background: #fbfbfa; }
+    .muted { color: #8a9393; font-size: 13px; } .empty { background: #fff; border-radius: 12px; padding: 16px; color: #5d6868; }
+    button { font: 600 13px "DM Sans", system-ui, sans-serif; border: 1px solid #2f6f73; background: #2f6f73; color: #fff; padding: 6px 11px; border-radius: 8px; cursor: pointer; margin: 0 4px 4px 0; }
+    button.ghost { background: #fff; color: #2f6f73; } button.warn { background: #fff; color: #a33; border-color: #d9b3b3; }
+    .qform { background: #fff; border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
+    select, textarea { font: inherit; padding: 8px 10px; border: 1px solid #d6dcda; border-radius: 8px; width: 100%; }
+    textarea { min-height: 90px; } .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .tip { font-size: 13px; color: #5d6868; } .ok { color: #2f7a46; font-size: 13px; }
+    .link { font-size: 14px; }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <main class="wrap">
+    <h1>Press room</h1>
+    <p class="sub">Journalists request access at <a class="link" href="/press" target="_blank">/press</a>. Approving emails them a one-time sign-in link. They never get an admin login.</p>
+    <div class="stats"><span><b>{pending.length}</b>waiting</span><span><b>{approved.length}</b>approved</span><span><b>{downloads.length}</b>recent takes</span></div>
+
+    <h2>Waiting for approval</h2>
+    {pending.length ? (
+      <table><thead><tr><th>Who</th><th>Outlet</th><th>Working on</th><th>Asked</th><th></th></tr></thead><tbody>
+        {pending.map((c) => <tr><td><b>{c.name || "\u2014"}</b><br /><span class="muted">{c.email}{c.phone ? ` · ${c.phone}` : ""}</span></td><td>{c.outlet}<br /><span class="muted">{c.role}</span></td><td class="muted">{c.note || ""}</td><td class="muted">{when(c.created_at)}</td>
+          <td><button data-act="approve" data-id={c.id}>Approve + email link</button><button class="warn" data-act="block" data-id={c.id}>Block</button></td></tr>)}
+      </tbody></table>
+    ) : <div class="empty">No one waiting.</div>}
+
+    <h2>Approved</h2>
+    {approved.length ? (
+      <table><thead><tr><th>Who</th><th>Outlet</th><th>Approved</th><th>Last sign-in</th><th>Takes</th><th></th></tr></thead><tbody>
+        {approved.map((c) => <tr><td><b>{c.name || "\u2014"}</b><br /><span class="muted">{c.email}</span></td><td>{c.outlet}<br /><span class="muted">{c.role}</span></td><td class="muted">{when(c.approved_at)}</td><td class="muted">{when(c.last_login_at)}{c.login_count ? ` (${c.login_count}×)` : ""}</td><td>{takesBy.get(c.id) || 0}</td>
+          <td><button class="ghost" data-act="resend" data-id={c.id}>Email a new link</button><button class="warn" data-act="block" data-id={c.id}>Revoke</button></td></tr>)}
+      </tbody></table>
+    ) : <div class="empty">No approved journalists yet.</div>}
+
+    <h2>What they took</h2>
+    <p class="tip">Use this to check whether stories that used your numbers linked back.</p>
+    {downloads.length ? (
+      <table><thead><tr><th>When</th><th>Who</th><th>What</th><th>City</th></tr></thead><tbody>
+        {downloads.map((d) => { const c = byId.get(d.contact_id); return <tr><td class="muted">{when(d.created_at)}</td><td>{c ? `${c.name || c.email} (${c.outlet || ""})` : "\u2014"}</td><td>{kindLabel[d.kind] || d.kind}<br /><span class="muted">{detailText(d)}</span></td><td>{d.city || ""}</td></tr>; })}
+      </tbody></table>
+    ) : <div class="empty">Nothing taken yet.</div>}
+
+    <h2>Quotes</h2>
+    <p class="tip">One comment per city, shown in the press room as "Chris Crump, REALTOR®, founder of bc.realestate". "All cities" is the fallback. Save an empty box to remove a quote.</p>
+    <form class="qform" id="qForm">
+      <div class="row"><select name="city" id="qCity" style="max-width:280px">
+        <option value="*">All cities (fallback)</option>
+        {cityOpts.map((c) => <option value={c}>{c.replace(/-/g, " ").replace(/\b\w/g, (x) => x.toUpperCase())}</option>)}
+      </select></div>
+      <textarea name="quote" id="qText" placeholder="e.g. Sales are down from last year, but well-priced homes are still selling within a month. Buyers have more room to negotiate on homes that have sat."></textarea>
+      <div class="row"><button type="submit">Save quote</button><span class="ok" id="qMsg"></span></div>
+    </form>
+    {quotes.length > 0 && (
+      <table style="margin-top:12px;"><thead><tr><th>City</th><th>Quote</th><th>Updated</th></tr></thead><tbody>
+        {quotes.map((q) => <tr><td>{q.city === "*" ? "All cities" : q.city}</td><td>{q.quote}</td><td class="muted">{when(q.updated_at)}</td></tr>)}
+      </tbody></table>
+    )}
+    {blocked.length > 0 && <p class="tip" style="margin-top:24px;">{blocked.length} blocked: {blocked.map((c) => c.email).join(", ")}</p>}
+    <script type="application/json" id="qData" set:html={JSON.stringify(Object.fromEntries(quotes.map((q) => [q.city, q.quote]))).replace(/</g, "\\u003c")}></script>
+  </main>
+  <script is:inline>
+  (() => {
+    const post = (b) => fetch("/admin/api/press", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json().catch(() => ({ ok: false })));
+    document.querySelectorAll("button[data-act]").forEach((btn) => btn.addEventListener("click", async () => {
+      const act = btn.dataset.act;
+      if (act === "block" && !confirm("Block this person? Their sign-in stops working.")) return;
+      btn.disabled = true; const t = btn.textContent; btn.textContent = "…";
+      const r = await post({ action: act, id: btn.dataset.id });
+      if (r.ok) { if (r.dry) alert("Approved, but no email was sent (RESEND_API_KEY isn't set locally). The link is in the server log."); location.reload(); }
+      else { alert(r.error || "Failed"); btn.disabled = false; btn.textContent = t; }
+    }));
+    const Q = JSON.parse(document.getElementById("qData").textContent || "{}");
+    const city = document.getElementById("qCity"), text = document.getElementById("qText");
+    const fill = () => { text.value = Q[city.value] || ""; }; city.addEventListener("change", fill); fill();
+    document.getElementById("qForm").addEventListener("submit", async (e) => {
+      e.preventDefault(); const r = await post({ action: "quote", city: city.value, quote: text.value });
+      const m = document.getElementById("qMsg"); m.textContent = r.ok ? (r.removed ? "Removed." : "Saved.") : (r.error || "Failed"); if (r.ok) setTimeout(() => location.reload(), 600);
+    });
+  })();
+  </script>
+</body>
+</html>

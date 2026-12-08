@@ -312,6 +312,21 @@ export const POST: APIRoute = async ({ request }) => {
       .eq("id", siteId);
 
     if (error) return json({ ok: false, error: error.message }, 500);
+    /* market-hero-v1: per-market hero text, saved on its own so a missing column can't block the main save */
+    try {
+      let raw: any = data.heroTextByCity; if (typeof raw === "string") raw = JSON.parse(raw || "{}");
+      if (raw && typeof raw === "object") {
+        const clip = (v: any, n: number) => String(v || "").replace(/[<>]/g, "").trim().slice(0, n);
+        const out: Record<string, any> = {};
+        for (const [k, v] of Object.entries(raw).slice(0, 12)) {
+          const key = String(k).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""); const t: any = v || {};
+          const row = { kicker: clip(t.kicker, 60), line1: clip(t.line1, 80), line2: clip(t.line2, 80) };
+          if (key && (row.kicker || row.line1 || row.line2)) out[key] = row;
+        }
+        const { error: hErr } = await supabase.from("sites").update({ hero_text_by_city: out }).eq("id", siteId);
+        if (hErr) console.error("hero_text_by_city save failed (run migration 20261208000000?)", hErr.message);
+      }
+    } catch (e) { console.error("hero text parse failed", e); }
     // settings-purge-v1: cached pages on this site's domain keep the old colour/copy until purged
     try {
       const { data: dr } = await supabase.from("sites").select("domain, city").eq("id", siteId).maybeSingle();

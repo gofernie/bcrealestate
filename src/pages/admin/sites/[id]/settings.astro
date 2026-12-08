@@ -1233,6 +1233,14 @@ const siteId = String(Astro.params.id || "");
                   style="margin-bottom:10px;"
                   aria-label="Hero image market"
                 ></select>
+                <!-- market-hero-v1: everything in this Hero tab below the dropdown edits the market chosen here -->
+                <div data-mh-text style="display:grid;gap:8px;margin:0 0 14px;padding:12px;border:1px solid #e4dfd5;border-radius:10px;background:#fbfaf7;">
+                  <p class="hint" style="margin:0;" data-mh-label>Headline for this market's homepage. Leave blank to use the default.</p>
+                  <div class="field" style="margin:0;"><label>Kicker</label><input data-mh-field="kicker" maxlength="60" /></div>
+                  <div class="field" style="margin:0;"><label>Headline, line 1</label><input data-mh-field="line1" maxlength="80" /></div>
+                  <div class="field" style="margin:0;"><label>Headline, line 2</label><input data-mh-field="line2" maxlength="80" /></div>
+                  <input type="hidden" name="heroTextByCity" value="{}" />
+                </div>
 
                 <div style="display:flex;align-items:center;gap:8px;">
                   <input
@@ -1329,7 +1337,7 @@ const siteId = String(Astro.params.id || "");
                   aria-live="polite"
                 ></span>
               </div>              <div class="field">
-                <label>Featured home</label>
+                <label data-mh-fh-label>Featured home</label>
                 <div style="display:flex;gap:10px;align-items:center;">
                   <input
                     name="featuredListingMls"
@@ -3329,7 +3337,83 @@ loadPage();
     setTimeout(status, 1500);
   });
 })();
-</script><script src="/look-search.js" defer is:inline></script>
+</script><script is:inline>
+/* market-hero-v1: the Hero tab's market dropdown drives the headline text and the Featured home block.
+   Primary market -> featuredListingMls / featuredListingImages; a secondary market -> its secondaryMarketN fields (Markets tab). */
+(() => {
+  const sel = document.getElementById("homepageHeroMarket");
+  const form = document.querySelector('input[name="featuredListingMls"]')?.form; /* the agent settings form, not the first form on the page */
+  const mls = document.querySelector('input[name="featuredListingMls"]');
+  const img = document.querySelector('input[name="featuredListingImages"]');
+  const grid = document.getElementById("featuredListingPhotoGrid");
+  const hint = document.getElementById("featuredListingHint");
+  const photoHint = document.getElementById("featuredListingPhotoHint");
+  const fhLabel = document.querySelector("[data-mh-fh-label]");
+  const txtBox = document.querySelector("[data-mh-text]");
+  const txtHidden = document.querySelector('input[name="heroTextByCity"]');
+  if (!sel || !form || !mls || !img || !txtBox || !txtHidden) return;
+  const clean = (v) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const title = (v) => String(v || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const primary = () => clean(form.elements["city"]?.value);
+  const numFor = (city) => [1, 2, 3].find((n) => clean(form.elements[`secondaryMarket${n}City`]?.value) === city) || 0;
+  let texts = {};
+  let owner = null; // city slug currently shown in the Featured home block
+  let primaryStore = null;
+  const fields = () => [...txtBox.querySelectorAll("[data-mh-field]")];
+  const loadText = (city) => {
+    const t = texts[city] || {}; const name = title(city);
+    const an = /^[aeio]/i.test(name) ? "an" : "a";
+    const ph = { kicker: `${name} Real Estate`, line1: `Find ${an} ${name} home.`, line2: "Love where you live." };
+    fields().forEach((f) => { f.value = t[f.dataset.mhField] || ""; f.placeholder = ph[f.dataset.mhField]; });
+    const lab = txtBox.querySelector("[data-mh-label]"); if (lab) lab.textContent = `Headline for the ${name} homepage. Leave blank to use the default shown in grey.`;
+  };
+  fields().forEach((f) => f.addEventListener("input", () => {
+    const c = clean(sel.value); if (!c) return;
+    texts[c] = { ...(texts[c] || {}), [f.dataset.mhField]: f.value.trim() };
+    txtHidden.value = JSON.stringify(texts);
+  }));
+  const flush = () => {
+    if (!owner) return;
+    if (owner === primary() || !numFor(owner)) { primaryStore = { m: mls.value, i: img.value }; return; }
+    const n = numFor(owner);
+    form.elements[`secondaryMarket${n}FeaturedMls`].value = mls.value;
+    form.elements[`secondaryMarket${n}Images`].value = img.value || "{}";
+  };
+  const load = (city) => {
+    const n = city === primary() ? 0 : numFor(city);
+    if (!n) { if (primaryStore) { mls.value = primaryStore.m; img.value = primaryStore.i; } }
+    else { mls.value = form.elements[`secondaryMarket${n}FeaturedMls`]?.value || ""; img.value = form.elements[`secondaryMarket${n}Images`]?.value || "{}"; }
+    owner = city;
+    if (grid) grid.replaceChildren();
+    const name = title(city);
+    if (fhLabel) fhLabel.textContent = `Featured home: ${name}`;
+    if (hint) hint.textContent = `Paste an MLS number, or choose a random active home in ${name}.`;
+    let s = {}; try { s = JSON.parse(img.value || "{}") || {}; } catch {}
+    if (photoHint) photoHint.textContent = (s.hero || s.card) ? `${name} photos chosen: ` + [s.hero ? "hero" : "", s.card ? "card" : ""].filter(Boolean).join(" + ") + ". Load listing photos to change them." : `Pick one image for the ${name} page hero and one for the feature card.`;
+  };
+  const switchTo = (city) => { if (!city) return; if (owner === null) primaryStore = { m: mls.value, i: img.value }; else flush(); load(city); loadText(city); };
+  // wait for saved settings + market options, then bind
+  let tries = 0;
+  const boot = setInterval(() => {
+    tries++;
+    if (!(sel.options.length && primary()) && tries < 40) return;
+    clearInterval(boot);
+    fetch(`/api/site-settings?id=${encodeURIComponent(location.pathname.split("/").filter(Boolean).at(-2) || "")}`).then((r) => r.json()).then((j) => {
+      const d = j?.data || j || {}; const raw = d.hero_text_by_city || d.heroTextByCity || {};
+      texts = raw && typeof raw === "object" ? raw : {}; txtHidden.value = JSON.stringify(texts);
+    }).catch(() => {}).finally(() => { primaryStore = { m: mls.value, i: img.value }; owner = primary(); switchTo(clean(sel.value) || primary()); });
+  }, 250);
+  sel.addEventListener("change", () => switchTo(clean(sel.value)));
+  // before the main save handler reads the form: put each market's values back in its own fields
+  form.addEventListener("submit", () => {
+    flush();
+    if (primaryStore && owner !== primary()) { mls.value = primaryStore.m; img.value = primaryStore.i; }
+    txtHidden.value = JSON.stringify(texts);
+    setTimeout(() => { if (owner && owner !== primary()) load(owner); }, 0);
+  }, true);
+})();
+</script>
+<script src="/look-search.js" defer is:inline></script>
 <script src="/admin-unsplash-hero.js" defer is:inline></script>
 <script src="/admin-hero-helper.js" defer is:inline></script>
 </body>
@@ -3346,7 +3430,7 @@ loadPage();
   if (!(button instanceof HTMLButtonElement) || !(input instanceof HTMLInputElement)) return;
 
   button.addEventListener("click", async () => {
-    const city = String(cityInput?.value || "").trim().toLowerCase();
+    const city = String(document.getElementById("homepageHeroMarket")?.value || cityInput?.value || "").trim().toLowerCase(); /* market-hero-v1 */
 
     if (!city) {
       if (hint) hint.textContent = "Save/select a primary market first.";
