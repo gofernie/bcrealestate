@@ -57,6 +57,8 @@
         // Preserve the exact desktop bar geometry before moving it to the
         // fixed rail. This keeps every control in the same place on screen.
         const bounds = controls.getBoundingClientRect();
+        // dock-hold-v1: keep the bar's space in the page while it's docked, so the listings don't jump up ~200px
+        marker.style.height = `${Math.round(bounds.height + (parseFloat(getComputedStyle(controls).marginBottom) || 0))}px`;
         controls.style.setProperty("width", "min(1400px, calc(100% - 80px))", "important");
         controls.style.setProperty("margin-left", "auto", "important");
         controls.style.setProperty("margin-right", "auto", "important");
@@ -70,6 +72,7 @@
       const restore = () => {
         if (!docked) return;
         marker.after(controls);
+        marker.style.height = "";
         controls.style.removeProperty("width");
         controls.style.removeProperty("margin-left");
         controls.style.removeProperty("margin-right");
