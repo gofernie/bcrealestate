@@ -20,8 +20,26 @@ export function heroArtKind(type: string, label = "") {
   return "area";
 }
 
-export const heroArtBg = (kind: string, hue?: number) => hsl(hue ?? HUE[kind] ?? 175, 24, 94);
-export const heroArtInk = (kind: string, hue?: number) => hsl(hue ?? HUE[kind] ?? 175, 24, 24);
+export const heroArtBg = (kind: string, hue?: number, sat = 1) => hsl(hue ?? HUE[kind] ?? 175, Math.min(60, 16 * sat), 94);
+// ground-tone-v1: each page's ground (and its stats band) gets its own depth of the brand colour, from deep to mid-dark
+const inkTone = (kind: string, seed = 0) => { const k = ((seed * 2246822519) ^ [...kind].reduce((t, c) => t * 37 + c.charCodeAt(0), 11)) >>> 0; return { l: 17 + (k % 19), s: 0.8 + ((k >>> 5) % 9) / 20 }; };
+export const heroArtInk = (kind: string, hue?: number, sat = 1, seed = 0) => { const t = inkTone(kind, seed); return hsl(hue ?? HUE[kind] ?? 175, Math.min(60, 26 * sat * t.s), t.l); };
+
+// brand-tint-v1: banners take their colour from the agent's brand colour (muted), shifted a few degrees per page for variety.
+// No brand colour, or a near-grey one (black/white logos): warm greys.
+export function brandTone(accent: string | null | undefined, vary = 0) {
+  const m = String(accent || "").trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return { hue: 36, sat: 0.3 };
+  const n = parseInt(m[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (s < 0.15 || d < 0.06) return { hue: 36, sat: 0.3 };
+  let h = d === 0 ? 0 : mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  // brand-tint-v2: hue taken exactly from the agent's colour (no shift); sat carries how colourful the brand is (1 = our base muted level)
+  void vary;
+  return { hue: Math.round(h), sat: Math.max(1, Math.min(2.2, s * 2.4)) };
+}
 
 // area-art-v1: each area gets a fixed muted tint picked from its name, and a scene that matches its own description
 const AREA_HUES = [175, 205, 32, 262, 145, 12, 190, 48];
@@ -37,9 +55,16 @@ export function areaArt(name: string, text = "") {
   return { kind, hue, seed: h };
 }
 
-export function heroArt(kind: string, seed = 0, hue?: number) {
+export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
   const h = hue ?? HUE[kind] ?? 175;
-  const bg = hsl(h, 24, 94), pale = hsl(h, 20, 84), mid = hsl(h, 18, 68), deep = hsl(h, 20, 48), ink = hsl(h, 24, 24);
+  // tones-v1: one hue, a spread of tones; each page shuffles which tone the main shapes get and nudges lightness, so pages differ
+  let ts = (seed * 40503 + [...kind].reduce((t, c) => t * 33 + c.charCodeAt(0), 5)) >>> 0;
+  const tr = () => { ts = (ts * 1103515245 + 12345) >>> 0; return (ts >>> 8) / 16777216; };
+  const S = (v: number) => Math.min(60, v * sat);
+  const bg = hsl(h, S(16), 94), ink = heroArtInk(kind, h, sat, seed), hillTone = hsl(h, S(14), 87);
+  const toneSet = [hsl(h, S(14), 86 - Math.round(tr() * 4)), hsl(h, S(20), 72 + Math.round(tr() * 6)), hsl(h, S(26), 56 + Math.round(tr() * 8)), hsl(h, S(30), 42 + Math.round(tr() * 8))];
+  for (let i = toneSet.length - 1; i > 0; i--) { const j = Math.floor(tr() * (i + 1)); [toneSet[i], toneSet[j]] = [toneSet[j], toneSet[i]]; }
+  const [pale, mid, deep] = toneSet;
   const W = 1200, H = 300, G = 250; // ground line
   const sunX = 980 + (seed % 5) * 30;
   const house = (x: number, y: number, w: number, fill: string) =>
@@ -49,19 +74,21 @@ export function heroArt(kind: string, seed = 0, hue?: number) {
     `<rect x="${x + w * .72}" y="${y - w * .46}" width="${w * .16}" height="${w * .13}" fill="${bg}" stroke="${ink}" stroke-width="1.5"/>`;
   const tree = (x: number, y: number, s = 1, fill = mid) =>
     `<rect x="${x - 2.5}" y="${y - 12 * s}" width="5" height="${12 * s}" fill="${ink}"/><path d="M${x} ${y - 58 * s} L${x + 18 * s} ${y - 12 * s} H${x - 18 * s}Z" fill="${fill}" stroke="${ink}" stroke-width="2"/>`;
-  const sky = `<rect width="${W}" height="${H}" fill="${bg}"/><circle cx="${sunX}" cy="78" r="38" fill="${pale}"/>`;
+  const sky = `<rect width="${W}" height="${H}" fill="${bg}"/><circle cx="${sunX}" cy="78" r="38" fill="${hillTone}"/>`;
   // ground-vary-v2: every page gets its own rolling ground line (stable per page), rolling across the whole width with no flat runs;
   // dips stay above the stats band so the band always meets a curve
   let rs = (seed * 2654435761 + [...kind].reduce((t, c) => t * 31 + c.charCodeAt(0), 7)) >>> 0;
   const rnd = () => { rs = (rs * 1664525 + 1013904223) >>> 0; return rs / 4294967296; };
+  // ground-vary-v3: each page also gets its own hill width and height, so lines differ in character, not just position
+  const stepMin = 120 + Math.round(rnd() * 140), stepVar = 80 + Math.round(rnd() * 180), amp = 0.55 + rnd() * 0.75;
   const roll = (base: number, hi: number, lo: number) => {
-    const xs: number[] = []; for (let x = -2400; x < 1200; x += 170 + rnd() * 150) xs.push(Math.round(x)); xs.push(1200);
-    const ys = xs.map((_, i) => base + (i % 2 ? -(hi + rnd() * 18) : -(lo + rnd() * 10)));
+    const xs: number[] = []; for (let x = -2400; x < 1200; x += stepMin + rnd() * stepVar) xs.push(Math.round(x)); xs.push(1200);
+    const ys = xs.map((_, i) => base + (i % 2 ? -(hi * amp + rnd() * 16) : -(lo + rnd() * 8)));
     let d = `M-2600 ${ys[0]} L${xs[0]} ${ys[0]}`;
     for (let i = 1; i < xs.length; i++) { const m = (xs[i] - xs[i - 1]) / 2; d += ` C${xs[i - 1] + m} ${ys[i - 1]} ${xs[i] - m} ${ys[i]} ${xs[i]} ${ys[i]}`; }
     return d;
   };
-  const hills = `<path d="${roll(G - 36, 34, 6)} V${H} H-2600Z" fill="${pale}"/>`;
+  const hills = `<path d="${roll(G - 36, 34, 6)} V${H} H-2600Z" fill="${hillTone}"/>`;
   const ground = `<path d="${roll(G, 26, 4)} V${H} H-2600Z" fill="${ink}"/>`;
   let fg = "";
   switch (kind) {
