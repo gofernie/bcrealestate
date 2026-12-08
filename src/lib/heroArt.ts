@@ -55,7 +55,7 @@ export function areaArt(name: string, text = "") {
   return { kind, hue, seed: h };
 }
 
-export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
+export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "") {
   const h = hue ?? HUE[kind] ?? 175;
   // tones-v1: one hue, a spread of tones; each page shuffles which tone the main shapes get and nudges lightness, so pages differ
   let ts = (seed * 40503 + [...kind].reduce((t, c) => t * 33 + c.charCodeAt(0), 5)) >>> 0;
@@ -98,11 +98,24 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
   const farHouses = Array.from({ length: 2 }, () => { const x = Math.round(-1300 + tr() * 1700), y = G - 46, w = 18 + Math.round(tr() * 8); return `<path d="M${x} ${y} V${y - w * .55} L${x + w / 2} ${y - w * .95} L${x + w} ${y - w * .55} V${y}Z" fill="${farTree}"/>`; }).join("");
   const flock = (cx: number, cy: number, n: number) => Array.from({ length: n }, (_, i) => { const x = cx + i * 18 + Math.round(tr() * 10), y = cy + Math.round((i % 2 ? 1 : -1) * tr() * 9) + i * 2, w = 5 + Math.round(tr() * 4); return `<path d="M${x - w} ${y - 3} Q${x - w / 2} ${y - 7} ${x} ${y} Q${x + w / 2} ${y - 7} ${x + w} ${y - 3}" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" opacity=".4"/>`; }).join("");
   const birds = flock(Math.round(-1100 + tr() * 500), Math.round(50 + tr() * 30), 4 + Math.floor(tr() * 2)) + flock(Math.round(-350 + tr() * 500), Math.round(70 + tr() * 30), 3);
-  const far = `<g class="far">${clouds}<path d="${roll(G - 62, 26, 6)} V${H} H-9000Z" fill="${farTone}"/>${groves}${farHouses}${birds}</g>`;
+  // fernie-scene-v1: Fernie skyline behind the far ridge (accent-tinted) - ski hill with runs and lift on the left, the Three Sisters mid-frame
+  const isFernie = /^fernie$/i.test(String(place || "").trim());
+  const mtn = hsl(h, S(14), 82), sis = hsl(h, S(18), 76), ridgeFar = hsl(h, S(12), 86);
+  const fernieMtns = !isFernie ? "" :
+    `<path d="M-2300 190 L-2050 150 L-1900 165 L-1700 95 L-1580 120 L-1420 72 L-1250 110 L-1050 140 L-800 160 L-600 188 V300 H-2300Z" fill="${mtn}"/>` +
+    `<path d="M-1730 110 L-1700 95 L-1668 112 L-1690 106 L-1712 116Z M-1455 92 L-1420 72 L-1385 95 L-1405 89 L-1425 99Z" fill="#fff" opacity=".9"/>` +
+    `<g stroke="#fff" stroke-width="6" fill="none" opacity=".7" stroke-linecap="round"><path d="M-1430 84 Q-1470 140 -1500 196"/><path d="M-1410 84 Q-1390 140 -1400 198"/><path d="M-1365 96 Q-1325 150 -1312 192"/><path d="M-1705 106 Q-1730 150 -1748 194"/></g>` +
+    `<line x1="-1620" y1="205" x2="-1440" y2="90" stroke="${ink}" stroke-width="2" opacity=".45"/>` +
+    [[-1584, 182], [-1548, 159], [-1512, 136], [-1476, 113]].map(([x, y]) => `<circle cx="${x}" cy="${y + 6}" r="4" fill="${ink}" opacity=".45"/>`).join("") +
+    `<path d="M40 186 L180 150 L320 165 L480 128 L700 160 L900 150 L1200 175 V300 H40Z" fill="${ridgeFar}"/>` +
+    `<path d="M-560 192 L-460 150 L-400 160 L-330 75 L-310 100 L-285 60 L-262 100 L-238 80 L-200 140 L-120 158 L0 175 L80 192 V300 H-560Z" fill="${sis}"/>` +
+    `<path d="M-345 95 L-330 75 L-316 92 L-328 88Z M-298 82 L-285 60 L-272 84 L-285 78Z M-250 96 L-238 80 L-226 98 L-238 93Z" fill="#fff" opacity=".9"/>`;
+  const far = `<g class="far">${clouds}${fernieMtns}<path d="${roll(G - 62, 26, 6)} V${H} H-9000Z" fill="${farTone}"/>${groves}${farHouses}${birds}</g>`;
   const midTrees = `<g class="far">${Array.from({ length: 15 }, () => tri(Math.round(-3300 + tr() * 3900), G - 22 - Math.round(tr() * 10), 0.42 + tr() * 0.3, midTree)).join("")}</g>`;
   const ground = `<path d="${roll(G, 14, 3)} V${H} H-9000Z" fill="${ink}"/>`;
+  const land = { pale, mid, deep }; /* indy-colours-v1: buildings use fixed heritage palettes, independent of the accent; landscape stays accent-tinted */ const BLD = [["#c9b79c", "#7d8f86", "#a0645a"], ["#d3c6ad", "#b59a7a", "#9a5f55"], ["#c9b79c", "#7f93a0", "#a0645a"], ["#d3c6ad", "#6f8279", "#b0705a"]];
   let fg = "";
-  switch (kind) {
+  { const BLD_OK = BLD.filter((_, i) => !((h >= 70 && h <= 170 && (i === 0 || i === 3)) || (h >= 180 && h <= 250 && i === 2))); /* indy-contrast-v1: skip palettes that blend with the accent */ const [pale, mid, deep] = BLD_OK[(seed + kind.length) % BLD_OK.length]; switch (kind) {
     case "house":
       fg = house(560, G, 120, deep) + house(720, G, 150, pale) + house(910, G, 110, mid) + tree(520, G + 2, 1.1) + tree(1060, G + 2, 1.3) + tree(1120, G + 2, .9);
       break;
@@ -137,19 +150,19 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
         tree(520, G + 2, 1.3) + tree(1110, G + 2, 1.1) + tree(1160, G + 2, 1.4);
       break;
     case "acreage":
-      fg = `<path d="M480 ${G - 10} C640 ${G - 40} 820 ${G - 30} 1200 ${G - 50} V${G} H480Z" fill="${mid}"/>` +
-        Array.from({ length: 7 }, (_, i) => `<path d="M${520 + i * 90} ${G - 6} q40 -16 80 -26" stroke="${deep}" stroke-width="3" fill="none" opacity=".6"/>`).join("") +
+      fg = `<path d="M480 ${G - 10} C640 ${G - 40} 820 ${G - 30} 1200 ${G - 50} V${G} H480Z" fill="${land.mid}"/>` +
+        Array.from({ length: 7 }, (_, i) => `<path d="M${520 + i * 90} ${G - 6} q40 -16 80 -26" stroke="${land.deep}" stroke-width="3" fill="none" opacity=".6"/>`).join("") +
         `<rect x="880" y="${G - 120}" width="120" height="90" fill="${deep}" stroke="${ink}" stroke-width="2.5"/><path d="M866 ${G - 120} L940 ${G - 172} L1014 ${G - 120}Z" fill="${ink}"/><path d="M920 ${G - 30} V${G - 78} H960 V${G - 30}" fill="${bg}" stroke="${ink}" stroke-width="2"/><path d="M920 ${G - 78} L960 ${G - 30} M960 ${G - 78} L920 ${G - 30}" stroke="${ink}" stroke-width="2"/>` +
         `<rect x="1030" y="${G - 150}" width="30" height="120" rx="14" fill="${pale}" stroke="${ink}" stroke-width="2.5"/>` + tree(560, G - 8, 1.2) + tree(620, G - 12, .9) + tree(1150, G - 30, 1.3);
       break;
     case "waterfront":
-      fg = `<rect x="-9000" y="${G - 20}" width="${W + 9000}" height="${H - G + 20}" fill="${mid}"/>` +
+      fg = `<rect x="-9000" y="${G - 20}" width="${W + 9000}" height="${H - G + 20}" fill="${land.mid}"/>` +
         [0, 1, 2].map((r) => `<path d="M-8800 ${G + r * 16} q30 -8 60 0${" t60 0".repeat(166)}" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
         `<path d="M520 ${G - 20} C620 ${G - 70} 820 ${G - 80} 1200 ${G - 70} V${G - 20}Z" fill="${ink}"/>` + house(700, G - 56, 110, deep) + house(860, G - 64, 130, pale) + tree(660, G - 50, 1) + tree(1040, G - 64, 1.2) +
         `<path d="M600 ${G + 22} h90 l-12 14 h-66z" fill="${bg}" stroke="${ink}" stroke-width="2"/><line x1="640" y1="${G + 22}" x2="640" y2="${G - 20}" stroke="${ink}" stroke-width="2.5"/><path d="M642 ${G - 16} L680 ${G + 16} H642Z" fill="${pale}" stroke="${ink}" stroke-width="1.5"/>`;
       break;
     case "guides": // signpost among trees, mountain behind
-      fg = `<path d="M600 ${G - 40} L760 ${G - 190} L900 ${G - 70} L980 ${G - 120} L1120 ${G - 40}Z" fill="${mid}" stroke="${ink}" stroke-width="2.5"/><path d="M730 ${G - 162} L760 ${G - 190} L792 ${G - 160} L772 ${G - 150} L752 ${G - 164}Z" fill="${bg}"/>` +
+      fg = `<path d="M600 ${G - 40} L760 ${G - 190} L900 ${G - 70} L980 ${G - 120} L1120 ${G - 40}Z" fill="${land.mid}" stroke="${ink}" stroke-width="2.5"/><path d="M730 ${G - 162} L760 ${G - 190} L792 ${G - 160} L772 ${G - 150} L752 ${G - 164}Z" fill="${bg}"/>` +
         `<rect x="836" y="${G - 150}" width="8" height="150" fill="${ink}"/>` +
         `<path d="M844 ${G - 142} H930 L948 ${G - 128} L930 ${G - 114} H844Z" fill="${deep}" stroke="${ink}" stroke-width="2"/>` +
         `<path d="M836 ${G - 104} H756 L738 ${G - 90} L756 ${G - 76} H836Z" fill="${pale}" stroke="${ink}" stroke-width="2"/>` +
@@ -175,6 +188,25 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
       fg = house(540, G, 100, deep) + house(670, G, 130, pale) + `<rect x="830" y="${G - 140}" width="110" height="140" fill="${mid}" stroke="${ink}" stroke-width="2.5"/>` +
         Array.from({ length: 4 }, (_, r) => `<rect x="842" y="${G - 126 + r * 30}" width="86" height="10" fill="${ink}" opacity=".35"/>`).join("") + house(970, G, 110, pale) +
         tree(510, G + 2, 1.1) + tree(810, G + 2, .9) + tree(1110, G + 2, 1.3) + tree(1160, G + 2, 1);
+  } }
+  // fernie-scene-v1: Fernie area pages swap the generic houses for the heritage downtown - fixed heritage colours, independent of the accent
+  if (isFernie && kind === "area") {
+    const BRICK = "#a0645a", BRICK2 = "#9a5f55", BRICK_TOP = "#86524a", STONE = "#b59a7a", STONE_TOP = "#9c8364", SAND = "#c9b79c", SLATE = "#5e6b73", WIN = "#f1e6d6", DOOR = "#6e5b48";
+    const st = `stroke="${ink}" stroke-width="2.5"`, sw = `stroke="${ink}" stroke-width="1.5"`;
+    fg = `<rect x="534" y="${G - 132}" width="122" height="12" fill="${BRICK_TOP}" ${st}/><rect x="540" y="${G - 120}" width="110" height="120" fill="${BRICK}" ${st}/>` +
+      [556, 586, 616].map((x) => `<rect x="${x}" y="${G - 104}" width="18" height="24" fill="${WIN}" ${sw}/>`).join("") +
+      `<rect x="552" y="${G - 44}" width="58" height="32" fill="${WIN}" ${sw}/><rect x="620" y="${G - 46}" width="22" height="46" fill="${DOOR}"/>` +
+      `<path d="M646 ${G - 96} V${G - 106} H672 V${G - 116} H718 V${G - 106} H744 V${G - 96}Z" fill="${STONE_TOP}" ${st}/><rect x="650" y="${G - 96}" width="90" height="96" fill="${STONE}" ${st}/>` +
+      [664, 704].map((x) => `<rect x="${x}" y="${G - 80}" width="18" height="22" fill="${WIN}" ${sw}/>`).join("") +
+      `<rect x="662" y="${G - 38}" width="66" height="28" fill="${WIN}" ${sw}/>` +
+      `<rect x="760" y="${G - 130}" width="170" height="130" fill="${SAND}" ${st}/><path d="M748 ${G - 130} L845 ${G - 200} L942 ${G - 130}Z" fill="${SLATE}" ${st}/>` +
+      `<rect x="900" y="${G - 172}" width="36" height="42" fill="${SAND}" ${st}/><path d="M892 ${G - 172} L918 ${G - 224} L944 ${G - 172}Z" fill="${SLATE}" ${st}/>` +
+      [[782, G - 110], [826, G - 110], [870, G - 110], [782, G - 64], [870, G - 64]].map(([x, y]) => `<rect x="${x}" y="${y}" width="20" height="28" fill="${WIN}" ${sw}/>`).join("") +
+      `<path d="M831 ${G} V${G - 34} Q845 ${G - 52} 859 ${G - 34} V${G}Z" fill="${DOOR}"/>` +
+      `<rect x="934" y="${G - 110}" width="102" height="10" fill="${BRICK_TOP}" ${st}/><rect x="940" y="${G - 100}" width="90" height="100" fill="${BRICK2}" ${st}/>` +
+      [956, 994].map((x) => `<rect x="${x}" y="${G - 84}" width="18" height="22" fill="${WIN}" ${sw}/>`).join("") +
+      `<rect x="954" y="${G - 40}" width="62" height="30" fill="${WIN}" ${sw}/>` +
+      tree(510, G + 2, 1.1) + tree(1060, G + 2, 1.2);
   }
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}${far}${hills}${midTrees}${ground}<g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
 }
