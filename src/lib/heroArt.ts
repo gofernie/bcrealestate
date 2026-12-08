@@ -48,7 +48,7 @@ export function areaArt(name: string, text = "") {
   let h = 0; for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
   const hue = AREA_HUES[h % AREA_HUES.length];
   const t = `${n} ${String(text || "").toLowerCase()}`;
-  const kind = /waterfront|ocean|oceanfront|beach|seaside|harbour|harbor|marina|lakefront|lakeside|\bbay\b/.test(t) ? "waterfront"
+  const kind = /waterfront|oceanfront|beachfront|\bbeach(es)?\b|seaside|marina|lakefront|lakeside|on the water/.test(t) ? "waterfront" /* scene-tight-v1: a view of the water alone ("ocean views", "coastal") no longer means a shoreline scene */
     : /acreage|rural|farm|hobby farm|country/.test(t) ? "acreage"
     : /downtown|condo|high-rise|highrise|urban core|city centre|city center/.test(t) ? "condo"
     : "area";
