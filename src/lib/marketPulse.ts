@@ -1,3 +1,4 @@
+import { monthStatus } from "./monthComplete";
 /* Shared market-pulse math. Single source of truth for the "Market read" on Market Intel and the homepage. */
 const RANK_ALIAS: Record<string, string> = { courtenay: "Comox Valley", comox: "Comox Valley", cumberland: "Comox Valley", "comox-valley": "Comox Valley", parksville: "Parksville / Qualicum", "qualicum-beach": "Parksville / Qualicum", "nanoose-bay": "Parksville / Qualicum", "french-creek": "Parksville / Qualicum", "saanich-east": "Saanich", "saanich-west": "Saanich", "mill-bay": "Malahat / Mill Bay", "shawnigan-lake": "Malahat / Mill Bay", "cobble-hill": "Malahat / Mill Bay", "port-hardy": "North Island", "port-mcneill": "North Island", "salt-spring-island": "Gulf Islands", "gabriola-island": "Gulf Islands" };
 
@@ -34,7 +35,9 @@ export async function getMarketPulse(supabase: any, cityInput: string) {
   const latestMonth: any = monthlyHistory.at(-1);
   const rollingWindowMonths = 3;
   /* prelim-exclude-v1: last calendar month is still being reported (sales trickle in), so keep it out of the rolling window and y/y comparisons until it's complete */
-  const prelimLatest = (() => { const m = String(latestMonth?.month || "").slice(0, 10); const d = new Date(); return m === new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 10); })();
+  /* month-complete-v1: last month counts once most of its sales are in (shared rule) */
+  const reporting = monthStatus(monthlyHistory.map((r: any) => ({ month: r.month, sales: r.sales })));
+  const prelimLatest = reporting.prelim && String(latestMonth?.month || "").slice(0, 10) === reporting.lastMonth;
   const rollingBase = prelimLatest && monthlyHistory.length > rollingWindowMonths + 12 ? monthlyHistory.slice(0, -1) : monthlyHistory;
   const recentRollingMonths = rollingBase.slice(-rollingWindowMonths);
   const priorYearRollingMonths = rollingBase.slice(-(rollingWindowMonths + 12), -12);
@@ -129,6 +132,6 @@ export async function getMarketPulse(supabase: any, cityInput: string) {
     pulseSupply, pulseSupplyYoY, pulseSupplyLabel, pulseSupplyNoun, salesRollingAverage, salesYoY,
     hasInventoryPulse, activeInventoryAverage, liveActiveCount, activeListingsRollingAverage, daysOnMarketRollingAverage,
     daysOnMarketContext, saleToListRollingAverage, saleToListContext, islandRank, islandList,
-    daysOnMarketYoYChange, saleToListYoYChange, priorMonthsOfSupply: priorSalesToActive != null && priorSalesToActive > 0 ? 100 / priorSalesToActive : null,
+    reporting, daysOnMarketYoYChange, saleToListYoYChange, priorMonthsOfSupply: priorSalesToActive != null && priorSalesToActive > 0 ? 100 / priorSalesToActive : null,
   };
 }

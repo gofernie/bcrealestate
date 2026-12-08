@@ -201,6 +201,7 @@ const tape = [
 
         <div class="mt-ranges">
           {ranges.map((r) => <button type="button" data-mt-range data-range={r} class={r === "1Y" ? "on" : ""}>{r}</button>)}
+          <span class="mt-mode" role="group" aria-label="Chart style"><button type="button" data-mt-mode="line" class="on">Line</button><button type="button" data-mt-mode="candles">Candles</button></span>
         </div>
         <div class="mt-chart" data-mt-chart></div><div class="mt-spread" data-mt-spread></div>
         <dl class="mt-stats" data-mt-stats></dl>
@@ -362,6 +363,14 @@ const tape = [
   .mt-ranges{display:flex;gap:.25rem;margin:1rem 0 .25rem;border-bottom:1px solid rgba(0,0,0,.08)}
   .mt-ranges button{background:none;border:0;padding:.4rem .75rem;font:inherit;font-size:.85rem;opacity:.65;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;color:inherit}
   .mt-ranges button.on{opacity:1;color:var(--mt-accent);border-color:var(--mt-accent)}
+  /* candles-v1 */
+  .mt-mode{margin-left:auto;display:inline-flex;align-items:center;gap:0;padding-left:.75rem;flex:0 0 auto}
+  .mt-ranges .mt-mode button{border:1px solid rgba(0,0,0,.15);border-radius:0;margin:0 0 4px;padding:.25rem .6rem;font-size:.78rem;opacity:.7}
+  .mt-ranges .mt-mode button + button{border-left:0}
+  .mt-ranges .mt-mode button.on{opacity:1;background:var(--mt-accent);border-color:var(--mt-accent);color:#fff}
+  .mt-ranges .mt-mode button:disabled{opacity:.35;cursor:default}
+  .mt-candle-wick{stroke-width:1.25}
+  .mt-candle-body{shape-rendering:crispEdges}
   .mt-chart{position:relative;min-height:230px;margin-top:.5rem}
   .mt-chart svg{width:100%;height:auto;display:block;overflow:visible;touch-action:pan-y}
   .mt-legend{display:flex;gap:1.25rem;flex-wrap:wrap;font-size:.75rem;opacity:.75;margin:.25rem 0 .25rem}
@@ -562,6 +571,7 @@ const tape = [
 
     let ticker: string = indexes[0].ticker;
     let range = "1Y";
+    let mode = "line"; /* candles-v1: line | candles */
     let lastW = 0;
     const gid = "mtg" + Math.random().toString(36).slice(2, 8);
     const accentColor = getComputedStyle(root).getPropertyValue("--mt-accent").trim() || "#2f6f73";
@@ -622,7 +632,32 @@ const tape = [
     function chart() { spread();
       const box = q("[data-mt-chart]");
       const A = askIn();
-      const S = RANGES[range] >= 182 ? soldIn() : [];
+      /* candles-v1: weekly candles for 6M-1Y, monthly for 2Y-5Y, quarterly beyond. Asking index only. */
+      const useC = mode === "candles" && RANGES[range] >= 182 && A.length >= 8;
+      const S = RANGES[range] >= 182 && !useC ? soldIn() : [];
+      /* candles-v2: pick the candle size from the data, not just the range. Older asking history is one point a week, so a weekly candle there has no high/low to show; step up (week -> month -> quarter) until candles average 3+ points and get real wicks. */
+      const keyFor = (pp: string, d: string) => pp === "w" ? String(Math.floor((time(d) - 4 * DAY) / (7 * DAY))) : pp === "m" ? d.slice(0, 7) : d.slice(0, 4) + "Q" + Math.floor((Number(d.slice(5, 7)) - 1) / 3);
+      const per = (() => {
+        const opts = RANGES[range] <= 365 ? ["w", "m", "q"] : RANGES[range] <= 1826 ? ["m", "q"] : ["q"];
+        for (const pp of opts) { const n = new Set(A.map((pt) => keyFor(pp, pt.d))).size; if (n && A.length / n >= 3) return pp; }
+        return opts[opts.length - 1];
+      })();
+      const perLabel = per === "w" ? "weekly" : per === "m" ? "monthly" : "quarterly";
+      type Candle = { o: number; h: number; l: number; c: number; d0: string; d1: string; t: number; n: number };
+      const C: Candle[] = [];
+      if (useC) {
+        const keyOf = (d: string) => keyFor(per, d);
+        let cur: any = null, ck = "";
+        for (const pt of A) {
+          const k = keyOf(pt.d);
+          if (k !== ck) { if (cur) C.push(cur); ck = k; cur = { o: pt.v, h: pt.v, l: pt.v, c: pt.v, d0: pt.d, d1: pt.d, ts: [time(pt.d)], n: 1 }; }
+          else { cur.h = Math.max(cur.h, pt.v); cur.l = Math.min(cur.l, pt.v); cur.c = pt.v; cur.d1 = pt.d; cur.ts.push(time(pt.d)); cur.n++; }
+        }
+        if (cur) C.push(cur);
+        C.forEach((c: any) => { c.t = (c.ts[0] + c.ts[c.ts.length - 1]) / 2; delete c.ts; });
+        /* a period's open is the previous close, like a stock chart, so candles connect */
+        for (let i = 1; i < C.length; i++) { C[i].o = C[i - 1].c; C[i].h = Math.max(C[i].h, C[i].o); C[i].l = Math.min(C[i].l, C[i].o); }
+      }
       if (A.length < 2 && S.length < 2) {
         const first = (series[ticker] || [])[0]?.d;
         box.innerHTML = `<div class="mt-empty">Chart building${first ? ` ${DASH} history starts ${prettyDate(first)}` : ""}. A new point is added every night.</div>`;
@@ -672,7 +707,23 @@ const tape = [
 
       for (const d of cmp) { const p = S.find((x) => x.d === d); if (!p) continue; const x = X(time(p.d)), y = Y(p.v); const lx = Math.min(Math.max(x, L + 45), W - R - 45); soldSvg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" class="mt-cmp"/><text x="${lx.toFixed(1)}" y="${(y + 22).toFixed(1)}" text-anchor="middle" class="mt-cmp-label">${prettyMonth(p.d)} ${fmt(p.v)}</text>`; } let askSvg = "";
       let recon = false;
-      if (A.length >= 2) {
+      if (useC && C.length) {
+        const n = C.length, slot = (W - L - R) / n, bw = Math.max(2, Math.min(18, slot * 0.62));
+        const UPC = "#1D9E75", DNC = "#C0392B";
+        const nowKey = keyFor(per, new Date().toISOString().slice(0, 10));
+        C.forEach((c, ci) => {
+          const live = ci === C.length - 1 && keyFor(per, c.d1) === nowKey; /* candles-v3: the current period is still trading */
+          const x = Math.min(Math.max(X(c.t), L + bw / 2), W - R - bw / 2);
+          const upc = c.c >= c.o, cc = upc ? UPC : DNC;
+          const yo = Y(c.o), yc = Y(c.c), top = Math.min(yo, yc), hgt = Math.max(1.25, Math.abs(yc - yo));
+          askSvg += `<line class="mt-candle-wick" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(c.h).toFixed(1)}" y2="${Y(c.l).toFixed(1)}" stroke="${cc}"/>`;
+          askSvg += `<rect class="mt-candle-body" x="${(x - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${hgt.toFixed(1)}" fill="${cc}" fill-opacity="${live ? 0.35 : 1}" stroke="${cc}" stroke-width="1.25"${live ? ' stroke-dasharray="2 2"' : ""}/>`;
+          const chg = c.o ? ((c.c - c.o) / c.o) * 100 : 0;
+          const when = per === "w" ? `Week of ${prettyDate(c.d0)}` : per === "m" ? prettyMonth(c.d0) : `${c.d0.slice(0, 4)} Q${Math.floor((Number(c.d0.slice(5, 7)) - 1) / 3) + 1}`;
+          targets.push({ x, y: Y(c.c), color: cc, html: `<strong>${when}</strong>${live ? ` <em style="font-style:normal;opacity:.7">\u00b7 in progress</em>` : ""} <span style="color:${cc}">${chg >= 0 ? "+" : "\u2212"}${Math.abs(chg).toFixed(2)}%</span><br><span>Open ${fmt(c.o)} \u00b7 High ${fmt(c.h)}<br>Low ${fmt(c.l)} \u00b7 Close ${fmt(c.c)}</span>` });
+        });
+        recon = A.some((p) => !!p.b);
+      } else if (A.length >= 2) {
         const axy = A.map((p) => [X(time(p.d)), Y(p.v)]);
         const [ex, ey] = axy[axy.length - 1];
         askSvg += `<polygon points="${axy[0][0]},${H - B} ${poly(axy)} ${ex},${H - B}" fill="url(#${gid})"/>`;
@@ -696,14 +747,18 @@ const tape = [
 
       const baseY = Y(primary[0].v);
       const hasPre = S.some((p) => p.p);
-      const legend = S.length && A.length >= 2
+      const legend = useC
+        ? `<div class="mt-legend"><span><i style="border-color:#1D9E75"></i>Live asking market, ${perLabel} candles <small>(green = up, red = down)</small></span></div>`
+        : S.length && A.length >= 2
         ? `<div class="mt-legend"><span><i style="border-color:${col}"></i>Live asking market <small>(updated nightly)</small></span><span><i class="sold"></i>${S.some((p: any) => p.x) ? "Confirmed sales market <small>(median sale price, 3-mo rolling)</small>" : "Confirmed sales market <small>(monthly, 3-mo rolling)</small>"}</span></div>`
         : S.length
           ? `<div class="mt-legend"><span><i class="sold"></i>${S.some((p: any) => p.x) ? "Confirmed sales market <small>(median sale price, 3-mo rolling)</small>" : "Confirmed sales market <small>(monthly, 3-mo rolling)</small>"}</span></div>`
           : "";
       const notes = [
+        useC ? `Pale dashed candle = the current ${per === "w" ? "week" : per === "m" ? "month" : "quarter"}, still in progress. ` : "",
+        useC ? `Each candle runs from the ${per === "w" ? "week" : per === "m" ? "month" : "quarter"}'s open to its close; the wick shows its high and low. Asking prices move partly with which homes are listed, so long wicks are often mix, not price.` : "",
         recon ? "Earlier asking history is reconstructed weekly from listing records (approximate)." : "",
-        hasPre ? "Hollow dot = latest month, sales still being reported." : "", S.some((p: any) => p.x) ? "Sales line is the median sale price (not size-adjusted), so it is not a like-for-like comparison with the asking index." : "",
+        hasPre ? "Hollow dot = last month, still being reported. It firms up once most of its sales are in, usually in the first weeks of the next month." : "", S.some((p: any) => p.x) ? "Sales line is the median sale price (not size-adjusted), so it is not a like-for-like comparison with the asking index." : "",
       ].filter(Boolean).join(" ");
 
       box.innerHTML =
@@ -823,8 +878,17 @@ const tape = [
       })
     );
     root.querySelectorAll<HTMLElement>("[data-mt-range]").forEach((b) =>
-      b.addEventListener("click", () => { range = b.dataset.range!; render(); })
+      b.addEventListener("click", () => { range = b.dataset.range!; render(); syncMode(); })
     );
+    /* candles-v1 */
+    const syncMode = () => root.querySelectorAll<HTMLButtonElement>("[data-mt-mode]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.mtMode === mode);
+      if (b.dataset.mtMode === "candles") { b.disabled = RANGES[range] < 182; b.title = b.disabled ? "Candles start at 6M" : ""; }
+    });
+    root.querySelectorAll<HTMLButtonElement>("[data-mt-mode]").forEach((b) =>
+      b.addEventListener("click", () => { mode = b.dataset.mtMode!; syncMode(); render(); })
+    );
+    syncMode();
 
     const chartBox = q("[data-mt-chart]");
     new ResizeObserver(() => {

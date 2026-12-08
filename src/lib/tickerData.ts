@@ -1,6 +1,7 @@
 // ticker-perf-v2: market ticker data loading, shared by MarketTicker.astro and /api/market-ticker-data
 // (so the big chart history is fetched separately instead of being inlined in the page HTML).
 import { supabase } from "./supabase";
+import { monthStatus } from "./monthComplete";
 
 export async function loadTickerData(city: string) {
   const slug = String(city || "").toLowerCase().trim();
@@ -106,9 +107,11 @@ export async function loadTickerData(city: string) {
       s: r.sale_to_list == null ? null : Number(r.sale_to_list),
       m: r.sold_dom,
       t: !!r.thin,
-      p: d === prevMonth, x: r.method === "median", /* cma-ticker-v4: matrix rows now use the same index formula as the feed */
+      p: false, /* set below by month-complete-v1 */ x: r.method === "median", /* cma-ticker-v4: matrix rows now use the same index formula as the feed */
     });
   }
+  /* month-complete-v1: last month is preliminary until most of its sales are in (same rule as the market read and press room) */
+  for (const arr of Object.values(sold)) { const st = monthStatus(arr.filter((x: any) => !x.t).map((x: any) => ({ month: x.d, sales: Number(x.k || 0) }))); for (const x of arr as any[]) x.p = st.prelim && x.d === st.lastMonth; }
 
   return { slug, keys, cityLabel, DAY, since, fetchAll, composites, comp, indexes, profile, peers, ticks, months, series, sold, now, ym, thisMonth, prevMonth };
 }
