@@ -22,7 +22,7 @@ export function heroArtKind(type: string, label = "") {
 
 export const heroArtBg = (kind: string, hue?: number, sat = 1) => hsl(hue ?? HUE[kind] ?? 175, Math.min(60, 16 * sat), 94);
 // ground-tone-v1: each page's ground (and its stats band) gets its own depth of the brand colour, from deep to mid-dark
-const inkTone = (kind: string, seed = 0) => { const k = ((seed * 2246822519) ^ [...kind].reduce((t, c) => t * 37 + c.charCodeAt(0), 11)) >>> 0; return { l: 17 + (k % 19), s: 0.8 + ((k >>> 5) % 9) / 20 }; };
+const inkTone = (kind: string, seed = 0) => { const k = ((seed * 2246822519) ^ [...kind].reduce((t, c) => t * 37 + c.charCodeAt(0), 11)) >>> 0; return { l: 46 + (k % 13), s: 0.55 + ((k >>> 5) % 7) / 20 }; }; // ground-soft-v1: lighter, calmer ground (was l 17-35)
 export const heroArtInk = (kind: string, hue?: number, sat = 1, seed = 0) => { const t = inkTone(kind, seed); return hsl(hue ?? HUE[kind] ?? 175, Math.min(60, 26 * sat * t.s), t.l); };
 
 // brand-tint-v1: banners take their colour from the agent's brand colour (muted), shifted a few degrees per page for variety.
@@ -88,8 +88,19 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
     for (let i = 1; i < xs.length; i++) { const m = (xs[i] - xs[i - 1]) / 2; d += ` C${xs[i - 1] + m} ${ys[i - 1]} ${xs[i] - m} ${ys[i]} ${xs[i]} ${ys[i]}`; }
     return d;
   };
-  const hills = `<path d="${roll(G - 36, 34, 6)} V${H} H-2600Z" fill="${hillTone}"/>`;
-  const ground = `<path d="${roll(G, 26, 4)} V${H} H-2600Z" fill="${ink}"/>`;
+  const hills = `<path d="${roll(G - 30, 20, 4)} V${H} H-2600Z" fill="${hillTone}"/>`;
+  // far-v1 (hero-v2 preview): faint far ridge, distant trees and a few birds across the left so the strip reads as one landscape
+  // far-v2: fuller background - soft clouds, a far ridge with tree groves and tiny houses, a closer row of trees on the hills, two small flocks
+  const farTone = hsl(h, S(10), 90), farTree = hsl(h, S(12), 81), midTree = hsl(h, S(16), 72);
+  const tri = (x: number, y: number, sc: number, fill: string) => `<path d="M${x} ${Math.round(y - 58 * sc)} L${Math.round(x + 18 * sc)} ${y} H${Math.round(x - 18 * sc)}Z" fill="${fill}"/>`;
+  const clouds = Array.from({ length: 4 }, () => { const x = Math.round(-1500 + tr() * 2100), y = Math.round(34 + tr() * 60), w = 40 + Math.round(tr() * 40); return `<g fill="#fff" opacity=".75"><ellipse cx="${x}" cy="${y}" rx="${w}" ry="${Math.round(w * .32)}"/><ellipse cx="${x - Math.round(w * .45)}" cy="${y + 4}" rx="${Math.round(w * .5)}" ry="${Math.round(w * .24)}"/><ellipse cx="${x + Math.round(w * .2)}" cy="${y - Math.round(w * .18)}" rx="${Math.round(w * .45)}" ry="${Math.round(w * .3)}"/></g>`; }).join("");
+  const groves = Array.from({ length: 6 }, () => { const cx = Math.round(-1700 + tr() * 2300), n = 3 + Math.floor(tr() * 4); return Array.from({ length: n }, (_, i) => tri(cx + i * Math.round(9 + tr() * 7), G - 44 - Math.round(tr() * 8), 0.3 + tr() * 0.22, farTree)).join(""); }).join("");
+  const farHouses = Array.from({ length: 2 }, () => { const x = Math.round(-1300 + tr() * 1700), y = G - 46, w = 18 + Math.round(tr() * 8); return `<path d="M${x} ${y} V${y - w * .55} L${x + w / 2} ${y - w * .95} L${x + w} ${y - w * .55} V${y}Z" fill="${farTree}"/>`; }).join("");
+  const flock = (cx: number, cy: number, n: number) => Array.from({ length: n }, (_, i) => { const x = cx + i * 18 + Math.round(tr() * 10), y = cy + Math.round((i % 2 ? 1 : -1) * tr() * 9) + i * 2, w = 5 + Math.round(tr() * 4); return `<path d="M${x - w} ${y - 3} Q${x - w / 2} ${y - 7} ${x} ${y} Q${x + w / 2} ${y - 7} ${x + w} ${y - 3}" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" opacity=".4"/>`; }).join("");
+  const birds = flock(Math.round(-1100 + tr() * 500), Math.round(50 + tr() * 30), 4 + Math.floor(tr() * 2)) + flock(Math.round(-350 + tr() * 500), Math.round(70 + tr() * 30), 3);
+  const far = `<g class="far">${clouds}<path d="${roll(G - 62, 26, 6)} V${H} H-2600Z" fill="${farTone}"/>${groves}${farHouses}${birds}</g>`;
+  const midTrees = `<g class="far">${Array.from({ length: 9 }, () => tri(Math.round(-1600 + tr() * 2200), G - 22 - Math.round(tr() * 10), 0.42 + tr() * 0.3, midTree)).join("")}</g>`;
+  const ground = `<path d="${roll(G, 14, 3)} V${H} H-2600Z" fill="${ink}"/>`;
   let fg = "";
   switch (kind) {
     case "house":
@@ -132,8 +143,8 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
         `<rect x="1030" y="${G - 150}" width="30" height="120" rx="14" fill="${pale}" stroke="${ink}" stroke-width="2.5"/>` + tree(560, G - 8, 1.2) + tree(620, G - 12, .9) + tree(1150, G - 30, 1.3);
       break;
     case "waterfront":
-      fg = `<rect x="0" y="${G - 20}" width="${W}" height="${H - G + 20}" fill="${mid}"/>` +
-        [0, 1, 2].map((r) => `<path d="M0 ${G + r * 16} q30 -8 60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0 t60 0" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
+      fg = `<rect x="-2600" y="${G - 20}" width="${W + 2600}" height="${H - G + 20}" fill="${mid}"/>` +
+        [0, 1, 2].map((r) => `<path d="M-2400 ${G + r * 16} q30 -8 60 0${" t60 0".repeat(59)}" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
         `<path d="M520 ${G - 20} C620 ${G - 70} 820 ${G - 80} 1200 ${G - 70} V${G - 20}Z" fill="${ink}"/>` + house(700, G - 56, 110, deep) + house(860, G - 64, 130, pale) + tree(660, G - 50, 1) + tree(1040, G - 64, 1.2) +
         `<path d="M600 ${G + 22} h90 l-12 14 h-66z" fill="${bg}" stroke="${ink}" stroke-width="2"/><line x1="640" y1="${G + 22}" x2="640" y2="${G - 20}" stroke="${ink}" stroke-width="2.5"/><path d="M642 ${G - 16} L680 ${G + 16} H642Z" fill="${pale}" stroke="${ink}" stroke-width="1.5"/>`;
       break;
@@ -165,5 +176,5 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
         Array.from({ length: 4 }, (_, r) => `<rect x="842" y="${G - 126 + r * 30}" width="86" height="10" fill="${ink}" opacity=".35"/>`).join("") + house(970, G, 110, pale) +
         tree(510, G + 2, 1.1) + tree(810, G + 2, .9) + tree(1110, G + 2, 1.3) + tree(1160, G + 2, 1);
   }
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}${hills}${ground}<g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}${far}${hills}${midTrees}${ground}<g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
 }
