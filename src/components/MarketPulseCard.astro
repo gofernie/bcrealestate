@@ -8,6 +8,7 @@ const {
   pulseSupply, pulseSupplyYoY, pulseSupplyLabel, pulseSupplyNoun, salesRollingAverage, salesYoY,
   hasInventoryPulse, activeInventoryAverage, activeListingsRollingAverage, daysOnMarketRollingAverage,
   daysOnMarketContext, saleToListRollingAverage, saleToListContext, islandRank, islandList,
+  daysOnMarketYoYChange, saleToListYoYChange, priorMonthsOfSupply,
 } = await getMarketPulse(__sb, String(city));
 const citySlug = String(city).toLowerCase().trim();
 // pulse-frontpage-v1 (homepage embed): masthead + illustration to match the front-page news cards
@@ -74,6 +75,62 @@ const TIPS: Record<string, string> = {
   </ol>
   <span style="display:block;margin-top:8px;font-size:.72rem;opacity:.6;">Pending deals as a share of active listings. Updated nightly.</span>
 </details>)}
+{salesToActive != null && (() => {
+  /* what-this-means-v2: scannable rows */
+  const h = String(marketPulseRead.headline || "");
+  const num = (v: any) => v != null && Number.isFinite(Number(v)) ? Number(v) : null;
+  const s2l = num(saleToListRollingAverage), dom = num(daysOnMarketRollingAverage) != null ? Math.round(Number(daysOnMarketRollingAverage)) : null;
+  const sYoY = num(salesYoY), lYoY = num(pulseSupplyYoY), mos = num(monthsOfSupply), prior = num(priorSalesToActive);
+  const RED = "#c4161c", GREEN = "#0b7a3b", GREY = "#6b7177";
+  const yoyChip = (v: number | null) => v == null ? null : 3 > Math.abs(v) ? { c: "\u2248 flat y/y", col: GREY } : { c: `${v > 0 ? "\u25B2" : "\u25BC"} ${Math.abs(v).toFixed(0)}% y/y`, col: v > 0 ? GREEN : RED };
+  const domM = String(daysOnMarketContext || "").match(/^(\d+) days? (slower|faster)/);
+  const s2lM = String(saleToListContext || "").match(/^([\d.]+) percentage points (higher|lower)/);
+  const rows: { v: string; k: string; t: string; chip: { c: string; col: string } | null }[] = [];
+  if (salesRollingAverage != null) {
+    const gap = sYoY != null && lYoY != null ? sYoY - lYoY : 0;
+    rows.push({ v: Math.round(Number(salesRollingAverage)).toLocaleString(), k: "Sales / mo", chip: yoyChip(sYoY), t: -8 >= gap ? "Buyers have pulled back" : gap >= 8 ? "Buyers are keeping pace" : "Moving with listings" });
+  }
+  if (activeListingsRollingAverage != null) rows.push({ v: Math.round(Number(activeListingsRollingAverage)).toLocaleString(), k: "New listings / mo", chip: yoyChip(lYoY), t: lYoY == null || 3 > Math.abs(lYoY) ? "Sellers are still listing" : lYoY > 0 ? "More choice for buyers" : "Fewer fresh options" });
+  if (salesToActive != null) { const now = Number(salesToActive); rows.push({ v: `${now.toFixed(1)}%`, k: "Sales-to-active", chip: prior == null ? null : { c: `was ${prior.toFixed(0)}% last yr`, col: 1 > Math.abs(now - prior) ? GREY : prior > now ? RED : GREEN }, t: mos != null ? `${mos.toFixed(1)} months of supply` : "Share of listings selling" }); }
+  if (dom != null) rows.push({ v: `${dom}d`, k: "Median DOM", chip: domM ? { c: `${domM[1]}d ${domM[2]} y/y`, col: domM[2] === "faster" ? GREEN : RED } : null, t: "Typical time to sell" });
+  if (s2l != null) rows.push({ v: `${s2l.toFixed(1)}%`, k: "Sale / list", chip: s2lM ? { c: `${s2lM[2] === "higher" ? "+" : "\u2212"}${s2lM[1]} pts y/y`, col: s2lM[2] === "higher" ? GREEN : RED } : null, t: s2l >= 100 ? "At or over asking" : `About ${(100 - s2l).toFixed(1)}% under asking` });
+  let buyer = "", seller = "";
+  if (/buyers? (have|hold)/i.test(h)) { buyer = "You have leverage. Push on price and keep your conditions."; seller = "Price sharply from day one; high starts sit."; }
+  else if (/tilt\w* toward buyers/i.test(h)) { buyer = "Room to negotiate, especially on homes that have sat."; seller = "Price it right and prep it well; overpricing hands buyers the edge."; }
+  else if (/tilt\w* toward sellers/i.test(h)) { buyer = "Get pre-approved and be ready to move on the right home."; seller = "Price near the market and expect solid interest."; }
+  else if (/sellers? (have|hold)/i.test(h)) { buyer = "Expect competition. Line up financing and write clean."; seller = "Demand is on your side; the right price can draw multiple offers."; }
+  else { buyer = "Each home is its own negotiation; check recent sales first."; seller = "Price to recent sales; pricing matters more than timing."; }
+  const cap = "font-size:.66rem;font-weight:850;letter-spacing:.09em;text-transform:uppercase;";
+  return (
+    <div data-what-means style="margin-top:22px;padding-top:18px;border-top:1px solid rgba(0,0,0,.09);">
+      <span style={`display:block;margin-bottom:8px;opacity:.65;${cap}`}>What this means</span>
+      <ul style="list-style:none;margin:0 0 16px;padding:0;">
+        {rows.map((r) => (
+          <li data-means-stat={r.k} style="display:grid;grid-template-columns:88px 1fr;column-gap:12px;align-items:center;padding:9px 0;border-top:1px solid rgba(0,0,0,.07);">
+            <span style="display:grid;gap:2px;">
+              <b style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.15rem;font-weight:700;line-height:1;">{r.v}</b>
+              <span style={`opacity:.55;${cap}font-size:.58rem;`}>{r.k}</span>
+            </span>
+            <span style="display:grid;gap:3px;">
+              <span style="font-size:.92rem;line-height:1.3;font-weight:500;">{r.t}</span>
+              {r.chip && <span style={`justify-self:start;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.72rem;font-weight:700;color:${r.chip.col};background:color-mix(in srgb, ${r.chip.col} 10%, transparent);padding:1px 6px;border-radius:4px;`}>{r.chip.c}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div style="padding:10px 12px;background:rgba(255,255,255,.7);border-top:3px solid var(--accent,#258fd0);">
+          <span style={`display:block;margin-bottom:4px;${cap}`}>Buying</span>
+          <span style="font-size:.86rem;line-height:1.35;">{buyer}</span>
+        </div>
+        <div style="padding:10px 12px;background:rgba(255,255,255,.7);border-top:3px solid #d9934f;">
+          <span style={`display:block;margin-bottom:4px;${cap}`}>Selling</span>
+          <span style="font-size:.86rem;line-height:1.35;">{seller}</span>
+        </div>
+      </div>
+    </div>
+  );
+})()}
 </aside>
    <div class="market-pulse__story">
                 {skin && (
@@ -88,12 +145,12 @@ const TIPS: Record<string, string> = {
                       {[
                         ["New listings / mo", activeListingsRollingAverage != null ? Math.round(activeListingsRollingAverage).toLocaleString() : "\u2014", pulseSupplyYoY],
                         ["Sales / mo", salesRollingAverage != null ? Math.round(salesRollingAverage).toLocaleString() : "\u2014", salesYoY],
-                        ["Sales-to-active", salesToActive != null ? `${salesToActive.toFixed(1)}%` : "\u2014", null],
-                        ["Months of supply", monthsOfSupply != null ? monthsOfSupply.toFixed(1) : "\u2014", null],
-                        ["Median DOM", daysOnMarketRollingAverage != null ? `${Math.round(daysOnMarketRollingAverage)}d` : "\u2014", null],
-                        ["Sale / list", saleToListRollingAverage != null ? `${saleToListRollingAverage.toFixed(1)}%` : "\u2014", null],
+                        ["Sales-to-active", salesToActive != null ? `${salesToActive.toFixed(1)}%` : "\u2014", salesToActive != null && priorSalesToActive != null ? { d: salesToActive - priorSalesToActive, u: " pts", n: 1 } : null],
+                        ["Months of supply", monthsOfSupply != null ? monthsOfSupply.toFixed(1) : "\u2014", monthsOfSupply != null && priorMonthsOfSupply != null ? { d: monthsOfSupply - priorMonthsOfSupply, u: " mo", n: 1 } : null],
+                        ["Median DOM", daysOnMarketRollingAverage != null ? `${Math.round(daysOnMarketRollingAverage)}d` : "\u2014", daysOnMarketYoYChange != null ? { d: daysOnMarketYoYChange, u: "d", n: 0, inv: true } : null],
+                        ["Sale / list", saleToListRollingAverage != null ? `${saleToListRollingAverage.toFixed(1)}%` : "\u2014", saleToListYoYChange != null ? { d: saleToListYoYChange, u: " pts", n: 1 } : null],
                       ].map(([k, v, c]) => (
-                        <div><span>{k}{TIPS[k as string] && <i class="mp-q" tabindex="0" role="note" aria-label={TIPS[k as string]} data-tip={TIPS[k as string]}>?</i>}</span><b>{v}</b>{c != null && Number.isFinite(Number(c)) ? <i class={Number(c) >= 0 ? "up" : "dn"}>{Number(c) >= 0 ? "+" : "\u2212"}{Math.abs(Number(c)).toFixed(1)}% y/y</i> : <i>3-mo avg</i>}</div>
+                        <div><span>{k}{TIPS[k as string] && <i class="mp-q" tabindex="0" role="note" aria-label={TIPS[k as string]} data-tip={TIPS[k as string]}>?</i>}</span><b>{v}</b>{c != null && typeof c === "object" && Number.isFinite(Number((c as any).d)) ? (() => { const o = c as any; const r = Number(Math.abs(o.d).toFixed(o.n)); return <i class={r === 0 ? "" : (o.inv ? 0 > o.d : o.d > 0) ? "up" : "dn"}>{r === 0 ? "\u2248 " : o.d > 0 ? "+" : "\u2212"}{r.toFixed(o.n)}{o.u} y/y</i>; })() : c != null && Number.isFinite(Number(c)) ? <i class={Number(c) >= 0 ? "up" : "dn"}>{Number(c) >= 0 ? "+" : "\u2212"}{Math.abs(Number(c)).toFixed(1)}% y/y</i> : <i>{!hasInventoryPulse && (k === "Sales-to-active" || k === "Months of supply") ? "live actives" : "3-mo avg"}</i>}</div>
                       ))}
                     </div>
                 )}
@@ -126,17 +183,6 @@ const TIPS: Record<string, string> = {
                   <div class="market-balance__scale"><span>Buyer's market</span><span>Balanced</span><span>Seller's market</span></div>
                 </div>
               )}
-              <h3 style="margin-top:24px;">The numbers behind it.</h3>
-              <p>
-  Over the last three months, the market averaged {hasInventoryPulse && activeInventoryAverage != null && <><strong>{Math.round(activeInventoryAverage).toLocaleString()} active listings</strong>,{" "}</>}
-  <strong>{activeListingsRollingAverage != null ? Math.round(activeListingsRollingAverage).toLocaleString() : "\u2014"} new listings</strong>
-  and
-  <strong>{salesRollingAverage != null ? Math.round(salesRollingAverage).toLocaleString() : "\u2014"} sales per month</strong>.
-  Median days on market averaged
-  <strong>{daysOnMarketRollingAverage != null ? `${Math.round(daysOnMarketRollingAverage)} days` : "\u2014"}</strong>{daysOnMarketContext ? ` \u2014 ${daysOnMarketContext}` : ""}.
-  Sale-to-list averaged
-  <strong>{saleToListRollingAverage != null ? `${saleToListRollingAverage.toFixed(1)}%` : "\u2014"}</strong>{saleToListContext ? `, ${saleToListContext}` : ""}.
-</p>
               {showLink && <a class="mpc__more" href={`/${citySlug}/market-intelligence`}>Read the full {cityLabel} market update &rarr;</a>}
             </div>
           </div>
@@ -209,14 +255,54 @@ const TIPS: Record<string, string> = {
     io.observe(arrows[0]);
   })();
   (() => {
-    const h = document.querySelector('.market-pulse h3');
-    if (!h || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    /* sheen-v2: one colour sweep, reused for title, callout, stat numbers and balance % */
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (!(CSS.supports('-webkit-background-clip', 'text') || CSS.supports('background-clip', 'text'))) return;
-    const sheen = () => { const base = getComputedStyle(h).color; const s = h.style; s.backgroundImage = `linear-gradient(100deg, ${base} 0%, ${base} 40%, #d9934f 50%, ${base} 60%, ${base} 100%)`; s.backgroundSize = '250% 100%'; s.backgroundPosition = '100% 0'; s.webkitBackgroundClip = 'text'; s.backgroundClip = 'text'; s.webkitTextFillColor = 'transparent'; const a = h.animate([{ backgroundPosition: '100% 0' }, { backgroundPosition: '0% 0' }], { duration: 1400, easing: 'cubic-bezier(.45,0,.25,1)' }); a.onfinish = a.oncancel = () => { ['backgroundImage','backgroundSize','backgroundPosition','webkitBackgroundClip','backgroundClip','webkitTextFillColor'].forEach((k) => (s[k] = '')); }; };
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); setTimeout(sheen, 1000); } }, { threshold: 0.6 });
-    io.observe(h);
+    const KEYS = ['backgroundImage','backgroundSize','backgroundPosition','webkitBackgroundClip','backgroundClip','webkitTextFillColor'];
+    const sheen = (el, dur = 1400) => { if (!el || !el.animate) return; const base = getComputedStyle(el).color; const s = el.style; s.backgroundImage = `linear-gradient(100deg, ${base} 0%, ${base} 40%, #d9934f 50%, ${base} 60%, ${base} 100%)`; s.backgroundSize = '250% 100%'; s.backgroundPosition = '100% 0'; s.webkitBackgroundClip = 'text'; s.backgroundClip = 'text'; s.webkitTextFillColor = 'transparent'; const a = el.animate([{ backgroundPosition: '100% 0' }, { backgroundPosition: '0% 0' }], { duration: dur, easing: 'cubic-bezier(.45,0,.25,1)' }); a.onfinish = a.oncancel = () => KEYS.forEach((k) => (s[k] = '')); };
+    const when = (target, fn, threshold = 0.6) => { if (!target) return; const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); fn(); } }, { threshold }); io.observe(target); };
+    const h = document.querySelector('.market-pulse h3');
+    const ev = document.querySelector('.market-pulse .market-pulse__evidence');
+    /* seq-v1: title sheen, then callout sheen, then 2s pause, then stats (stats also wait until scrolled into view) */
+    let statsReadyAt = Infinity; const statQueue = [];
+    const releaseStats = () => { statQueue.splice(0).forEach((fn) => fn()); };
+    const gate = (fn) => { const wait = statsReadyAt - performance.now(); if (wait === Infinity) statQueue.push(fn); else setTimeout(fn, Math.max(0, wait)); };
+    const T_TITLE = 1400, T_EV = 1600, PAUSE = 2000;
+    if (h) when(h, () => { setTimeout(() => sheen(h, T_TITLE), 600); const evAt = 600 + T_TITLE + 100; if (ev) setTimeout(() => sheen(ev, T_EV), evAt); const ready = (ev ? evAt + T_EV : 600 + T_TITLE) + PAUSE; statsReadyAt = performance.now() + ready; setTimeout(releaseStats, ready); });
+    else statsReadyAt = 0;
+    /* countup-v1: stats count up from zero, flash copper, tile gets a quick wash */
+    const COPPER = '#d9934f';
+    const countUp = (el, dur = 1100) => { const txt = (el.textContent || '').trim(); const m = txt.match(/^([^\d\-]*)(-?[\d,]*\.?\d+)(.*)$/); if (!m) return; const [, pre, num, post] = m; const target = parseFloat(num.replace(/,/g, '')); if (!Number.isFinite(target)) return; const dec = (num.split('.')[1] || '').length; const comma = num.includes(','); const fmt = (v) => { const r = v.toFixed(dec); return comma ? Number(r).toLocaleString('en-CA', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : r; }; el.style.minWidth = el.offsetWidth + 'px'; el.style.display = el.style.display || 'inline-block'; const t0 = performance.now(); const step = (t) => { const k = Math.min(1, (t - t0) / dur); const e = 1 - Math.pow(1 - k, 3); el.textContent = pre + fmt(target * e) + post; if (k < 1) requestAnimationFrame(step); else { el.textContent = txt; el.style.minWidth = ''; } }; requestAnimationFrame(step); };
+    const flash = (el, dur = 1700) => { if (!el || !el.animate) return; const base = getComputedStyle(el).color; el.animate([{ color: base, transform: 'scale(1)' }, { color: COPPER, transform: 'scale(1.12)', offset: .35 }, { color: COPPER, transform: 'scale(1)', offset: .65 }, { color: base, transform: 'scale(1)' }], { duration: dur, easing: 'ease-out' }); };
+    const wash = (el) => { if (!el || !el.animate) return; el.animate([{ backgroundColor: 'transparent' }, { backgroundColor: 'color-mix(in srgb, ' + COPPER + ' 16%, transparent)', offset: .3 }, { backgroundColor: 'transparent' }], { duration: 1600, easing: 'ease-out' }); };
+    const board = document.querySelector('.market-pulse .mpc-board');
+    when(board, () => gate(() => { board.querySelectorAll(':scope > div').forEach((tile, i) => { const b = tile.querySelector(':scope > b'); setTimeout(() => { wash(tile); if (b) { b.style.transformOrigin = 'right center'; countUp(b); flash(b); } const yy = tile.querySelector(':scope > i.up, :scope > i.dn'); if (yy) setTimeout(() => flash(yy, 1200), 700); }, i * 180); }); }), 0.4);
+    const bal = document.querySelector('.market-pulse .market-balance__head strong');
+    when(bal, () => gate(() => setTimeout(() => { bal.style.display = 'inline-block'; bal.style.transformOrigin = 'left center'; countUp(bal, 1200); flash(bal, 1900); const mark = document.querySelector('.market-pulse .market-balance__track b'); if (mark && mark.animate) mark.animate([{ opacity: 0, transform: 'translateY(-50%) scaleY(.2)' }, { opacity: 1, transform: 'translateY(-50%) scaleY(1)' }], { duration: 700, delay: 600, easing: 'cubic-bezier(.3,1.6,.5,1)', fill: 'backwards' }); }, 6 * 180 + 300)));
   })();
 </script>}
+<script is:inline>
+/* balance-zone-v1: bold the scale label the marker sits in */
+(() => {
+  document.querySelectorAll('.market-pulse .market-balance').forEach((mb) => {
+    const m = mb.querySelector('.market-balance__track b'); const labels = mb.querySelectorAll('.market-balance__scale span'); if (!m || labels.length !== 3) return;
+    const left = parseFloat(m.style.left || ''); if (!Number.isFinite(left)) return;
+    labels[left >= 66.67 ? 2 : left >= 40 ? 1 : 0].classList.add('is-here');
+  });
+})();
+/* means-link-v1: hovering a "What this means" point highlights its stat tile */
+(() => {
+  document.querySelectorAll('.market-pulse [data-means-stat]').forEach((li) => {
+    const key = (li.getAttribute('data-means-stat') || '').toLowerCase();
+    const tile = [...document.querySelectorAll('.market-pulse .mpc-board > div')].find((d) => (d.querySelector(':scope > span')?.textContent || '').toLowerCase().startsWith(key));
+    if (!tile) return;
+    li.style.cursor = 'default';
+    const on = () => { tile.style.transition = 'background-color .2s, box-shadow .2s'; tile.style.backgroundColor = 'color-mix(in srgb, #d9934f 14%, transparent)'; tile.style.boxShadow = 'inset 3px 0 0 #d9934f'; };
+    const off = () => { tile.style.backgroundColor = ''; tile.style.boxShadow = ''; };
+    li.addEventListener('mouseenter', on); li.addEventListener('mouseleave', off);
+  });
+})();
+</script>
 {showLink && <script is:inline>
 /* embed-js-v1: flatten the host frame with inline !important so later stylesheets can't undo it */
 (function () {
@@ -267,6 +353,20 @@ const TIPS: Record<string, string> = {
   }
   .market-pulse { margin-top: 28px; padding: 26px 0 20px; border-top: 1px solid var(--market-line); border-bottom: 1px solid var(--market-line); }
   .market-balance { max-width: 560px; margin: 0 0 8px; }
+  /* balance-space-v1 */ .market-pulse .market-balance { margin-top: 34px !important; margin-bottom: 34px !important; }
+  /* balance-big-v1: more prominent buyer/seller slider */
+  html body .market-pulse .market-balance { max-width: none !important; padding: 18px 20px 16px !important; background: #fff !important; border: 1px solid rgba(0,0,0,.09) !important; }
+  html body .market-pulse .market-balance__head { margin-bottom: 16px !important; align-items: baseline !important; }
+  html body .market-pulse .market-balance__head strong { font-size: 2.1rem !important; line-height: 1 !important; }
+  html body .market-pulse .market-balance__head em { font-size: .92rem !important; }
+  html body .market-pulse .market-balance__track { height: 14px !important; }
+  html body .market-pulse .market-balance__track .mb-buyers { background: #a9c8dc !important; }
+  html body .market-pulse .market-balance__track .mb-balanced { background: #d4d9de !important; }
+  html body .market-pulse .market-balance__track .mb-sellers { background: #ecc4a6 !important; }
+  html body .market-pulse .market-balance__track b { width: 6px !important; height: 32px !important; margin-left: -3px !important; border-radius: 2px !important; border: 0 !important; background: #111 !important; box-shadow: 0 0 0 3px #fff, 0 2px 6px rgba(0,0,0,.25) !important; }
+  html body .market-pulse .market-balance__scale { margin-top: 12px !important; }
+  html body .market-pulse .market-balance__scale span { font-size: .9rem !important; font-weight: 500 !important; opacity: .7; transition: opacity .2s; }
+  html body .market-pulse .market-balance__scale span.is-here { opacity: 1; font-weight: 800 !important; color: #111 !important; }
   .market-balance__head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
   .market-balance__head span { color: var(--market-muted); font-size: .68rem; font-weight: 850; letter-spacing: .08em; text-transform: uppercase; }
   .market-balance__head strong { color: var(--market-text); font-size: 1.4rem; font-weight: 750; }
@@ -341,7 +441,7 @@ const TIPS: Record<string, string> = {
   .mpc--embed .market-pulse__number > div > strong > span { filter: grayscale(1); opacity: .7; }
   .mpc--embed .market-pulse__number > div > p { color: var(--pk) !important; }
   .mpc--embed .market-pulse__story > h3 { font-family: Georgia, "Times New Roman", serif !important; font-weight: 700 !important; letter-spacing: -.01em !important; font-size: clamp(1.4rem, 2.2vw, 1.9rem) !important; color: var(--pk) !important; padding-top: 12px !important; border-top: 1px solid var(--pk) !important; }
-  .mpc--embed .market-pulse__story > p { font-family: Georgia, serif !important; font-size: .92rem !important; line-height: 1.6 !important; color: #3c474f !important; column-count: 2; column-gap: 24px; column-rule: 1px solid var(--pline); }
+  .mpc--embed .market-pulse__story > p { font-family: Georgia, serif !important; font-size: .92rem !important; line-height: 1.6 !important; color: #3c474f !important; column-count: 1; max-width: 68ch; }
   .mpc--embed .mpc__more { border-radius: 0 !important; background: var(--pk) !important; font-family: Georgia, serif !important; }
   .mpc--embed .market-balance__track b { background: var(--pk) !important; }
   /* pulse-bbg-v1: analytics column reads like a data terminal page */
@@ -358,7 +458,7 @@ const TIPS: Record<string, string> = {
   .mpc--embed .mpc-range button.on { background: #111 !important; color: #fff !important; }
   .mpc--embed .mpc-tip { font: .72rem/1.45 var(--mono) !important; color: #111 !important; border: 1px solid #111 !important; box-shadow: none !important; border-radius: 0; }
   .mpc--embed .mpc-src { font: .66rem/1.4 var(--sans) !important; font-style: normal !important; color: #6b7177 !important; border-top: 1px solid #e3e3e3 !important; }
-  .mpc--embed .mpc-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 2px solid #111; margin: 0 0 22px; }
+  .mpc--embed .mpc-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 2px solid #c9ced2; margin: 0 0 22px; }
   .mpc--embed .mpc-board > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 8px; padding: 9px 12px 9px 0; border-bottom: 1px solid #e3e3e3; }
   .mpc--embed .mpc-board > div:not(:nth-child(3n+1)) { padding-left: 12px; border-left: 1px solid #e3e3e3; }
   .mpc--embed .mpc-board span { font: 700 .62rem/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: #6b7177; }
@@ -372,14 +472,14 @@ const TIPS: Record<string, string> = {
   .mpc--embed .market-balance__head em, .mpc--embed .market-balance__scale { font-family: var(--sans) !important; }
   .mpc--embed .market-balance__track i { border-radius: 0 !important; }
   .mpc--embed .market-balance__track b { border-radius: 0 !important; width: 4px !important; height: 18px !important; margin-left: -2px !important; border: 0 !important; background: #111 !important; box-shadow: none !important; }
-  .mpc--embed .market-pulse__story > h3 { font-family: var(--sans) !important; font-weight: 700 !important; font-size: .74rem !important; letter-spacing: .08em !important; text-transform: uppercase; border-top: 2px solid #111 !important; padding-top: 10px !important; color: #111 !important; }
+  .mpc--embed .market-pulse__story > h3 { font-family: var(--sans) !important; font-weight: 700 !important; font-size: .74rem !important; letter-spacing: .08em !important; text-transform: uppercase; border-top: 2px solid #c9ced2 !important; padding-top: 10px !important; color: #111 !important; }
   .mpc--embed .market-pulse__story > p { font-family: var(--sans) !important; font-size: .88rem !important; line-height: 1.55 !important; color: #222 !important; }
   .mpc--embed .mpc__more { font-family: var(--sans) !important; font-style: normal !important; background: #111 !important; letter-spacing: .02em; }
   /* pulse-bbg-v2: no newspaper feel anywhere in this section */
   .mpc--embed .mpc-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding-bottom: 10px; margin-bottom: 18px; border-bottom: 2px solid #111; font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
   .mpc--embed .mpc-top-t { font-size: 1.35rem; font-weight: 700; letter-spacing: -.01em; color: #111; }
   .mpc--embed .mpc-top-m { font: .7rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #6b7177; text-transform: uppercase; letter-spacing: .04em; }
-  .mpc--embed .market-pulse > .market-pulse__read { font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif !important; background: #f6f7f8 !important; border-top: 2px solid #111 !important; color: #111 !important; }
+  .mpc--embed .market-pulse > .market-pulse__read { font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif !important; background: #f6f7f8 !important; border-top: 2px solid #c9ced2 !important; color: #111 !important; }
   .mpc--embed .market-pulse__read [data-pulse-left] span { font-family: inherit !important; }
   .mpc--embed .market-pulse__eyebrow { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif !important; color: #6b7177 !important; }
   .mpc--embed .market-pulse__read h3 { font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif !important; font-weight: 700 !important; letter-spacing: -.02em !important; line-height: 1.12 !important; color: #111 !important; font-size: clamp(1.5rem, 2.3vw, 2rem) !important; }
@@ -398,7 +498,7 @@ const TIPS: Record<string, string> = {
   html body .mp-q.mp-q { position: relative; display: inline-grid !important; place-items: center; width: 14px; height: 14px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font: 700 9px/1 system-ui, sans-serif !important; font-style: normal !important; letter-spacing: 0 !important; text-transform: none !important; vertical-align: 1px; cursor: help; opacity: .7; }
   html body .mp-q.mp-q:hover, html body .mp-q.mp-q:focus { opacity: 1; outline: none; }
   html body .mp-q.mp-q::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 9px); left: 50%; transform: translate(-50%, 4px); width: 250px; padding: 10px 12px; background: #111; color: #fff; font: 400 12.5px/1.45 system-ui, sans-serif; letter-spacing: 0; text-transform: none; text-align: left; white-space: normal; opacity: 0; pointer-events: none; transition: opacity .15s ease, transform .15s ease; z-index: 30; box-shadow: 0 8px 22px rgba(0,0,0,.18); }
-  html body .mp-q.mp-q::before { content: ""; position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); border: 6px solid transparent; border-top-color: #111; border-bottom: 0; opacity: 0; transition: opacity .15s ease; z-index: 30; }
+  html body .mp-q.mp-q::before { content: ""; position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); border: 6px solid transparent; border-top-color: #c9ced2; border-bottom: 0; opacity: 0; transition: opacity .15s ease; z-index: 30; }
   html body .mp-q.mp-q:hover::after, html body .mp-q.mp-q:focus::after { opacity: 1; transform: translate(-50%, 0); }
   html body .mp-q.mp-q:hover::before, html body .mp-q.mp-q:focus::before { opacity: 1; }
   @media (max-width: 640px) { html body .mp-q.mp-q::after { width: 210px; left: auto; right: -10px; transform: translateY(4px); } html body .mp-q.mp-q:hover::after, html body .mp-q.mp-q:focus::after { transform: none; } }

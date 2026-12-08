@@ -33,8 +33,11 @@ export async function getMarketPulse(supabase: any, cityInput: string) {
   const percentChange = (a: number, b: number) => (a > 0 && b > 0 ? ((a - b) / b) * 100 : null);
   const latestMonth: any = monthlyHistory.at(-1);
   const rollingWindowMonths = 3;
-  const recentRollingMonths = monthlyHistory.slice(-rollingWindowMonths);
-  const priorYearRollingMonths = monthlyHistory.slice(-(rollingWindowMonths + 12), -12);
+  /* prelim-exclude-v1: last calendar month is still being reported (sales trickle in), so keep it out of the rolling window and y/y comparisons until it's complete */
+  const prelimLatest = (() => { const m = String(latestMonth?.month || "").slice(0, 10); const d = new Date(); return m === new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 10); })();
+  const rollingBase = prelimLatest && monthlyHistory.length > rollingWindowMonths + 12 ? monthlyHistory.slice(0, -1) : monthlyHistory;
+  const recentRollingMonths = rollingBase.slice(-rollingWindowMonths);
+  const priorYearRollingMonths = rollingBase.slice(-(rollingWindowMonths + 12), -12);
   const marketPulseAverage = (values: number[]) => {
     const usable = values.filter((v) => Number.isFinite(v) && v > 0);
     return usable.length === rollingWindowMonths ? usable.reduce((t, v) => t + v, 0) / rollingWindowMonths : null;
@@ -78,11 +81,12 @@ export async function getMarketPulse(supabase: any, cityInput: string) {
     return count && count > 0 ? count : null;
   })();
   const ratioInventory = hasInventoryPulse ? (activeInventoryAverage as number) : liveActiveCount;
-  const latestSalesCount = Number(latestMonth?.sales || 0);
-  const latestIsPrelim = (() => { const m = String(latestMonth?.month || "").slice(0, 10); const d = new Date(); return m === new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 10); })();
-  const useLatestMonth = latestSalesCount >= 40 && !latestIsPrelim;
+  /* ratio-month-v1: pair the live active count with the latest COMPLETE month's sales (not the 3-mo avg, which drags in busier months) */
+  const ratioMonth: any = prelimLatest ? monthlyHistory.at(-2) : latestMonth;
+  const latestSalesCount = Number(ratioMonth?.sales || 0);
+  const useLatestMonth = latestSalesCount >= 40;
   const ratioSales = useLatestMonth ? latestSalesCount : salesRollingAverage;
-  const ratioActive = useLatestMonth && hasInventoryPulse && Number(latestMonth?.activeListings || 0) > 0 ? Number(latestMonth.activeListings) : ratioInventory;
+  const ratioActive = useLatestMonth && hasInventoryPulse && Number(ratioMonth?.activeListings || 0) > 0 ? Number(ratioMonth.activeListings) : ratioInventory;
   const salesToActive = ratioActive != null && ratioActive > 0 && ratioSales != null && ratioSales > 0 ? (ratioSales / ratioActive) * 100 : null;
   const monthsOfSupply = salesToActive != null ? (ratioActive as number) / (ratioSales as number) : null;
   const priorSalesToActive = priorActiveInventoryAverage != null && priorSalesRollingAverage != null ? (priorSalesRollingAverage / priorActiveInventoryAverage) * 100 : null;
@@ -125,5 +129,6 @@ export async function getMarketPulse(supabase: any, cityInput: string) {
     pulseSupply, pulseSupplyYoY, pulseSupplyLabel, pulseSupplyNoun, salesRollingAverage, salesYoY,
     hasInventoryPulse, activeInventoryAverage, liveActiveCount, activeListingsRollingAverage, daysOnMarketRollingAverage,
     daysOnMarketContext, saleToListRollingAverage, saleToListContext, islandRank, islandList,
+    daysOnMarketYoYChange, saleToListYoYChange, priorMonthsOfSupply: priorSalesToActive != null && priorSalesToActive > 0 ? 100 / priorSalesToActive : null,
   };
 }
