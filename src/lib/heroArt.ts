@@ -82,25 +82,25 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
   // ground-vary-v3: each page also gets its own hill width and height, so lines differ in character, not just position
   const stepMin = 120 + Math.round(rnd() * 140), stepVar = 80 + Math.round(rnd() * 180), amp = 0.55 + rnd() * 0.75;
   const roll = (base: number, hi: number, lo: number) => {
-    const xs: number[] = []; for (let x = -2400; x < 1200; x += stepMin + rnd() * stepVar) xs.push(Math.round(x)); xs.push(1200);
+    const xs: number[] = []; for (let x = -8800; x < 1200; x += stepMin + rnd() * stepVar) xs.push(Math.round(x)); xs.push(1200);
     const ys = xs.map((_, i) => base + (i % 2 ? -(hi * amp + rnd() * 16) : -(lo + rnd() * 8)));
-    let d = `M-2600 ${ys[0]} L${xs[0]} ${ys[0]}`;
+    let d = `M-9000 ${ys[0]} L${xs[0]} ${ys[0]}`;
     for (let i = 1; i < xs.length; i++) { const m = (xs[i] - xs[i - 1]) / 2; d += ` C${xs[i - 1] + m} ${ys[i - 1]} ${xs[i] - m} ${ys[i]} ${xs[i]} ${ys[i]}`; }
     return d;
   };
-  const hills = `<path d="${roll(G - 30, 20, 4)} V${H} H-2600Z" fill="${hillTone}"/>`;
+  const hills = `<path d="${roll(G - 30, 20, 4)} V${H} H-9000Z" fill="${hillTone}"/>`;
   // far-v1 (hero-v2 preview): faint far ridge, distant trees and a few birds across the left so the strip reads as one landscape
   // far-v2: fuller background - soft clouds, a far ridge with tree groves and tiny houses, a closer row of trees on the hills, two small flocks
   const farTone = hsl(h, S(10), 90), farTree = hsl(h, S(12), 81), midTree = hsl(h, S(16), 72);
   const tri = (x: number, y: number, sc: number, fill: string) => `<path d="M${x} ${Math.round(y - 58 * sc)} L${Math.round(x + 18 * sc)} ${y} H${Math.round(x - 18 * sc)}Z" fill="${fill}"/>`;
-  const clouds = Array.from({ length: 4 }, () => { const x = Math.round(-1500 + tr() * 2100), y = Math.round(34 + tr() * 60), w = 40 + Math.round(tr() * 40); return `<g fill="#fff" opacity=".75"><ellipse cx="${x}" cy="${y}" rx="${w}" ry="${Math.round(w * .32)}"/><ellipse cx="${x - Math.round(w * .45)}" cy="${y + 4}" rx="${Math.round(w * .5)}" ry="${Math.round(w * .24)}"/><ellipse cx="${x + Math.round(w * .2)}" cy="${y - Math.round(w * .18)}" rx="${Math.round(w * .45)}" ry="${Math.round(w * .3)}"/></g>`; }).join("");
-  const groves = Array.from({ length: 6 }, () => { const cx = Math.round(-1700 + tr() * 2300), n = 3 + Math.floor(tr() * 4); return Array.from({ length: n }, (_, i) => tri(cx + i * Math.round(9 + tr() * 7), G - 44 - Math.round(tr() * 8), 0.3 + tr() * 0.22, farTree)).join(""); }).join("");
+  const clouds = Array.from({ length: 7 }, () => { const x = Math.round(-3200 + tr() * 3800), y = Math.round(34 + tr() * 60), w = 40 + Math.round(tr() * 40); return `<g fill="#fff" opacity=".75"><ellipse cx="${x}" cy="${y}" rx="${w}" ry="${Math.round(w * .32)}"/><ellipse cx="${x - Math.round(w * .45)}" cy="${y + 4}" rx="${Math.round(w * .5)}" ry="${Math.round(w * .24)}"/><ellipse cx="${x + Math.round(w * .2)}" cy="${y - Math.round(w * .18)}" rx="${Math.round(w * .45)}" ry="${Math.round(w * .3)}"/></g>`; }).join("");
+  const groves = Array.from({ length: 10 }, () => { const cx = Math.round(-3400 + tr() * 4000), n = 3 + Math.floor(tr() * 4); return Array.from({ length: n }, (_, i) => tri(cx + i * Math.round(9 + tr() * 7), G - 44 - Math.round(tr() * 8), 0.3 + tr() * 0.22, farTree)).join(""); }).join("");
   const farHouses = Array.from({ length: 2 }, () => { const x = Math.round(-1300 + tr() * 1700), y = G - 46, w = 18 + Math.round(tr() * 8); return `<path d="M${x} ${y} V${y - w * .55} L${x + w / 2} ${y - w * .95} L${x + w} ${y - w * .55} V${y}Z" fill="${farTree}"/>`; }).join("");
   const flock = (cx: number, cy: number, n: number) => Array.from({ length: n }, (_, i) => { const x = cx + i * 18 + Math.round(tr() * 10), y = cy + Math.round((i % 2 ? 1 : -1) * tr() * 9) + i * 2, w = 5 + Math.round(tr() * 4); return `<path d="M${x - w} ${y - 3} Q${x - w / 2} ${y - 7} ${x} ${y} Q${x + w / 2} ${y - 7} ${x + w} ${y - 3}" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" opacity=".4"/>`; }).join("");
   const birds = flock(Math.round(-1100 + tr() * 500), Math.round(50 + tr() * 30), 4 + Math.floor(tr() * 2)) + flock(Math.round(-350 + tr() * 500), Math.round(70 + tr() * 30), 3);
-  const far = `<g class="far">${clouds}<path d="${roll(G - 62, 26, 6)} V${H} H-2600Z" fill="${farTone}"/>${groves}${farHouses}${birds}</g>`;
-  const midTrees = `<g class="far">${Array.from({ length: 9 }, () => tri(Math.round(-1600 + tr() * 2200), G - 22 - Math.round(tr() * 10), 0.42 + tr() * 0.3, midTree)).join("")}</g>`;
-  const ground = `<path d="${roll(G, 14, 3)} V${H} H-2600Z" fill="${ink}"/>`;
+  const far = `<g class="far">${clouds}<path d="${roll(G - 62, 26, 6)} V${H} H-9000Z" fill="${farTone}"/>${groves}${farHouses}${birds}</g>`;
+  const midTrees = `<g class="far">${Array.from({ length: 15 }, () => tri(Math.round(-3300 + tr() * 3900), G - 22 - Math.round(tr() * 10), 0.42 + tr() * 0.3, midTree)).join("")}</g>`;
+  const ground = `<path d="${roll(G, 14, 3)} V${H} H-9000Z" fill="${ink}"/>`;
   let fg = "";
   switch (kind) {
     case "house":
@@ -143,8 +143,8 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1) {
         `<rect x="1030" y="${G - 150}" width="30" height="120" rx="14" fill="${pale}" stroke="${ink}" stroke-width="2.5"/>` + tree(560, G - 8, 1.2) + tree(620, G - 12, .9) + tree(1150, G - 30, 1.3);
       break;
     case "waterfront":
-      fg = `<rect x="-2600" y="${G - 20}" width="${W + 2600}" height="${H - G + 20}" fill="${mid}"/>` +
-        [0, 1, 2].map((r) => `<path d="M-2400 ${G + r * 16} q30 -8 60 0${" t60 0".repeat(59)}" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
+      fg = `<rect x="-9000" y="${G - 20}" width="${W + 9000}" height="${H - G + 20}" fill="${mid}"/>` +
+        [0, 1, 2].map((r) => `<path d="M-8800 ${G + r * 16} q30 -8 60 0${" t60 0".repeat(166)}" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
         `<path d="M520 ${G - 20} C620 ${G - 70} 820 ${G - 80} 1200 ${G - 70} V${G - 20}Z" fill="${ink}"/>` + house(700, G - 56, 110, deep) + house(860, G - 64, 130, pale) + tree(660, G - 50, 1) + tree(1040, G - 64, 1.2) +
         `<path d="M600 ${G + 22} h90 l-12 14 h-66z" fill="${bg}" stroke="${ink}" stroke-width="2"/><line x1="640" y1="${G + 22}" x2="640" y2="${G - 20}" stroke="${ink}" stroke-width="2.5"/><path d="M642 ${G - 16} L680 ${G + 16} H642Z" fill="${pale}" stroke="${ink}" stroke-width="1.5"/>`;
       break;
