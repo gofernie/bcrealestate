@@ -48,7 +48,7 @@ async function purgeAfterAdminSave(pathname: string, referer: string) {
   try {
     // cache-purge-v2: CRM, CMA, email and session work never changes public pages, so it never purges (it used to fall through to all-pages)
     if (/^\/(admin\/(api\/(people|person-email|cma|session-[a-z-]+)|people|person|intent-sessions|leads|watches|buyers)|api\/(buyers|buyer-detail|shortlists))(\/|$)/.test(pathname) || /\/admin\/(person|people|intent-sessions|leads|watches|buyers)(\/|\?|$)/.test(referer)) return;
-    const m = `${pathname} ${referer}`.match(/\/admin\/sites\/([0-9a-f-]{36})/i);
+    const m = `${pathname} ${referer}`.match(/\/admin\/sites\/([0-9a-f-]{36})/i) || `${pathname} ${referer}`.match(/[?&](?:site_id|siteId)=([0-9a-f-]{36})/i); /* cache-purge-v3: site_id in the URL counts too */
     const tags: string[] = [];
     if (m) {
       const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
