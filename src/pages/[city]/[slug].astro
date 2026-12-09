@@ -114,7 +114,7 @@ const requestHostname = Astro.url.hostname.replace(/\.localhost$/, ".bc.realesta
 const siteHostname =
   requestHostname === "localhost" ||
   requestHostname === "127.0.0.1"
-   ? "bc.realestate"
+   ? (String(Astro.url.searchParams.get("siteDomain") || "").trim().toLowerCase().replace(/^www\./, "") || "bc.realestate") // local-site-preview-v1: ?siteDomain=fernie.homes previews that site locally
     : requestHostname;
 
 const reservedCityRoutes = new Set([
@@ -2814,7 +2814,12 @@ const __thinWords = [page?.intro_copy, page?.neighbourhood_copy, page?.seo_long]
 // search and type pages are only their listings, so fewer than 3 is thin; an area page is a place, so its guide can carry it
 const __thinRobots = !isInternalRootRewrite && listingCount < 3 && (pageKind === "intent" || (pageKind === "area" && __thinWords < 250)) ? "noindex, follow" : "";
 
-const listingPrices = listings
+// stats-no-fractional-v1: fractional / part-year shares are listed as condos but would drag the count and median down;
+// the stat cards leave them out and mention them separately (the listing grid still shows them)
+const __FRACTIONAL_RE = /fraction|quarter[- ]?(share|ownership|interest)|shared ownership|co-?ownership|time ?share|interval ownership/i;
+const __statListings = (listings || []).filter((l: any) => !__FRACTIONAL_RE.test(String(l.description || "")));
+const __fracCount = (listings || []).length - __statListings.length;
+const listingPrices = __statListings
   .map((listing) => Number(listing.price || 0))
   .filter((price) => price > 0)
   .sort((a, b) => a - b);
@@ -2825,7 +2830,7 @@ const typePageMedianPrice = listingPrices.length
 
 const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
 
-const typePageNewThisWeek = listings.filter((listing) => {
+const typePageNewThisWeek = __statListings.filter((listing: any) => {
   const listedTime = new Date(listing.listed_at || "").getTime();
   return Number.isFinite(listedTime) && listedTime >= sevenDaysAgo;
 }).length;
@@ -2841,7 +2846,7 @@ try {
   const { data: factRows } = await fq.range(0, 4999); /* facts-lot-filter-v1: respect ?minLotSqft= in filter counts */ const factMinLot = Number(filterMinLotSqft || 0); /* facts-lot-filter-v2: include intent page min_lot_sqft */ const factLotOk = (r: any) => !factMinLot || Number(r.lot_size_sqft || 0) >= factMinLot; /* facts-lot-filter-v3: sqft only, matches listing query */
   /* facts-dedupe-v1 */ filterFacts = (() => { const seen = new Set(); return (factRows || []).filter((r: any) => effectivePropertyType !== "land" || looksLikeLandRow(r)).filter((r: any) => /* polygon-facts-v2 */ !navPolygonRings.length || insidePolygon(r, navPolygonRings)).filter(factLotOk).filter((r: any) => { /* facts-land-check-v2 */ if (!(useHomepageListingPipeline && effectivePropertyType === "house") || String(r.normalized_type || "") !== "house") return true; const ad = String(r.address || ""); const t = (ad + " " + (r.property_type || "") + " " + (r.description || "")).toLowerCase(); return !(/^\s*(lot|lt)\b/i.test(ad) || /\b(vacant land|bare land|building lot|residential lot|development lot|land only|lot for sale)\b/i.test(t) || /\b(vacant|bare|building|residential|serviced)\s+lot\b/i.test(t)); }).filter((r: any) => { const k = String(r.mls_number || "").trim().toUpperCase() || (String(r.address || "").toLowerCase().replace(/[^a-z0-9]/g, "") + "|" + (Number(r.price) || 0)); if (!k || k === "|0") return true; if (seen.has(k)) return false; seen.add(k); return true; }); })().map((r: any) => [Number(r.price) || 0, Number(r.beds) || 0, Number(r.baths) || 0, String(r.normalized_type || ""), String(r.normalized_area || "").toLowerCase().replace(/-/g, " ").trim()]);
 } catch (e) { filterFacts = []; }/* type-dom-freshness-v1 */
-const typePageDomValues = listings
+const typePageDomValues = __statListings
   .map((listing: any) => { const t = new Date(listing.listed_at || "").getTime(); return Number.isFinite(t) ? Math.max(0, Math.round((Date.now() - t) / 86400000)) : null; })
   .filter((d: any) => d != null)
   .sort((a: any, b: any) => a - b);
@@ -10108,9 +10113,9 @@ grid-template-columns: 30px minmax(0, 1fr);
 </span>
 
         <div>
-          <strong>{listings.length}</strong>
+          <strong>{__statListings.length}</strong>
       <span>{typePageLabel} for sale</span>
-          <small>Active MLS listings</small>
+          <small>{__fracCount ? `Plus ${__fracCount} fractional share${__fracCount === 1 ? "" : "s"}` : "Active MLS listings"}</small>
         </div>
       </article>
 
@@ -10261,9 +10266,9 @@ grid-template-columns: 30px minmax(0, 1fr);
   </svg>
 </span>
             <div>
-              <strong>{listings.length}</strong>
+              <strong>{__statListings.length}</strong>
               <span>{typePageLabel} for sale</span>
-              <small>Active on the MLS</small>
+              <small>{__fracCount ? `Plus ${__fracCount} fractional share${__fracCount === 1 ? "" : "s"}` : "Active on the MLS"}</small>
             </div>
           </article>
 
@@ -13277,7 +13282,7 @@ function __rawAddr5(v) {
 <style is:global>html body section.intent-guide.intent-guide--bare { border: 0 !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; } html body section.intent-guide--bare > .intent-guide-label, html body section.intent-guide--bare > h2, html body section.intent-guide--bare > .intent-guide-divider { display: none !important; }</style>
 <section class:list={["intent-guide", { "intent-guide--bare": !hybridGuide && !showGuideCopy() }]} id="guide" style="scroll-margin-top:96px;">
  <div class="intent-guide-label">
-  Area Guide
+  {pageKind === "area" ? "Area Guide" : "Buyer's guide"}
 </div>
 
   {hybridGuide ? (
