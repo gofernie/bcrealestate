@@ -35,7 +35,7 @@ const DEMO_FEEDBACK_WIDGET = `
 @keyframes lfb-dotc{0%,100%{background-color:#ff7ad9}12%{background-color:#ff9a8b}25%{background-color:#fbbf24}37%{background-color:#facc15}50%{background-color:#a3e635}62%{background-color:#34d399}75%{background-color:#22d3ee}87%{background-color:#60a5fa}}
 #lfb-btn.live{background:#16a34a;box-shadow:0 4px 16px rgba(22,163,74,.45);animation:lfb-swap 14s linear 1.4s infinite}
 #lfb-btn.live:hover{background:#12873d}
-#lfb-btn.live.lfb-hop{animation:lfb-wiggle 1.1s ease-in-out .2s 1,lfb-glowg 1.1s ease-out .2s 1,lfb-swap 14s linear 1.4s infinite}
+#lfb-btn.live.lfb-hop{animation:lfb-wiggle 1.1s ease-in-out .2s 1,lfb-glowg 1.1s ease-out .2s 1,lfb-swap 14s linear 1.4s infinite}#lfb-btn.live.lfb-calm,#lfb-btn.live.lfb-hop.lfb-calm{animation:lfb-swap 14s linear 1.4s infinite}#lfb-btn.lfb-hop.lfb-calm:not(.live){animation:none}
 @keyframes lfb-swap{0%,100%{background-color:#16a34a}12%{background-color:#0d9488}25%{background-color:#2563eb}37%{background-color:#4f46e5}50%{background-color:#9333ea}62%{background-color:#db2777}75%{background-color:#dc2626}87%{background-color:#ea580c}}
 @keyframes lfb-dot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(1.35)}}
 @keyframes lfb-glowg{0%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,.6)}70%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 16px rgba(22,163,74,0)}100%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,0)}}
@@ -122,7 +122,8 @@ const DEMO_FEEDBACK_WIDGET = `
 (function(){
   var b=document.getElementById("lfb-btn"),cp=document.getElementById("lfc-panel"),box=document.getElementById("lfc-msgs"),inp=document.getElementById("lfc-in"),fp=document.getElementById("lfb-panel");
   if(!b||!cp)return;
-  var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("lfc_vid",vid);}}catch(_){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);}
+  (function(){var tries=0;function setup(){var b=document.getElementById("lfb-btn");if(!b){if(tries++<20)setTimeout(setup,500);return;}var n=0;try{n=Number(localStorage.getItem("lfb_wobbles")||0);}catch(_){}if(n>=2)b.classList.add("lfb-calm");b.addEventListener("animationend",function(e){if(e.animationName!=="lfb-wiggle")return;n++;try{localStorage.setItem("lfb_wobbles",String(n));}catch(_){}if(n>=2)b.classList.add("lfb-calm");});}setup();})(); /* chat-wobble-twice-v1: two wobbles per visitor, then colour drift only */
+var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("lfc_vid",vid);}}catch(_){vid=Math.random().toString(36).slice(2)+Date.now().toString(36);}
   var PUB=!!window.__lfbPublic,who=PUB?"us":"Chris",botWho="us";
   var msgs=[],live=false,wasLive=false,tipT=null,timer=null,seen=0,typing=false,chrisTyping=false;try{seen=Number(localStorage.getItem("lfc_seen")||0);}catch(_){}
   var esc=function(t){return String(t).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});};
