@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
+import { purgeCache } from "@netlify/functions"; // boundary-purge-v1
 
 export const prerender = false;
 
@@ -132,6 +133,18 @@ const {
       headers: { "Content-Type": "application/json" },
     });
   }
+
+  // boundary-purge-v1: area and Areas pages are cached at the CDN for hours, so clear this city right away (same tags as the hero purge)
+  try {
+    if (!import.meta.env.DEV) {
+      const c = String(city || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      const { data: dr } = await supabase.from("sites").select("domain").eq("id", site_id).maybeSingle();
+      const d = String(dr?.domain || "").trim().toLowerCase().replace(/^www\./, "");
+      const host = d && d !== "bc.realestate" ? ["host-" + d.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")] : [];
+      const tags = [...(c ? ["city-" + c] : []), ...(c === "victoria" ? ["city-greater-victoria"] : []), ...host];
+      if (tags.length) await purgeCache({ tags });
+    }
+  } catch (e) { console.error("boundary cache purge failed", e); }
 
   return new Response(JSON.stringify({ ok: true }), {
     headers: { "Content-Type": "application/json" },
