@@ -2,6 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 import Layout from "../../layouts/Layout.astro";
 import SiteNav from "../../components/SiteNav.astro";
+import PageBanner from "../../components/PageBanner.astro"; // areas-banner-v1
 import { getSite } from "../../lib/getSite";
 import { getNavIntentPages } from "../../lib/getNavIntentPages";
 
@@ -111,7 +112,7 @@ const isNanaimoMobilesSite =
 
 let listingQuery = supabase
   .from("listing_rows")
-  .select("lat, lng")
+  .select("lat, lng, price")
   .in("normalized_city", cityDatabaseKeys)
   .eq("status", "A");
 
@@ -254,6 +255,11 @@ const areaCountMap = areaRows.reduce((result, row) => {
   return result;
 }, {});
 
+// areas-polish-v1: median asking price per area and for the whole city
+const medianOf = (values) => { const v = values.map(Number).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b); if (!v.length) return 0; const m = Math.floor(v.length / 2); return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+const shortMoney = (n) => { if (!n) return ""; if (n >= 1e6) return "$" + String(Number((n / 1e6).toFixed(n >= 1e7 ? 1 : 2))) + "M"; return "$" + Math.round(n / 1e3) + "K"; };
+const cityMedian = medianOf((scopedListings || []).map((l) => l.price));
+const areaMedianMap = areaRows.reduce((result, row) => { const slug = areaToSlug(row.area_slug || row.area_name); result[slug] = medianOf((scopedListings || []).filter((l) => polygonContainsPoint(row.polygon_geojson, Number(l.lat), Number(l.lng))).map((l) => l.price)); return result; }, {});
 const areas = areaRows
   .map((row) => {
     const slug = areaToSlug(row.area_slug || row.area_name);
@@ -261,6 +267,7 @@ const areas = areaRows
     return {
       name: titleCase(row.area_name || row.area_slug),
       slug,
+      median: Number(areaMedianMap[slug] || 0),
       count: Number(areaCountMap[slug] || 0),
       description: String(row.short_description || "").trim(),
       image: String(row.hero_image_url || "").trim(),
@@ -273,6 +280,20 @@ const areas = areaRows
       a.name.localeCompare(b.name)
   );
 
+// areas-intro-v1: a short data-written intro under the banner title, from the live counts and medians
+const areasIntro = (() => {
+  const priced = areas.filter((a) => a.count >= 3 && a.median > 0);
+  const top = areas[0];
+  const parts = [];
+  if (scopedListings && scopedListings.length && areas.length) parts.push(cityLabel + " has " + scopedListings.length.toLocaleString() + " homes for sale across " + areas.length + " neighbourhoods" + (cityMedian ? ", with a median asking price around " + shortMoney(cityMedian) : "") + ".");
+  if (top && top.count) parts.push(top.name.replace(/\s+neighbourhood$/i, "") + " has the most choice right now, with " + top.count + " listings" + (top.median ? " at a median of " + shortMoney(top.median) : "") + ".");
+  if (priced.length >= 3) {
+    const lo = [...priced].sort((a, b) => a.median - b.median)[0], hi = [...priced].sort((a, b) => b.median - a.median)[0];
+    if (lo.slug !== hi.slug) parts.push(lo.name.replace(/\s+neighbourhood$/i, "") + " is the most affordable at around " + shortMoney(lo.median) + ", while " + hi.name.replace(/\s+neighbourhood$/i, "") + " runs highest at " + shortMoney(hi.median) + ".");
+  }
+  parts.push("Pick an area on the map to see its homes, prices and local guide.");
+  return parts.join(" ");
+})();
 const areaMapBoundaries = areaRows
   .map((row) => {
     const slug = areaToSlug(row.area_slug || row.area_name);
@@ -573,14 +594,9 @@ if ([...Astro.url.searchParams.keys()].length === 0) {
     )}
 />
 
-  <div class="areas-page">
-    <header class="areas-intro">
-      <div><h1>Explore {cityLabel}</h1><p>Find a neighbourhood that fits.</p></div>
-      <div class="areas-totals">
-        <div><strong>{scopedListings.length.toLocaleString()}</strong><span>Active listings</span></div>
-        <div><strong>{areas.length}</strong><span>Neighbourhoods</span></div>
-      </div>
-    </header>
+  <PageBanner accent={site?.accent_color} kind="area" place={city} eyebrow={`${cityLabel} neighbourhoods`} title={`Explore ${cityLabel}`} intro={areasIntro || "Find a neighbourhood that fits."} seed={cityLabel.length} stats={[{ value: scopedListings.length.toLocaleString(), label: "Active listings", note: "On the MLS" }, { value: areas.length, label: "Neighbourhoods", note: "With listings" }, ...(cityMedian ? [{ value: shortMoney(cityMedian), label: "Median asking", note: "Across all areas" }] : []), ...(areas.length ? [(() => { const top = [...areas].sort((a, b) => b.count - a.count)[0]; return { value: top.name.replace(/\s+neighbourhood$/i, ""), label: "Most listings", note: `${top.count.toLocaleString()} for sale` }; })()] : [])]} />
+
+  <div class="areas-page areas-page--banner">
     <main>
       <div class="areas-explorer">
         <div class="areas-map-resizer">
@@ -599,7 +615,7 @@ if ([...Astro.url.searchParams.keys()].length === 0) {
             {areas.map((area) => (
               <a class="areas-row" href={`/${city}/${area.slug}`} data-area-slug={area.slug} data-area-name={area.name} data-area-count={area.count}>
                 <span class="areas-row-accent" aria-hidden="true"></span>
-                <span class="areas-row-copy"><strong>{area.name.replace(/\s+neighbourhood$/i, "")}</strong><span>{area.count.toLocaleString()} {area.count === 1 ? "listing" : "listings"}</span></span>
+                <span class="areas-row-copy"><strong>{area.name.replace(/\s+neighbourhood$/i, "")}</strong><span>{area.count.toLocaleString()} {area.count === 1 ? "listing" : "listings"}{area.median ? ` · median ${shortMoney(area.median)}` : ""}</span><i class="areas-row-bar" style={`--w:${Math.max(areas[0]?.count ? area.count / Math.max(...areas.map((a) => a.count)) : 0, area.count ? .04 : 0).toFixed(3)}`} aria-hidden="true"></i></span>
                 <span class="areas-row-arrow" aria-hidden="true">›</span>
               </a>
             ))}
@@ -1207,4 +1223,42 @@ if ([...Astro.url.searchParams.keys()].length === 0) {
   html:has(.areas-page) .site-subnav {
     display: none !important;
   }
+</style><style is:global>
+  /* areas-data-style-v1: same quiet data style as the home page market section (sans bold titles, mono labels, square ruled panels) */
+  html body .areas-page { --dk: var(--areas-ink, #111); --dk2: var(--areas-muted, #6b7177); --dline: var(--areas-line, #e3e3e3); --dtop: color-mix(in srgb, var(--areas-ink, #111) 22%, transparent); --dsans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; --dmono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-family: var(--dsans); }
+  html body .areas-page .areas-intro h1 { font: 700 clamp(2rem,3.6vw,3.2rem)/1.05 var(--dsans) !important; letter-spacing: -.035em !important; color: var(--dk) !important; }
+  html body .areas-page .areas-intro p { font-family: var(--dsans) !important; color: var(--dk2) !important; }
+  html body .areas-page .areas-totals strong { font: 700 2.2rem/1 var(--dsans) !important; letter-spacing: -.03em; }
+  html body .areas-page .areas-totals span { font: 600 .7rem/1.3 var(--dmono) !important; letter-spacing: .08em; text-transform: uppercase; color: var(--dk2) !important; }
+  html body .areas-page .areas-overview-map__canvas { border-radius: 0 !important; border: 1px solid var(--dline) !important; border-top: 2px solid var(--dtop) !important; }
+  html body .areas-page .areas-map-hint { border-radius: 0 !important; box-shadow: none !important; border: 1px solid var(--dline); font: 600 .7rem/1 var(--dmono) !important; letter-spacing: .08em; text-transform: uppercase; color: #111 !important; }
+  html body .areas-page .areas-directory { border-radius: 0 !important; border: 1px solid var(--dline) !important; border-top: 2px solid var(--dtop) !important; box-shadow: none !important; }
+  html body .areas-page .areas-directory-head { margin: 0 20px; padding: 20px 0 14px !important; border-bottom: 1px solid var(--dk) !important; }
+  html body .areas-page .areas-directory-head h2 { font: 700 1.3rem/1.15 var(--dsans) !important; letter-spacing: -.02em !important; color: var(--dk) !important; }
+  html body .areas-page .areas-directory-head select { font: 600 .68rem/1 var(--dmono) !important; letter-spacing: .08em; text-transform: uppercase; color: var(--dk2) !important; }
+  html body .areas-page .areas-row { min-height: 0 !important; padding: 15px 20px !important; gap: 14px !important; }
+  html body .areas-page .areas-row-accent { width: 4px !important; min-height: 30px !important; border-radius: 0 !important; }
+  html body .areas-page .areas-row-copy { gap: 4px !important; }
+  html body .areas-page .areas-row-copy strong { font: 700 1.05rem/1.2 var(--dsans) !important; letter-spacing: -.01em; color: var(--dk); }
+  html body .areas-page .areas-row-copy > span { font: 600 .68rem/1.3 var(--dmono) !important; letter-spacing: .06em; text-transform: uppercase; color: var(--dk2) !important; }
+  html body .areas-page .areas-row-arrow { font-size: 1.3rem !important; color: var(--dk2) !important; }
+  html body .areas-page .areas-directory-note, html body .areas-page .areas-empty { font: .7rem/1.5 var(--dmono) !important; color: var(--dk2) !important; }
+  html body .areas-page .areas-browse-all { border-radius: 0 !important; background: var(--areas-surface, #fff) !important; border: 1px solid var(--dline); border-top: 2px solid var(--dtop); }
+  html body .areas-page .areas-browse-all h2 { font: 700 clamp(1.15rem,1.8vw,1.5rem)/1.2 var(--dsans) !important; letter-spacing: -.02em !important; }
+  html body .areas-page .areas-browse-all a { border-radius: 0 !important; background: var(--dk) !important; color: var(--areas-surface, #fff) !important; border-color: var(--dk) !important; font: 600 .9rem/1 var(--dsans) !important; }
+  html body .areas-page .areas-resize-button { border-radius: 0 !important; font-family: var(--dmono) !important; }
+  html body .areas-page .areas-overview-map__canvas .leaflet-tooltip { background: #111 !important; color: #fff !important; border-radius: 3px !important; box-shadow: none !important; font: 600 .76rem/1.3 var(--dsans) !important; }
+  html body .areas-page .areas-overview-map__canvas .leaflet-tooltip::before { display: none; }
+  html body .areas-page .leaflet-bar, html body .areas-page .leaflet-bar a { border-radius: 0 !important; }
+  @media (max-width:600px) { html body .areas-page .areas-totals strong { font: 700 .95rem/1.3 var(--dsans) !important; } html body .areas-page .areas-directory-head { margin: 0 16px; } html body .areas-page .areas-row { padding: 14px 16px !important; } }
+  /* areas-banner-v1: the banner replaces the old text header, so the body starts right under it */
+  html body .areas-page.areas-page--banner { padding-top: 8px !important; }
+  @media (max-width:600px) { html body .areas-page.areas-page--banner { padding-top: 12px !important; } }
+  /* areas-polish-v1: share-of-listings bar under each area, like the home page Explore by area list */
+  html body .areas-page .areas-row-copy { position: relative; padding-bottom: 10px; }
+  html body .areas-page .areas-row-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(100% * var(--w, 0)); background: var(--area-colour, var(--accent, #2f6f73)); opacity: .45; transition: opacity .2s, width .6s ease; }
+  html body .areas-page .areas-row:hover .areas-row-bar, html body .areas-page .areas-row.is-highlighted .areas-row-bar { opacity: 1; }
+  html body .areas-page .areas-row:hover, html body .areas-page .areas-row.is-highlighted { background: color-mix(in srgb, var(--area-colour, var(--accent)) 8%, var(--areas-surface, #fff)) !important; }
+  html body .areas-page .areas-explorer { gap: 20px !important; }
+  html body .areas-page .areas-browse-all { margin-top: 20px !important; }
 </style>
