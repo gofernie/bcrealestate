@@ -42,7 +42,7 @@ for (const s of targets) {
     const { error: e } = await q; if (e) console.error('  guides FAILED:', e.message);
   }
   for (const p of otherPages) { const { error: e } = await sb.from('intent_pages').update({ is_published: false, featured_rank: null }).eq('id', p.id); if (e) console.error('  unpublish FAILED', p.slug, e.message); }
-  for (const p of typePages) { const { error: e } = await sb.from('intent_pages').update({ intro_copy: null, neighbourhood_copy: null, buyer_guide_copy: null }).eq('id', p.id); if (e) console.error('  clear FAILED', p.slug, e.message); }
+  for (const p of typePages) { const { error: e } = await sb.from('intent_pages').update({ intro_copy: null, neighbourhood_copy: null, buyer_guide_copy: null, seo_intro: null, seo_body: null, seo_long: null, market_commentary: null }).eq('id', p.id); if (e) console.error('  clear FAILED', p.slug, e.message); }
   // clear this demo site's cached pages on production (needs the cache-purge-v1 endpoint, deployed)
   const tag = 'host-' + String(s.domain).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   const pr = await fetch('https://bc.realestate/api/purge-cache', { method: 'POST', headers: { 'content-type': 'application/json', 'x-purge-token': purgeToken }, body: JSON.stringify({ tags: [tag] }) }).catch(() => null);

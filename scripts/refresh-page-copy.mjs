@@ -40,7 +40,10 @@ function matches(p, r) {
 export async function refreshPageCopy({ sb, write = false }) {
   const { data: pages, error } = await sb.from('intent_pages')
     .select('id,city,slug,neighbourhood_copy,property_type,price_min,price_max,min_lot_sqft,requires_waterfront,waterfront_type,view_type,requires_suite,requires_shop,primary_on_main,three_plus_beds_same_floor,four_plus_beds_same_floor,min_year,beds_min,area')
-    .eq('is_published', true).not('neighbourhood_copy', 'is', null).limit(5000);
+    .eq('is_published', true).not('neighbourhood_copy', 'is', null)
+    // portal-only-v1: only bc.realestate's generated pages; agent sites' copy is the agent's and is never edited by a job
+    .in('site_id', ((await sb.from('sites').select('id').eq('domain', 'bc.realestate')).data || []).map((s) => s.id))
+    .limit(5000);
   if (error) throw error;
   const rows = [];
   for (let i = 0; ; i += 1000) {

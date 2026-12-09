@@ -73,7 +73,12 @@ export async function generateTypeCopy(city: string, opts: { dry?: boolean; forc
     .from("market_monthly_stats")
     .select("month_start, sales, active_listings, median_single_family_sold_price, median_days_on_market")
     .eq("city", city).order("month_start", { ascending: false }).limit(3);
-  const { data: pages, error: pErr } = await supabase.from("intent_pages").select("id, slug, seo_intro").eq("city", city).in("slug", Object.keys(TYPE_PAGES).flatMap((k) => [k, `${city}-${k}`]));
+  // portal-only-v1: only bc.realestate's own type pages get generated copy. Agent sites write theirs from the agent's answers
+  // (site setup / area copy), and must never be overwritten by this job.
+  const { data: portalSites } = await supabase.from("sites").select("id").eq("domain", "bc.realestate");
+  const portalIds = (portalSites || []).map((s: any) => s.id);
+  if (!portalIds.length) return { city, saved: 0 } as any;
+  const { data: pages, error: pErr } = await supabase.from("intent_pages").select("id, slug, seo_intro").eq("city", city).in("site_id", portalIds).in("slug", Object.keys(TYPE_PAGES).flatMap((k) => [k, `${city}-${k}`]));
   if (pErr) throw pErr;
 
   let saved = 0;
