@@ -37,22 +37,21 @@ if (Astro.request.method === "POST") {
     const slug = `${aSlug}-homes`;
     const row: any = {
       hero_heading: `Homes for Sale in | ${name}`, nav_label: name, area: name.toLowerCase(), polygon_geojson: bd.polygon_geojson || null,
-      lifestyle_angle: clean(fd.get(`card_${aSlug}`)), intro_copy: clean(fd.get(`intro_${aSlug}`)) || clean(fd.get(`card_${aSlug}`)), seo_long: clean(fd.get(`copy_${aSlug}`)), seo_heading: `Living in ${name}`, // setup-copy-v2: card line, page intro and page copy each have their own field
+      intro_copy: clean(fd.get(`intro_${aSlug}`)), seo_long: clean(fd.get(`copy_${aSlug}`)), seo_heading: `Living in ${name}`, // setup-copy-v3: the intro is also the home-page card (after the live numbers); lifestyle_angle is the page kind, never copy
       seo_title: `${name} Homes for Sale | ${cityName} BC`, meta_description: clean(fd.get(`intro_${aSlug}`)) || clean(fd.get(`card_${aSlug}`)),
       is_published: true, featured_rank: i + 1,
     };
     const ex = (existing || []).find((p: any) => p.slug === slug);
     const { data: saved, error } = ex ? await supabase.from("intent_pages").update(row).eq("id", ex.id).select("id").single()
-      : await supabase.from("intent_pages").insert({ ...row, site_id: s.id, city: pageCity, slug }).select("id").single();
+      : await supabase.from("intent_pages").insert({ ...row, lifestyle_angle: "polygon", site_id: s.id, city: pageCity, slug }).select("id").single();
     if (error) errors.push(`${name}: ${error.message}`); else keepIds.add(saved.id);
   }
   // types: featured 4-8, created from the bc.realestate page of the same slug when the site doesn't have one
   const { data: portal } = await supabase.from("sites").select("id").eq("domain", "bc.realestate").in("city", keys).limit(1);
   const { data: invRows } = await supabase.from("listing_rows").select("normalized_type,price,description").in("normalized_city", keys).eq("status", "A");
   for (const [i, t] of SETUP_TYPES.entries()) {
-    const card = clean(fd.get(`type_${t.slug}`)); // live-type-stat-v1: no take = no text; the card's live numbers show either way
     const tIntro = clean(fd.get(`tintro_${t.slug}`)), tCopy = clean(fd.get(`tcopy_${t.slug}`));
-    const row: any = { lifestyle_angle: card, intro_copy: tIntro || card, seo_long: tCopy, ...(tCopy ? { seo_heading: `${t.label} in ${cityName}`, seo_intro: null, seo_body: null, market_commentary: null } : {}), // own copy replaces the old generated guide paragraphs is_published: true, featured_rank: 4 + i };
+    const row: any = { intro_copy: tIntro, seo_long: tCopy, ...(tCopy ? { seo_heading: `${t.label} in ${cityName}`, seo_intro: null, seo_body: null, market_commentary: null } : {}), is_published: true, featured_rank: 4 + i }; // own copy replaces the old generated guide paragraphs
     // short-slug-v1: "condos" is the main page; an old "fernie-condos" twin hands over its menu spot and then 301s to it
     const ex = (existing || []).find((p: any) => p.slug === t.slug) || (existing || []).find((p: any) => p.slug === `${pageCity}-${t.slug}`);
     const twin = ex && ex.slug === t.slug ? (existing || []).find((p: any) => p.slug === `${pageCity}-${t.slug}`) : null;
@@ -66,6 +65,7 @@ if (Astro.request.method === "POST") {
       const { data: tpl } = portal?.[0]?.id ? await supabase.from("intent_pages").select("*").eq("site_id", portal[0].id).in("slug", [t.slug, `${pageCity}-${t.slug}`]).limit(1) : { data: [] };
       const base: any = tpl?.[0] ? { ...tpl[0] } : { property_type: t.type, hero_heading: `${cityName} ${t.label}`, nav_label: t.label };
       for (const k of ["id", "created_at", "updated_at", "intent_page_features"]) delete base[k];
+      if (!base.lifestyle_angle) base.lifestyle_angle = "category";
       for (const k of ["intro_copy", "neighbourhood_copy", "buyer_guide_copy", "seo_intro", "seo_body", "seo_long", "market_commentary"]) base[k] = null; // never copy the portal's words
       res = await supabase.from("intent_pages").insert({ ...base, ...row, site_id: s.id, city: pageCity, slug: t.slug }).select("id").single();
     }
@@ -85,7 +85,7 @@ const site = await loadSite(siteId);
 const keys = site ? cityKeys(site.city) : [];
 const cityName = site ? titleCase(site.city) : "";
 const { data: areas } = site ? await supabase.from("area_boundaries").select("area_slug,area_name").in("city", keys).order("area_name") : { data: [] };
-const { data: pages } = site ? await supabase.from("intent_pages").select("slug,intro_copy,lifestyle_angle,seo_long,meta_description,featured_rank,is_published").eq("site_id", site.id) : { data: [] };
+const { data: pages } = site ? await supabase.from("intent_pages").select("slug,intro_copy,seo_long,meta_description,featured_rank,is_published").eq("site_id", site.id) : { data: [] };
 const { data: rows } = site ? await supabase.from("listing_rows").select("normalized_type,price,description").in("normalized_city", keys).eq("status", "A") : { data: [] };
 const featured = (pages || []).filter((p: any) => p.is_published && p.featured_rank != null && p.featured_rank <= 3 && /-homes$/.test(p.slug)).sort((a: any, b: any) => a.featured_rank - b.featured_rank);
 const pickedAreas = featured.map((p: any) => p.slug.replace(/-homes$/, "")).filter((s: string) => (areas || []).some((a: any) => a.area_slug === s));
@@ -151,10 +151,7 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
                 <div class="area-block" data-area={a.area_slug} hidden={!pickedAreas.includes(a.area_slug)}>
                   <h2>{a.area_name}</h2>
                   {AREA_QUESTIONS.map(([k, q]) => <div><label>{q}</label><textarea data-q={`${a.area_slug}:${k}`}></textarea></div>)}
-                  <div class="grid2">
-                    <div><label>Card line <span class="hint">· under the area name, about 110 characters</span></label><textarea name={`card_${a.area_slug}`}>{p?.lifestyle_angle || ""}</textarea></div>
-                    <div><label>Page intro <span class="hint">· top of the area's page</span></label><textarea name={`intro_${a.area_slug}`}>{p?.intro_copy || ""}</textarea></div>
-                  </div>
+                  <label>Intro <span class="hint">· top of the area's page, and the start of its home-page card</span></label><textarea name={`intro_${a.area_slug}`}>{p?.intro_copy || ""}</textarea>
                   <label>About living there <span class="hint">· 2 short paragraphs on the area's page</span></label><textarea name={`copy_${a.area_slug}`} style="min-height:120px;">{p?.seo_long || ""}</textarea>
                 </div>); })}
             </div>
@@ -164,11 +161,9 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
                 <div>
                   <label>{t.label}</label>
                   <textarea data-take={t.slug} style="min-height:64px;" placeholder={`Your take: what buyers should know about ${t.plural} in ${cityName}. Write as much as you like.`}></textarea>
-                  <label>Card line <span class="hint">· after today's numbers, e.g. "{dl}" Empty = numbers only.</span></label>
-                  <textarea name={`type_${t.slug}`} style="min-height:52px;">{p?.lifestyle_angle || ""}</textarea>
                   <div class="grid2">
-                    <div><label>Page intro <span class="hint">· top of the {t.label} page</span></label><textarea name={`tintro_${t.slug}`}>{p?.lifestyle_angle ? (p?.intro_copy || "") : ""}</textarea></div>
-                    <div><label>About buying {t.plural} here <span class="hint">· 2 short paragraphs on the page</span></label><textarea name={`tcopy_${t.slug}`} style="min-height:120px;">{p?.lifestyle_angle ? (p?.seo_long || "") : ""}</textarea></div>
+                    <div><label>Intro <span class="hint">· top of the {t.label} page; the home-page card shows today's numbers ("{dl}") then the start of this</span></label><textarea name={`tintro_${t.slug}`}>{/^\d+ (for sale|listings?)\b|^No .* for sale/i.test(String(p?.intro_copy || "")) ? "" : (p?.intro_copy || "")}</textarea></div>
+                    <div><label>About buying {t.plural} here <span class="hint">· 2 short paragraphs on the page</span></label><textarea name={`tcopy_${t.slug}`} style="min-height:120px;">{p?.seo_long || ""}</textarea></div>
                   </div>
                 </div>); })}
             </div>
@@ -204,8 +199,8 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
             var r = await fetch("/admin/api/site-setup-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: site, areas: areas, types: types }) });
             var o = await r.json().catch(function () { return {}; });
             if (!r.ok || !o.draft) { st.textContent = o.error || "Something went wrong. Try again."; return; }
-            Object.keys(o.draft.areas || {}).forEach(function (slug) { var d = o.draft.areas[slug] || {}; [["card", "card_"], ["intro", "intro_"], ["copy", "copy_"]].forEach(function (p) { var el = form.querySelector('[name="' + p[1] + slug + '"]'); if (el && d[p[0]]) el.value = d[p[0]]; }); });
-            Object.keys(o.draft.types || {}).forEach(function (slug) { var d = o.draft.types[slug] || {}; if (typeof d === "string") d = { card: d }; [["card", "type_"], ["intro", "tintro_"], ["copy", "tcopy_"]].forEach(function (p) { var el = form.querySelector('[name="' + p[1] + slug + '"]'); if (el && d[p[0]]) el.value = d[p[0]]; }); });
+            Object.keys(o.draft.areas || {}).forEach(function (slug) { var d = o.draft.areas[slug] || {}; [["intro", "intro_"], ["copy", "copy_"]].forEach(function (p) { var el = form.querySelector('[name="' + p[1] + slug + '"]'); if (el && d[p[0]]) el.value = d[p[0]]; }); });
+            Object.keys(o.draft.types || {}).forEach(function (slug) { var d = o.draft.types[slug] || {}; if (typeof d === "string") d = { card: d }; [["intro", "tintro_"], ["copy", "tcopy_"]].forEach(function (p) { var el = form.querySelector('[name="' + p[1] + slug + '"]'); if (el && d[p[0]]) el.value = d[p[0]]; }); });
             st.textContent = "Drafted. Read each card, fix anything that isn't right, then Save and publish.";
           } catch (e) { st.textContent = "Could not reach the writer. Try again."; }
           finally { btn.disabled = false; }

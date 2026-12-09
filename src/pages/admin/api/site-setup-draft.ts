@@ -29,9 +29,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     const ans = AREA_QUESTIONS.map(([k, q]) => [q, String(a.answers?.[k] || "").trim().slice(0, 1200)]).filter(([, v]) => v);
     return { slug: a.slug, name: bd?.area_name || titleCase(a.slug), ans, notes: [bd?.intro_copy, bd?.neighbourhood_copy].filter(Boolean).join(" ").slice(0, 1500) };
   });
-  const missing = areaBlocks.filter((a: any) => !a.ans.length).map((a: any) => a.name);
-  if (missing.length) return json({ error: `Answer at least one question for ${missing.join(", ")}. Your answers are what make the cards original.` }, 400);
+  // write-only-answered-v1: areas and types with no answers are left alone (they keep what's already saved)
+  const answeredAreas = areaBlocks.filter((a: any) => a.ans.length);
   const takes = SETUP_TYPES.map((t) => [t, String(b.types?.[t.slug] || "").trim().slice(0, 2000)] as const).filter(([, v]) => v);
+  if (!answeredAreas.length && !takes.length) return json({ error: "Nothing to write yet: answer the questions for an area, or add your take on a home type." }, 400);
 
   const voice = isPortal
     ? "Neutral, factual third-person voice for a real estate data portal. No first person, no opinions presented as the writer's own."
@@ -41,10 +42,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     `FACTS: use only facts in the person's answers and the area notes. Add no names, distances, prices, statistics or claims that aren't there. No numbers that go out of date.`,
     `ORIGINALITY: the area notes are published elsewhere; do not reuse their wording. Build each card from the person's answers.`,
     `STYLE: plain, specific Canadian English; no hype words (nestled, boasts, vibrant, gem, haven, paradise, stunning); no em dashes.`,
-    `For each AREA write: "card" (one sentence, at most 110 characters, shown under the area name on the homepage), "intro" (2-3 sentences, about 40-60 words, for the top of that area's page), "copy" (2 short paragraphs separated by a blank line about living there and who it suits).`,
-    takes.length ? `For each HOME TYPE listed, use everything in the person's take: "card" (one sentence, at most 110 characters, for the homepage card; today's count and median are shown before it, so don't repeat numbers), "intro" (2-3 sentences, about 40-60 words, for the top of that type's page: where they are and who they suit), "copy" (2 short paragraphs separated by a blank line: what buying that type here is like, where they are, who they suit). Keep every point the person made.` : "",
-    `Return only JSON: {"areas": {"<area slug>": {"card": "", "intro": "", "copy": ""}}, "types": {"<type slug>": {"card": "", "intro": "", "copy": ""}}}`,
-    `AREAS:\n` + areaBlocks.map((a: any) => `- ${a.name} (slug: ${a.slug})\n` + a.ans.map(([q, v]: any) => `  Q: ${q}\n  A: ${v}`).join("\n") + (a.notes ? `\n  Area notes (facts only, don't copy wording): ${a.notes}` : "")).join("\n"),
+    `VOICE MATTERS MOST: the person's own words are the point. Keep their phrasing, opinions and asides wherever they read well (e.g. "I can see why someone would choose to live there full time"), fixing only spelling, grammar and flow. Do not flatten their take into generic marketing copy. ${isPortal ? "" : "First person is welcome where it's theirs."}`,
+    `For each AREA write: "intro" (3-4 sentences, about 50-80 words, in the person's own voice; it tops the area's page and its first sentence or two also show on the home-page card, so lead with the best line), "copy" (2 short paragraphs separated by a blank line about living there and who it suits).`,
+    takes.length ? `For each HOME TYPE listed, use everything in the person's take: "intro" (3-4 sentences, about 50-80 words, in the person's own voice: their main point, where they are, who they suit; it tops the page and its start shows on the home-page card after today's numbers, so lead with the best line and no numbers), "copy" (2 short paragraphs separated by a blank line: what buying that type here is like, where they are, who they suit). Keep every point the person made.` : "",
+    `Return only JSON: {"areas": {"<area slug>": {"intro": "", "copy": ""}}, "types": {"<type slug>": {"intro": "", "copy": ""}}}`,
+    answeredAreas.length ? `AREAS:\n` + answeredAreas.map((a: any) => `- ${a.name} (slug: ${a.slug})\n` + a.ans.map(([q, v]: any) => `  Q: ${q}\n  A: ${v}`).join("\n") + (a.notes ? `\n  Area notes (facts only, don't copy wording): ${a.notes}` : "")).join("\n") : "",
     takes.length ? `HOME TYPES:\n` + takes.map(([t, v]) => `- ${t.label} (slug: ${t.slug}): ${v}`).join("\n") : "",
   ].filter(Boolean).join("\n\n");
 
@@ -60,6 +62,6 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const text = (o.content || []).map((c: any) => c.text || "").join("").trim();
   let draft: any = null;
   try { draft = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch { const m = text.match(/\{[\s\S]*\}/); try { draft = m ? JSON.parse(m[0]) : null; } catch {} }
-  if (!draft?.areas) return json({ error: "The draft came back in the wrong shape. Try again." }, 502);
+  if (!draft || (!draft.areas && !draft.types)) return json({ error: "The draft came back in the wrong shape. Try again." }, 502);
   return json({ draft });
 };
