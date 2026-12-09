@@ -1,5 +1,7 @@
 ---
 import { heroArt, heroArtKind, heroArtBg, heroArtInk, areaArt, brandTone } from "../../lib/heroArt";
+import { isAgentSite, portalUrl, portalSiteId } from "../../lib/portalCanonical"; // portal-canonical-v1
+import { isOwnCopy } from "../../lib/copySimilarity"; // copy-similarity-v1
 import { cardArea } from "../../lib/cardArea";
 import { polygonRings, insidePolygon } from "../../lib/intentCounts";
 import { createClient } from "@supabase/supabase-js";
@@ -1737,6 +1739,32 @@ const areaTone = brandTone(site?.accent_color, areaArtPick.seed);
 const areaBannerSvg = pageKind === "area" ? heroArt(areaArtPick.kind, areaArtPick.seed, areaTone.hue, areaTone.sat, String(city || ""), String(slug || "")) : "";
 const areaBannerBg = heroArtBg(areaArtPick.kind, areaTone.hue, areaTone.sat);
 const areaBannerInk = heroArtInk(areaArtPick.kind, areaTone.hue, areaTone.sat, areaArtPick.seed);
+// portal-canonical-v1: on an agent site, area pages and home-type pages name the bc.realestate copy as canonical
+// (only when bc.realestate really has that page, so the canonical never points at a 404)
+let __portalCanonical = "";
+if (isAgentSite(site) && !isInternalRootRewrite) {
+  if (pageKind === "area") {
+    // area-copy-v1: an area page with this site's own version of the copy is original content, so it keeps its own canonical
+    const { data: __ab } = await supabase.from("area_boundaries").select("id,intro_copy,neighbourhood_copy,seo_long").in("city", cityDatabaseKeys).eq("area_slug", slug).limit(1);
+    const { data: __own } = __ab?.[0]?.id ? await supabase.from("site_area_pages").select("neighbourhood_copy,intro_copy,seo_long").eq("site_id", site.id).eq("area_boundary_id", __ab[0].id).eq("is_published", true).limit(1) : { data: [] };
+    const __txt = (r: any) => [r?.intro_copy, r?.neighbourhood_copy, r?.seo_long].filter(Boolean).join("\n\n");
+    const __hasOwn = Boolean(__own?.[0]) && isOwnCopy(__txt(__own[0]), __txt(__ab?.[0])); // copy-similarity-v1: its own words, not a reworded copy
+    if (!__hasOwn) __portalCanonical = portalUrl(`/${city}/${slug}`);
+  }
+  else if (pageKind === "intent" && slug) {
+    const __pid = await portalSiteId(supabase, city);
+    if (__pid && __pid !== site?.id) {
+      const __cols = "*"; // not every copy column exists on every install; "*" never errors
+      const { data: __pp } = await supabase.from("intent_pages").select(__cols).eq("site_id", __pid).eq("slug", slug).eq("is_published", true).limit(1);
+      if (__pp?.length) {
+        // copy-similarity-v1: an agent page written in its own words keeps its own canonical; a copy or a thin page points at bc.realestate
+        const { data: __mine } = await supabase.from("intent_pages").select(__cols).eq("site_id", site.id).eq("slug", slug).limit(1);
+        const __t = (r: any) => [r?.intro_copy, r?.seo_intro, r?.seo_body, r?.neighbourhood_copy, r?.seo_long].filter(Boolean).join("\n\n");
+        if (!isOwnCopy(__t(__mine?.[0]), __t(__pp[0]))) __portalCanonical = portalUrl(`/${city}/${slug}`);
+      }
+    }
+  }
+}
 
 const sitePrimaryType = String(
   site?.primaryType || ""
@@ -2770,6 +2798,11 @@ const typeHeroImageThree =
     64
   ) || typeHeroImageTwo;
 const listingCount = listings?.length || 0;
+// thin-noindex-v1: an area or type page with fewer than 3 listings and little real writing adds almost nothing for searchers,
+// so ask Google not to index it (links are still followed). It comes back on its own once listings or copy arrive.
+const __thinWords = [page?.intro_copy, page?.neighbourhood_copy, page?.seo_long].filter(Boolean).join(" ").split(/\s+/).filter(Boolean).length;
+// search and type pages are only their listings, so fewer than 3 is thin; an area page is a place, so its guide can carry it
+const __thinRobots = !isInternalRootRewrite && listingCount < 3 && (pageKind === "intent" || (pageKind === "area" && __thinWords < 250)) ? "noindex, follow" : "";
 
 const listingPrices = listings
   .map((listing) => Number(listing.price || 0))
@@ -3766,6 +3799,8 @@ const __socialOg = __ogRaw ? new URL(__ogRaw, Astro.url.origin).href : "";
     : '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
 </script>
 <Layout ogImage={__socialOg}
+  canonical={__portalCanonical || undefined}
+  robots={__thinRobots || undefined}
   title={socialTitle}
   accentColor={accentColor}
   city={city}

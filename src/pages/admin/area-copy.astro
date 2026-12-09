@@ -1,0 +1,210 @@
+---
+// area-copy-v1: each site can have its own version of an area page's copy (site_area_pages).
+// bc.realestate uses the shared copy on area_boundaries; an agent site uses its own version when it has one,
+// and that page then keeps its own canonical URL instead of pointing at bc.realestate (portal-canonical-v1).
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { purgeCityCache } from "../../lib/cachePurge";
+import { AREA_COPY_QUESTIONS } from "../../lib/areaCopyQuestions";
+import { copyOverlap, isOwnCopy } from "../../lib/copySimilarity";
+export const prerender = false;
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+const allowed = await allowedSiteIds(supabase, me);
+
+const FIELDS: [string, string, string, boolean][] = [
+  ["hero_heading", "Hero heading (h1)", "Use | for a line break", false],
+  ["intro_copy", "Hero intro", "One or two sentences under the heading", true],
+  ["neighbourhood_copy", "Overview + guide", "Paragraph 1 shows in the Area overview box; the rest starts the Area Guide. Blank line between paragraphs.", true],
+  ["seo_long", "Guide, continued", "More guide paragraphs. The Area Guide section only shows when this has text.", true],
+  ["seo_heading", "Guide heading (h2)", "e.g. Parkland Terraces Area Guide", false],
+  ["seo_title", "SEO title", "Browser tab / Google title", false],
+  ["meta_description", "Meta description", "Google snippet, about 150 characters", true],
+];
+const clean = (v: any) => { const s = String(v ?? "").replace(/\r\n/g, "\n").trim(); return s ? s : null; };
+
+let msg = String(Astro.url.searchParams.get("msg") || "");
+let siteId = String(Astro.url.searchParams.get("site") || "");
+let areaSlug = String(Astro.url.searchParams.get("area") || "");
+
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  siteId = String(fd.get("site") || ""); areaSlug = String(fd.get("area") || "");
+  const action = String(fd.get("_action") || "save");
+  if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/area-copy?msg=" + encodeURIComponent("You can only edit your own site"));
+  const { data: s } = await supabase.from("sites").select("id,city").eq("id", siteId).maybeSingle();
+  const { data: b } = s ? await supabase.from("area_boundaries").select("id").in("city", [String(s.city || "").toLowerCase(), String(s.city || "").toLowerCase().replace(/\s+/g, "-")]).eq("area_slug", areaSlug).maybeSingle() : { data: null };
+  if (!s || !b) { msg = "Pick a site and an area first."; }
+  else {
+    const { data: ex } = await supabase.from("site_area_pages").select("id").eq("site_id", s.id).eq("area_boundary_id", b.id).maybeSingle();
+    if (action === "delete") {
+      if (ex) await supabase.from("site_area_pages").delete().eq("id", ex.id);
+      msg = "Removed this site's version. The page uses the shared copy again.";
+    } else {
+      const row: any = { is_published: true };
+      for (const [k] of FIELDS) row[k] = clean(fd.get(k)); // blank = use the shared copy for that field
+      const { error } = ex ? await supabase.from("site_area_pages").update(row).eq("id", ex.id)
+        : await supabase.from("site_area_pages").insert({ ...row, site_id: s.id, area_boundary_id: b.id });
+      msg = error ? "Save failed: " + error.message : "Saved this site's version.";
+    }
+    await purgeCityCache(supabase, String(s.city || ""), s.id);
+  }
+  return Astro.redirect(`/admin/area-copy?site=${encodeURIComponent(siteId)}&area=${encodeURIComponent(areaSlug)}&msg=${encodeURIComponent(msg)}`);
+}
+
+let sq = supabase.from("sites").select("id,site_name,domain,city").order("site_name");
+if (allowed) sq = sq.in("id", allowed);
+const { data: sites } = await sq;
+const site = (sites || []).find((s: any) => s.id === siteId) || null;
+const cityKey = String(site?.city || "").toLowerCase().replace(/\s+/g, "-");
+const { data: areas } = site ? await supabase.from("area_boundaries").select("id,area_slug,area_name").in("city", [String(site?.city || "").toLowerCase(), cityKey]).order("area_name") : { data: [] };
+const boundary = (areas || []).find((a: any) => a.area_slug === areaSlug) || null;
+const { data: shared } = boundary ? await supabase.from("area_boundaries").select("*").eq("id", boundary.id).maybeSingle() : { data: null };
+const { data: own } = boundary && site ? await supabase.from("site_area_pages").select("*").eq("site_id", site.id).eq("area_boundary_id", boundary.id).maybeSingle() : { data: null };
+const { data: owned } = site ? await supabase.from("site_area_pages").select("area_boundary_id").eq("site_id", site.id).eq("is_published", true) : { data: [] };
+const ownedIds = new Set((owned || []).map((r: any) => r.area_boundary_id));
+const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.realestate";
+const sharedVal = (k: string) => k === "seo_heading" ? (shared?.seo_heading || "") : String(shared?.[k] || "");
+const isLocal = /localhost|127\.0\.0\.1/.test(Astro.url.hostname);
+const __t = (r: any) => [r?.intro_copy, r?.neighbourhood_copy, r?.seo_long].filter(Boolean).join("\n\n");
+const ownOverlap = own ? Math.round(copyOverlap(__t(own), __t(shared)) * 100) : 0;
+const ownCounts = own ? isOwnCopy(__t(own), __t(shared)) : false;
+const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug}?siteDomain=${encodeURIComponent(site.domain || "")}` : `https://${site.domain}/${cityKey}/${boundary.area_slug}`) : "";
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Area copy · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 1200px; margin: 0 auto; padding: 28px 24px 70px; }
+      h1 { font-family: "Instrument Serif", serif; font-weight: 400; font-size: 2.4rem; margin: 0 0 4px; }
+      .sub { color: #5b6660; margin: 0 0 20px; max-width: 760px; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; margin: 0 0 18px; }
+      .card { background: #fff; border: 1px solid #e6e3dc; border-radius: 14px; padding: 20px 22px; margin: 0 0 18px; }
+      .pick { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; }
+      label { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 6px; }
+      select, input[type=text], textarea { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #d9d6cf; border-radius: 10px; background: #fff; }
+      textarea { min-height: 90px; line-height: 1.55; }
+      textarea.long { min-height: 240px; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 0 0 18px; }
+      .hint { font-weight: 400; color: #7a837e; font-size: .8rem; }
+      .shared { background: #f7f6f2; border: 1px dashed #d9d6cf; border-radius: 10px; padding: 10px 12px; font-size: .86rem; color: #4d5752; white-space: pre-wrap; max-height: 240px; overflow: auto; }
+      .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .95rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
+      .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; }
+      .btn.danger { background: #fff; color: #b42318; border: 1px solid #e6c2bd; }
+      .tag { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: #e8f1ee; color: #2f6f73; }
+      .areas { display: flex; flex-wrap: wrap; gap: 8px; }
+      .areas a { text-decoration: none; color: #1f2a26; border: 1px solid #e0ddd6; border-radius: 999px; padding: 6px 12px; font-size: .88rem; background: #fff; }
+      .areas a.on { background: #1f2a26; color: #fff; border-color: #1f2a26; }
+      .areas a .dot { color: #2f6f73; }
+      @media (max-width: 900px) { .row { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="areas" />
+      <main class="main">
+        <h1>Area copy</h1>
+        <p class="sub">Give a site its own version of an area page. bc.realestate keeps the shared, factual copy; an agent site can say it in the agent's own voice. Any field left blank uses the shared copy. Pages with their own version count as original content for Google; the rest point Google to bc.realestate.</p>
+        {msg && <div class="msg">{msg}</div>}
+
+        <form method="GET" class="card pick">
+          <div style="flex:1;min-width:260px;">
+            <label>Site</label>
+            <select name="site" onchange="this.form.submit()">
+              <option value="">Choose a site…</option>
+              {(sites || []).map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain}) · {s.city}</option>)}
+            </select>
+          </div>
+          <noscript><button class="btn">Go</button></noscript>
+        </form>
+
+        {site && (
+          <div class="card">
+            <label>Area <span class="hint">· <span class="dot">●</span> = this site has its own version</span></label>
+            <div class="areas">
+              {(areas || []).map((a: any) => <a class:list={[{ on: a.area_slug === areaSlug }]} href={`/admin/area-copy?site=${encodeURIComponent(site.id)}&area=${encodeURIComponent(a.area_slug)}`}>{a.area_name || a.area_slug}{ownedIds.has(a.id) && <span class="dot"> ●</span>}</a>)}
+              {!(areas || []).length && <span class="hint">No areas drawn for this city yet.</span>}
+            </div>
+          </div>
+        )}
+
+        {site && boundary && (
+          <div class="card" id="draft-card">
+            <p style="margin:0 0 6px;"><strong>Write {isPortal ? "an original version" : "my version"} with AI</strong></p>
+            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Answer a few questions in your own words. The AI turns your answers into the page{isPortal ? " in a neutral, factual voice" : " in your voice"}, using only your facts and the shared notes, and fills the fields below for you to edit. Nothing is saved until you click Save. Your answers are what make the page original, so be specific.</p>
+            {AREA_COPY_QUESTIONS.map(([k, q]) => (
+              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;"></textarea></div>
+            ))}
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn ghost" id="draft-btn">Write the draft</button>
+              <span id="draft-status" class="hint"></span>
+            </div>
+          </div>
+        )}
+        {site && boundary && (
+          <form method="POST" class="card">
+            <input type="hidden" name="site" value={site.id} />
+            <input type="hidden" name="area" value={boundary.area_slug} />
+            <p style="margin:0 0 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+              <strong style="font-size:1.15rem;">{boundary.area_name}</strong>
+              <span class="tag">{own ? "This site's own version" : "Using the shared copy"}</span>
+              {own && <span class="tag" style={ownCounts ? "" : "background:#fdecea;color:#b42318;"} title="Share of this version's wording that also appears in the shared copy">{ownCounts ? `Original (${ownOverlap}% overlap)` : `Too close to the shared copy or too short (${ownOverlap}% overlap), so Google is pointed at bc.realestate`}</span>}
+              {viewHref && <a href={viewHref} target="_blank" rel="noopener" style="color:#2f6f73;font-weight:600;">View page ↗</a>}
+            </p>
+            {isPortal && <p class="msg" style="margin-top:0;">This is the bc.realestate site, which normally just uses the shared copy (edited in Area boundaries). Use this only if you really want bc.realestate to differ.</p>}
+            {FIELDS.map(([k, label, hint, multi]) => (
+              <div class="row">
+                <div>
+                  <label>{label} <span class="hint">· {hint}</span></label>
+                  {multi ? <textarea name={k} class:list={[{ long: k === "neighbourhood_copy" || k === "seo_long" }]} placeholder="Blank = use the shared copy">{own?.[k] || ""}</textarea>
+                         : <input type="text" name={k} value={own?.[k] || ""} placeholder="Blank = use the shared copy" />}
+                </div>
+                <div>
+                  <label>Shared copy <span class="hint">(bc.realestate)</span></label>
+                  <div class="shared">{sharedVal(k) || "—"}</div>
+                </div>
+              </div>
+            ))}
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn" name="_action" value="save">Save this site's version</button>
+              {own && <button class="btn danger" name="_action" value="delete" onclick="return confirm('Remove this site\'s version and go back to the shared copy?')">Remove site version</button>}
+            </div>
+          </form>
+        )}
+      </main>
+    </div>
+    <script is:inline>
+      // area-copy-draft-v1: answers -> AI draft -> fills the fields below (nothing saved until Save)
+      (function () {
+        var btn = document.getElementById("draft-btn"); if (!btn) return;
+        var st = document.getElementById("draft-status");
+        var form = document.querySelector('form[method="POST"].card');
+        var key = "areaCopyAnswers:" + form.querySelector('[name=site]').value + ":" + form.querySelector('[name=area]').value;
+        var boxes = document.querySelectorAll("[data-answer]");
+        try { var saved = JSON.parse(localStorage.getItem(key) || "{}"); boxes.forEach(function (b) { if (saved[b.dataset.answer]) b.value = saved[b.dataset.answer]; }); } catch (e) {}
+        boxes.forEach(function (b) { b.addEventListener("input", function () { var o = {}; boxes.forEach(function (x) { o[x.dataset.answer] = x.value; }); try { localStorage.setItem(key, JSON.stringify(o)); } catch (e) {} }); });
+        btn.addEventListener("click", async function () {
+          var answers = {}; boxes.forEach(function (b) { answers[b.dataset.answer] = b.value; });
+          btn.disabled = true; st.textContent = "Writing… this takes 20 to 40 seconds.";
+          try {
+            var r = await fetch("/admin/api/area-copy-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: form.querySelector('[name=site]').value, area: form.querySelector('[name=area]').value, answers: answers }) });
+            var o = await r.json().catch(function () { return {}; });
+            if (!r.ok || !o.draft) { st.textContent = o.error || "Something went wrong. Try again."; return; }
+            ["intro_copy", "neighbourhood_copy", "seo_long", "meta_description", "seo_heading"].forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); if (el && o.draft[k]) el.value = String(o.draft[k]); });
+            st.textContent = "Draft filled in below (" + o.overlap + "% overlap with the shared copy). Read it, fix anything that isn't right, then Save.";
+            form.scrollIntoView({ behavior: "smooth", block: "start" });
+          } catch (e) { st.textContent = "Could not reach the writer. Try again."; }
+          finally { btn.disabled = false; }
+        });
+      })();
+    </script>
+  </body>
+</html>
