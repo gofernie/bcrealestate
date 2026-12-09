@@ -246,7 +246,7 @@ const sitesJson = JSON.stringify(sites);
               <select id="siteSelect">
                 {sites.map((site) => (
                   <option value={site.id} data-city={String(site.city || "").toLowerCase()}>
-                    {site.site_name || site.domain || site.id}
+                    {site.site_name || site.domain || site.id}{site.site_name && site.domain ? ` (${site.domain})` : ""}
                   </option>
                 ))}
               </select>
@@ -312,6 +312,7 @@ const sitesJson = JSON.stringify(sites);
               <button type="button" class="danger" id="clearBtn">Clear</button>
               <button type="button" class="primary" id="saveBtn">Save Boundary</button>
               <button type="button" id="importKmlBtn">Import KML</button>
+              <button type="button" id="fillCopyBtn">Fill copy from name</button>
               <input id="kmlImportInput" type="file" accept=".kml,application/vnd.google-earth.kml+xml" hidden />
             </div>
           </div>
@@ -960,6 +961,41 @@ const sitesJson = JSON.stringify(sites);
       siteSelect?.addEventListener("change", async () => { syncCityFromSite(); await loadBoundary(); });
       citySelect?.addEventListener("change", async () => { refreshAreas(); await loadBoundary(); });
       areaSelect?.addEventListener("change", async () => { await loadBoundary(); });
+      // fill-copy-v1: one click fills the copy fields from the area and city names (plain templates, no invented facts - edit the intro after)
+      document.getElementById("fillCopyBtn")?.addEventListener("click", () => {
+        const newName = (document.getElementById("areaNameNew")?.value || "").trim();
+        const area = newName || (areaSelect.options[areaSelect.selectedIndex]?.textContent || "").trim();
+        const city = (citySelect.options[citySelect.selectedIndex]?.textContent || citySelect.value || "").trim();
+        if (!area) { setStatus("Pick an area or type a new area name first."); return; }
+        const vals = {
+          shortDescription: `Homes for sale in ${area}, ${city}`,
+          heroHeading: `Homes for Sale in ${area}`,
+          seoHeading: `${area} Real Estate`,
+          seoTitle: `${area} Homes for Sale | ${city} BC`,
+          introCopy: `Browse homes for sale in ${area}, ${city}, with current listings, prices and photos updated daily.`,
+          metaDescription: `Find ${area} homes for sale in ${city}, BC. See current listings, prices and photos, updated daily.`,
+        };
+        const filled = Object.keys(vals).filter((id) => (document.getElementById(id)?.value || "").trim());
+        if (filled.length && !window.confirm(`Replace the ${filled.length} filled field${filled.length > 1 ? "s" : ""} with copy for ${area}?`)) return;
+        for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el) el.value = v; }
+        setStatus(`Filled copy for ${area}. Edit the intro to say something real about it, then Save Boundary.`);
+      });
+      // new-area-v2: typing a new area name starts a blank area - clears the map and the copy fields so nothing from the picked area gets saved onto it
+      (function () {
+        const nameEl = document.getElementById("areaNameNew");
+        let blanked = false;
+        nameEl?.addEventListener("input", () => {
+          const v = nameEl.value.trim();
+          if (v && !blanked) {
+            blanked = true;
+            clearActiveLayer({ quiet: true });
+            ["shortDescription", "heroImageUrl", "heroHeading", "seoHeading", "seoTitle", "introCopy", "metaDescription"].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ""; });
+            setStatus("New area: draw its boundary, fill in the copy, then Save Boundary.");
+          }
+          if (!v) blanked = false;
+        });
+        areaSelect?.addEventListener("change", () => { if (nameEl) nameEl.value = ""; blanked = false; });
+      })();
       clearBtn?.addEventListener("click", () => { setActiveAction("clear"); clearActiveLayer(); importedLineLayers.forEach(l => map.removeLayer(l)); importedLineLayers = []; selectedLineLayers = []; map.getContainer().style.cursor = ""; });
       document.getElementById("loadLinesBtn")?.addEventListener("click", loadImportedLines);
       document.getElementById("buildPolygonBtn")?.addEventListener("click", buildPolygonFromSelectedLines);

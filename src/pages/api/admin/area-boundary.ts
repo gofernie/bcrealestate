@@ -138,9 +138,8 @@ const {
   try {
     if (!import.meta.env.DEV) {
       const c = String(city || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-      const { data: dr } = await supabase.from("sites").select("domain").eq("id", site_id).maybeSingle();
-      const d = String(dr?.domain || "").trim().toLowerCase().replace(/^www\./, "");
-      const host = d && d !== "bc.realestate" ? ["host-" + d.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")] : [];
+      const { data: drs } = await supabase.from("sites").select("domain").or(`id.eq.${site_id},city.ilike.${c.replace(/-/g, " ")}`); // every site showing this city shares the boundary, so clear all of them
+      const host = [...new Set((drs || []).map((r: any) => String(r?.domain || "").trim().toLowerCase().replace(/^www\./, "")).filter((d) => d && d !== "bc.realestate").map((d) => "host-" + d.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")))];
       const tags = [...(c ? ["city-" + c] : []), ...(c === "victoria" ? ["city-greater-victoria"] : []), ...host];
       if (tags.length) await purgeCache({ tags });
     }
