@@ -63,7 +63,18 @@ async function createSavedSearchAlert(body: any, lead: any, leadId?: string) {
     },
   });
   if (error) throw error;
+  // saved-search-welcome-v1
+  return {
+    channel: email ? "email" : "sms",
+    email,
+    phone,
+    label: String(body.search_name || "").trim() || String(lead.message || "").split("\n")[0].trim(),
+    url,
+  };
 }
+
+const escHtml = (v: unknown) =>
+  String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export const POST: APIRoute = async ({ request }) => {
   try {
@@ -180,9 +191,10 @@ const message = [
     if (error) throw error;
 
     // A saved search also becomes a real alert (saved_searches), not just a lead.
+    let savedAlert: any = null; // saved-search-welcome-v1
     if (lead.source === "saved_search") {
       try {
-        await createSavedSearchAlert(body, lead, data?.id);
+        savedAlert = await createSavedSearchAlert(body, lead, data?.id);
       } catch (alertError) {
         console.error("Saved search alert could not be created:", alertError);
       }
@@ -265,6 +277,68 @@ const message = [
 
         agentName = String(agentForLead?.name || agentName).trim();
         agentEmail = String(agentForLead?.email || "").trim();
+      }
+    }
+
+    // saved-search-welcome-v1: confirm the alert to the buyer (email, or text if no email)
+    if (savedAlert) {
+      const origin = new URL(request.url).origin;
+      const rawUrl = String(savedAlert.url || "");
+      const searchUrl = /^https?:\/\//.test(rawUrl) ? rawUrl : rawUrl.startsWith("/") ? origin + rawUrl : "";
+      const label = /^saved property search$/i.test(savedAlert.label) ? "" : savedAlert.label;
+      const what = label ? `"${label}"` : "your search";
+      const firstName = String(name || "").split(/\s+/)[0];
+      const signOff = memberName || agentName;
+      try {
+        if (savedAlert.channel === "email" && savedAlert.email && resendApiKey) {
+          const fromAddr = import.meta.env.SAVED_SEARCH_EMAIL_FROM || leadEmailFrom;
+          const replyTo = memberEmail || agentEmail || undefined;
+          const r = await new Resend(resendApiKey).emails.send({
+            from: fromAddr,
+            to: [savedAlert.email],
+            ...(replyTo ? { replyTo } : {}),
+            subject: `You're set: alerts for ${label || "your search"}`,
+            text: [
+              `Hi${firstName ? " " + firstName : ""},`,
+              "",
+              `Your search is saved. I'll email you when a new listing matches ${what}.`,
+              "You won't get an email for homes already on the market, only new ones.",
+              searchUrl ? `\nSee what matches right now: ${searchUrl}` : "",
+              "",
+              "Have a question about any of them? Just reply to this email.",
+              "",
+              signOff,
+              siteName,
+              "",
+              "Don't want these alerts? Reply \"stop\" and I'll turn them off.",
+            ].filter((l) => l !== null).join("\n"),
+            html: `
+              <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:28px 20px;color:#14201c;line-height:1.55;">
+                <h2 style="margin:0 0 14px;font-size:22px;">You're set${firstName ? ", " + escHtml(firstName) : ""}.</h2>
+                <p style="margin:0 0 12px;">Your search is saved. I'll email you when a new listing matches <strong>${escHtml(label || "your search")}</strong>.</p>
+                <p style="margin:0 0 20px;color:#65716c;font-size:14px;">You won't get an email for homes already on the market, only new ones.</p>
+                ${searchUrl ? `<p style="margin:0 0 24px;"><a href="${escHtml(searchUrl)}" style="display:inline-block;padding:12px 18px;border-radius:7px;background:#14201c;color:#fff;font-weight:700;text-decoration:none;">See current matches</a></p>` : ""}
+                <p style="margin:0 0 20px;">Have a question about any of them? Just reply to this email.</p>
+                <p style="margin:0;">${escHtml(signOff)}<br><span style="color:#65716c;">${escHtml(siteName)}</span></p>
+                <p style="margin:28px 0 0;color:#8a948f;font-size:12px;">Don't want these alerts? Reply "stop" and I'll turn them off.</p>
+              </div>
+            `,
+          });
+          if (r.error) console.error("Saved search welcome email failed:", r.error);
+        } else if (savedAlert.channel === "sms" && savedAlert.phone) {
+          const sid = String(import.meta.env.TWILIO_ACCOUNT_SID || "").trim();
+          const tok = String(import.meta.env.TWILIO_AUTH_TOKEN || "").trim();
+          const from = String(import.meta.env.TWILIO_FROM_NUMBER || "").trim();
+          if (sid && tok && from) {
+            await twilio(sid, tok).messages.create({
+              from,
+              to: savedAlert.phone,
+              body: `Hi${firstName ? " " + firstName : ""}, you're set. I'll text you when a new listing matches ${what}.${searchUrl ? " Current matches: " + searchUrl : ""} - ${signOff}, ${siteName}. Reply STOP to opt out.`,
+            });
+          }
+        }
+      } catch (welcomeError) {
+        console.error("Saved search welcome failed:", welcomeError);
       }
     }
 
