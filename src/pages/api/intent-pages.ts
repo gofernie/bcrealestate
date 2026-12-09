@@ -49,7 +49,10 @@ export const GET: APIRoute = async ({ url, request }) => {
       /* no fallback: agent sites without their own pages get the plain chip strip */
     }
     if (res.error) return json({ ok: false, error: res.error.message, pages: [] }, 500);
-    return json({ ok: true, pages: res.data || [] });
+    // site-setup-v1: once a site has set its popular searches (ranked pages), show only those, in that order
+    let pages: any[] = res.data || [];
+    if (!isMain && pages.some((p: any) => p.featured_rank != null)) pages = pages.filter((p: any) => p.featured_rank != null).sort((a: any, b: any) => a.featured_rank - b.featured_rank);
+    return json({ ok: true, pages });
   } catch (e: any) {
     return json({ ok: false, error: e?.message || "Lookup failed", pages: [] }, 500);
   }
