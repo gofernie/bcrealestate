@@ -26,12 +26,12 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const { data: bounds } = slugs.length ? await db.from("area_boundaries").select("area_slug,area_name,intro_copy,neighbourhood_copy").in("city", cityKeys(site.city)).in("area_slug", slugs) : { data: [] };
   const areaBlocks = areasIn.map((a: any) => {
     const bd = (bounds || []).find((x: any) => x.area_slug === a.slug);
-    const ans = AREA_QUESTIONS.map(([k, q]) => [q, String(a.answers?.[k] || "").trim().slice(0, 1200)]).filter(([, v]) => v);
+    const ans = AREA_QUESTIONS.map(([k, q]) => [q, String(a.answers?.[k] || "").trim().slice(0, 4000)]).filter(([, v]) => v);
     return { slug: a.slug, name: bd?.area_name || titleCase(a.slug), ans, notes: [bd?.intro_copy, bd?.neighbourhood_copy].filter(Boolean).join(" ").slice(0, 1500) };
   });
   // write-only-answered-v1: areas and types with no answers are left alone (they keep what's already saved)
   const answeredAreas = areaBlocks.filter((a: any) => a.ans.length);
-  const takes = SETUP_TYPES.map((t) => [t, String(b.types?.[t.slug] || "").trim().slice(0, 2000)] as const).filter(([, v]) => v);
+  const takes = SETUP_TYPES.map((t) => [t, String(b.types?.[t.slug] || "").trim().slice(0, 6000)] as const).filter(([, v]) => v);
   if (!answeredAreas.length && !takes.length) return json({ error: "Nothing to write yet: answer the questions for an area, or add your take on a home type." }, 400);
 
   const voice = isPortal
@@ -43,8 +43,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     `ORIGINALITY: the area notes are published elsewhere; do not reuse their wording. Build each card from the person's answers.`,
     `STYLE: plain, specific Canadian English; no hype words (nestled, boasts, vibrant, gem, haven, paradise, stunning); no em dashes.`,
     `VOICE MATTERS MOST: the person's own words are the point. Keep their phrasing, opinions and asides wherever they read well (e.g. "I can see why someone would choose to live there full time"), fixing only spelling, grammar and flow. Do not flatten their take into generic marketing copy. ${isPortal ? "" : "First person is welcome where it's theirs."}`,
-    `For each AREA write: "intro" (3-4 sentences, about 50-80 words, in the person's own voice; it tops the area's page and its first sentence or two also show on the home-page card, so lead with the best line), "copy" (2 short paragraphs separated by a blank line about living there and who it suits).`,
-    takes.length ? `For each HOME TYPE listed, use everything in the person's take: "intro" (3-4 sentences, about 50-80 words, in the person's own voice: their main point, where they are, who they suit; it tops the page and its start shows on the home-page card after today's numbers, so lead with the best line and no numbers), "copy" (2 short paragraphs separated by a blank line: what buying that type here is like, where they are, who they suit). Keep every point the person made.` : "",
+    `For each AREA write: "intro" (3-4 sentences, about 50-80 words, in the person's own voice; it tops the area's page and its first sentence or two also show on the home-page card, so lead with the best line), "copy" (paragraphs separated by a blank line about living there and who it suits: 2 for a short answer, more for a longer one, up to about 6; every point the person made gets in, nothing is padded).`,
+    takes.length ? `For each HOME TYPE listed, use everything in the person's take: "intro" (3-4 sentences, about 50-80 words, in the person's own voice: their main point, where they are, who they suit; it tops the page and its start shows on the home-page card after today's numbers, so lead with the best line and no numbers), "copy" (paragraphs separated by a blank line: what buying that type here is like, where they are, who they suit; 2 for a short take, more for a longer one, up to about 6; every point the person made gets in, nothing is padded). Keep every point the person made.` : "",
     `Return only JSON: {"areas": {"<area slug>": {"intro": "", "copy": ""}}, "types": {"<type slug>": {"intro": "", "copy": ""}}}`,
     answeredAreas.length ? `AREAS:\n` + answeredAreas.map((a: any) => `- ${a.name} (slug: ${a.slug})\n` + a.ans.map(([q, v]: any) => `  Q: ${q}\n  A: ${v}`).join("\n") + (a.notes ? `\n  Area notes (facts only, don't copy wording): ${a.notes}` : "")).join("\n") : "",
     takes.length ? `HOME TYPES:\n` + takes.map(([t, v]) => `- ${t.label} (slug: ${t.slug}): ${v}`).join("\n") : "",
@@ -55,7 +55,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 2500, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 6000, messages: [{ role: "user", content: prompt }] }),
   }).catch(() => null);
   const o: any = r ? await r.json().catch(() => ({})) : {};
   if (!r || !r.ok) return json({ error: o?.error?.message || "The writer did not respond. Try again." }, 502);
