@@ -49,7 +49,7 @@ async function purgeAfterAdminSave(pathname: string, referer: string) {
     // cache-purge-v2: CRM, CMA, email and session work never changes public pages, so it never purges (it used to fall through to all-pages)
     if (/^\/(admin\/(api\/(people|person-email|cma|session-[a-z-]+)|people|person|intent-sessions|leads|watches|buyers)|api\/(buyers|buyer-detail|shortlists))(\/|$)/.test(pathname) || /\/admin\/(person|people|intent-sessions|leads|watches|buyers)(\/|\?|$)/.test(referer)) return;
     const m = `${pathname} ${referer}`.match(/\/admin\/sites\/([0-9a-f-]{36})/i) || `${pathname} ${referer}`.match(/[?&](?:site_id|siteId)=([0-9a-f-]{36})/i); /* cache-purge-v3: site_id in the URL counts too */
-    const tags: string[] = [];
+    const tags: string[] = []; let warmHost = "", warmPrefix = ""; /* save-warm-v1 */
     if (m) {
       const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
       const { data } = await sb.from("sites").select("domain, city").eq("id", m[1]).maybeSingle();
@@ -57,12 +57,20 @@ async function purgeAfterAdminSave(pathname: string, referer: string) {
       const host = tagSafe(domain);
       if (host) {
         if (data?.city) tags.push(`host-${host}-${tagSafe(data.city)}`);
-        if (!SHARED_HOSTS.has(domain) || !data?.city) tags.push(`host-${host}`);
+        if (!SHARED_HOSTS.has(domain) || !data?.city) tags.push(`host-${host}`); warmHost = domain.endsWith(".bc.realestate") ? "" : domain; warmPrefix = SHARED_HOSTS.has(domain) && data?.city ? "/" + String(data.city) : "";
       }
     }
     if (!tags.length) tags.push("all-pages");
     await purgeCache({ tags });
     console.log("cache purged", tags);
+    // save-warm-v1: re-warm just the purged site/city so the next visitor gets a cached page
+    if (warmHost) {
+      try {
+        const qs = `host=${encodeURIComponent(warmHost)}${warmPrefix ? `&prefix=${encodeURIComponent(warmPrefix)}` : ""}`;
+        const wr = await fetch(`https://bc.realestate/.netlify/functions/cache-warm-background?${qs}`, { method: "POST" });
+        console.log("save warm started", warmHost, warmPrefix, wr.status);
+      } catch (e) { console.error("save warm failed", e); }
+    }
   } catch (e) {
     console.error("cache purge failed", e);
   }

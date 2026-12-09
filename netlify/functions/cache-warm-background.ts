@@ -32,12 +32,18 @@ async function pathsFromSitemap(base: string): Promise<string[]> {
   return [...paths].slice(0, MAX_PAGES);
 }
 
-export const handler = async () => {
+export const handler = async (event: any) => {
+  // save-warm-v1: ?host=<domain>[&prefix=/city] warms one site after an admin save; no params = every domain (deploys)
+  const q = event?.queryStringParameters || {};
+  const want = String(q.host || "").toLowerCase();
+  const hosts = want ? HOSTS.filter((h) => h === "https://" + want) : HOSTS;
+  const prefix = /^\/[a-z0-9-]+$/.test(String(q.prefix || "")) ? String(q.prefix) : "";
+  if (want) await new Promise((r) => setTimeout(r, 5000)); // let the purge reach the CDN first
   const started = Date.now();
   const summary: string[] = [];
-  for (const base of HOSTS) {
+  for (const base of hosts) {
     const t0 = Date.now();
-    const paths = await pathsFromSitemap(base);
+    const paths = (await pathsFromSitemap(base)).filter((p) => !prefix || p === prefix || p.startsWith(prefix + "/"));
     const bad: string[] = [];
     for (let i = 0; i < paths.length; i += CONCURRENCY) {
       const batch = paths.slice(i, i + CONCURRENCY);
