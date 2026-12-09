@@ -27,3 +27,11 @@ export function typeDataLine(rows: any[], type: string, plural: string, cityName
   const at = (k: number) => prices[Math.min(prices.length - 1, Math.round(k * (prices.length - 1)))];
   return `${prices.length} for sale in ${cityName}, mostly ${money(at(0.1))}–${money(at(0.9))}, with a median ask near ${money(median(prices))}.`;
 }
+
+// live-type-stat-v1: the short live line a home-type card starts with on the home page
+export function typeStatLine(rows: any[], type: string): string {
+  const FRACTIONAL = /fraction|quarter[- ]?(share|ownership|interest)|shared ownership|co-?ownership|time ?share|interval ownership/i;
+  const p = (rows || []).filter((r) => r.normalized_type === type && !FRACTIONAL.test(String(r.description || ""))).map((r) => Number(r.price || 0)).filter((x) => x > 0).sort((a, b) => a - b);
+  if (!p.length) return "None for sale right now.";
+  return `${p.length} for sale, median ${money(p[Math.floor(p.length / 2)])}.`;
+}

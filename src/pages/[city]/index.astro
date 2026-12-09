@@ -1109,7 +1109,7 @@ const { data: relatedIntentCardInventory = [] } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings }
   : await supabase
   .from("listing_rows")
-  .select("normalized_type, property_type, normalized_area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, image_url")
+  .select("normalized_type, property_type, normalized_area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, image_url, description")
   .in("normalized_city", cityDatabaseKeys)
   .eq("status", "A");
 
@@ -1198,13 +1198,31 @@ function shortenIntentDescription(text: string, title = "") {
     .trim();
 }
 
+// live-type-stat-v1: home-type cards lead with today's numbers (count + median ask), then the site's own line.
+// Computed from live listings on every render, so the numbers never go stale.
+const __TYPE_BY_SLUG: Record<string, string> = { homes: "house", condos: "condo", townhomes: "townhouse", "mobile-homes": "mobile", land: "land" };
+const __typeKey = (slug: string) => { const s = String(slug || "").toLowerCase(); return __TYPE_BY_SLUG[s] || __TYPE_BY_SLUG[s.replace(new RegExp("^" + String(city || "").toLowerCase() + "-"), "")] || ""; };
+const __statMoney = (x: number) => (x >= 995000 ? "$" + String(Number((x * 0.000001).toFixed(x >= 10000000 ? 1 : 2))) + "M" : "$" + Math.round(x * 0.001) + "K");
+const __typeStat = (type: string) => {
+  const p = (relatedIntentCardInventory || []).filter((r: any) => r.normalized_type === type && !/fraction|quarter[- ]?(share|ownership|interest)|shared ownership|co-?ownership|time ?share|interval ownership/i.test(String(r.description || ""))).map((r: any) => Number(r.price || 0)).filter((x: number) => x > 0).sort((a: number, b: number) => a - b);
+  if (!p.length) return "None for sale right now.";
+  return p.length + " for sale, median " + __statMoney(p[Math.floor(p.length * 0.5)]) + ".";
+};
+const __typeCardCopy = (page: any) => {
+  const title = shortenIntentTitle(page.hero_heading || page.slug);
+  const own = String(page.intro_copy || "").trim();
+  const type = __typeKey(page.slug);
+  if (!type) return shortenIntentDescription(own, title);
+  const mine = own && !/^\d+ (for sale|listings?)\b|^No .* for sale/i.test(own) ? shortenIntentDescription(own, title) : ""; // an old saved data line is replaced by the live one
+  return [__typeStat(type), mine].filter(Boolean).join(" ");
+};
 // site-setup-v1: once an agent site has set its popular searches (ranked pages), only those show, in that order
 const __rankedRows = !isNetworkHomepage && (intentPageRows || []).some((p: any) => p.featured_rank != null) ? (intentPageRows || []).filter((p: any) => p.featured_rank != null) : (intentPageRows || []);
 const allIntentCollections = __rankedRows.map((page: any) => ({
   type: String(page.property_type || "").toLowerCase(),
   title: shortenIntentTitle(page.hero_heading || page.slug),
   href: `/${page.city}/${page.slug}`,
-description: shortenIntentDescription(page.intro_copy || "", shortenIntentTitle(page.hero_heading || page.slug)),  features: (page.intent_page_features || []).map((feature: any) => feature.feature_key),
+description: __typeCardCopy(page),  features: (page.intent_page_features || []).map((feature: any) => feature.feature_key),
 }));
 
 let intentCollections = allIntentCollections;
