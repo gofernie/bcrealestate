@@ -4,6 +4,7 @@ import { getAdminUser as __getMe, canEditGuide as __canEdit } from "../../../../
 import AdminSidebar from "../../../../components/AdminSidebar.astro";
 import SocialPanel from "../../../../components/admin/SocialPanel.astro";
 import { createClient } from "@supabase/supabase-js";
+import { purgeCityCache } from "../../../../lib/cachePurge"; // guide-purge-v1
 const __me = await __getMe(Astro.cookies);
 if (!__me) return Astro.redirect("/login");
 if (!(await __canEdit(__accCC(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY), __me, String(Astro.params.id || "")))) return new Response("Not found", { status: 404 });
@@ -59,6 +60,8 @@ if (Astro.request.method === "POST") {
     message = "Save failed: " + error.message;
   } else {
     message = "Saved.";
+    // guide-purge-v1: show the change on the live site now, not when the cache runs out
+    { const { data: __pg } = await supabase.from("guide_pages").select("city,site_id").eq("id", id).maybeSingle(); if (__pg?.city) await purgeCityCache(supabase, __pg.city, __pg.site_id); }
   }
 }
 
@@ -72,6 +75,8 @@ if (!page) return Astro.redirect("/admin/intent-pages");
 const __gl = { live_sold: true, live_active: true, mi_sold: true, mi_active: false, mi_bottom: false, ...((page.guide_links && typeof page.guide_links === "object") ? page.guide_links : {}) };
 let __glPages: any[] = [];
 try { let __q = supabase.from("intent_pages").select("slug,card_title,nav_label,hero_heading").eq("city", page.city); __q = page.site_id ? __q.eq("site_id", page.site_id) : __q.is("site_id", null); const { data: __d } = await __q; __glPages = (__d || []).map((p: any) => ({ slug: p.slug, label: String(p.card_title || p.nav_label || p.hero_heading || p.slug).trim() })).sort((a: any, b: any) => a.label.localeCompare(b.label)); } catch {}
+// gl-dedupe-v1: old "<city>-condos" style pages redirect to "condos"; hide them when the short one exists (unless this guide already links the old one)
+try { const __c = String(page.city || "").toLowerCase(), __have = new Set(__glPages.map((p: any) => p.slug)), __picked = new Set(Array.isArray(__gl.pages) ? __gl.pages : []); __glPages = __glPages.filter((p: any) => !(__c && p.slug.startsWith(__c + "-") && __have.has(p.slug.slice(__c.length + 1)) && !__picked.has(p.slug))); } catch {}
 const __agbTopics = [
   ["", "Custom (write your own title)"],
   ["why-love", "Why I love living in [place]"],

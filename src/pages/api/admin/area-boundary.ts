@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
-import { purgeCache } from "@netlify/functions"; // boundary-purge-v1
+import { purgeCityCache } from "../../../lib/cachePurge"; // boundary-purge-v2
 
 export const prerender = false;
 
@@ -134,16 +134,8 @@ const {
     });
   }
 
-  // boundary-purge-v1: area and Areas pages are cached at the CDN for hours, so clear this city right away (same tags as the hero purge)
-  try {
-    if (!import.meta.env.DEV) {
-      const c = String(city || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-      const { data: drs } = await supabase.from("sites").select("domain").or(`id.eq.${site_id},city.ilike.${c.replace(/-/g, " ")}`); // every site showing this city shares the boundary, so clear all of them
-      const host = [...new Set((drs || []).map((r: any) => String(r?.domain || "").trim().toLowerCase().replace(/^www\./, "")).filter((d) => d && d !== "bc.realestate").map((d) => "host-" + d.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")))];
-      const tags = [...(c ? ["city-" + c] : []), ...(c === "victoria" ? ["city-greater-victoria"] : []), ...host];
-      if (tags.length) await purgeCache({ tags });
-    }
-  } catch (e) { console.error("boundary cache purge failed", e); }
+  // boundary-purge-v2: area and Areas pages are cached at the CDN for hours; clear this city right away (works from localhost too)
+  await purgeCityCache(supabase, city, site_id);
 
   return new Response(JSON.stringify({ ok: true }), {
     headers: { "Content-Type": "application/json" },

@@ -1,0 +1,45 @@
+// cache-purge-v1: clear a city's cached pages after an admin change, from production or from localhost.
+// Localhost and production share one database, so a save on localhost changes the live site too. The dev server
+// cannot purge Netlify's cache itself, so it asks production to do it (signed with a token only the two servers know).
+import { purgeCache } from "@netlify/functions";
+import { createHash } from "node:crypto";
+
+const PROD_ORIGIN = "https://bc.realestate";
+const tagSafe = (v: any) => String(v || "").trim().toLowerCase().replace(/^www\./, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+export function purgeToken(serviceKey: string | undefined) {
+  return createHash("sha256").update("cache-purge:" + String(serviceKey || "")).digest("hex");
+}
+
+export const isPurgeTag = (t: any) => typeof t === "string" && /^(city|host)-[a-z0-9-]{1,80}$/.test(t);
+
+// Tags for a city: the bc.realestate city pages, plus the whole host of every agent site that shows this city.
+export async function cityPurgeTags(supabase: any, city: string, siteId?: string | null): Promise<string[]> {
+  const c = tagSafe(city);
+  const tags = new Set<string>();
+  if (c) tags.add("city-" + c);
+  if (c === "victoria") tags.add("city-greater-victoria");
+  try {
+    let q = supabase.from("sites").select("domain");
+    q = siteId && c ? q.or(`id.eq.${siteId},city.ilike.${c.replace(/-/g, " ")}`) : siteId ? q.eq("id", siteId) : q.ilike("city", c.replace(/-/g, " "));
+    const { data } = await q;
+    for (const r of data || []) { const d = String(r?.domain || "").trim().toLowerCase().replace(/^www\./, ""); if (d && d !== "bc.realestate") tags.add("host-" + tagSafe(d)); }
+  } catch (e) { console.error("purge tag lookup failed", e); }
+  return [...tags].filter(isPurgeTag);
+}
+
+export async function purgeCityCache(supabase: any, city: string, siteId?: string | null) {
+  try {
+    const tags = await cityPurgeTags(supabase, city, siteId);
+    if (!tags.length) return;
+    if (import.meta.env.DEV) {
+      await fetch(PROD_ORIGIN + "/api/purge-cache", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-purge-token": purgeToken(import.meta.env.SUPABASE_SERVICE_ROLE_KEY) },
+        body: JSON.stringify({ tags }),
+      }).then((r) => { if (!r.ok) console.error("production cache purge refused", r.status); }).catch((e) => console.error("production cache purge failed", e));
+    } else {
+      await purgeCache({ tags });
+    }
+  } catch (e) { console.error("cache purge failed", e); }
+}

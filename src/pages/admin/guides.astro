@@ -2,6 +2,7 @@
 import AdminSidebar from "../../components/AdminSidebar.astro";
 import { getAdminUser, allowedSiteIds, canEditGuide } from "../../lib/guideAccess";
 import { createClient } from "@supabase/supabase-js";
+import { purgeCityCache } from "../../lib/cachePurge"; // guide-purge-v1
 export const prerender = false;
 
 const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -36,8 +37,11 @@ if (Astro.request.method === "POST") {
   }
   const id = String(fd.get("id") || "");
   if (id && !(await canEditGuide(supabase, me, id))) return Astro.redirect("/admin/guides?msg=" + encodeURIComponent("That guide isn't yours"));
+  // guide-purge-v1: publishing, unpublishing or deleting a guide changes the live Guides pages; clear that city now
+  const { data: __pg } = id ? await supabase.from("guide_pages").select("city,site_id").eq("id", id).maybeSingle() : { data: null };
   if (id && action === "toggle") await supabase.from("guide_pages").update({ status: fd.get("live") === "1" ? "live" : "draft" }).eq("id", id);
   if (id && action === "delete") await supabase.from("guide_pages").delete().eq("id", id);
+  if (__pg?.city && (action === "toggle" || action === "delete")) await purgeCityCache(supabase, __pg.city, __pg.site_id);
   return Astro.redirect(back);
 }
 
