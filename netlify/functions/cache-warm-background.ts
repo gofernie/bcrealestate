@@ -1,16 +1,17 @@
-// Background function (up to 15 min): warms the CDN cache for every city in the sitemap.
-const BASE = "https://bc.realestate";
-const PRIORITY = ["/greater-victoria", "/greater-victoria/areas"];
-const MAX_PAGES = 1200; // warm-depth2-v1: city pages + every type/area page (listing detail pages stay on-demand)
+// Background function (up to 15 min): warms the CDN cache after each deploy.
+// warm-multihost-v1: every public domain serves its own sitemap, so warm each one (was bc.realestate only)
+const HOSTS = ["https://bc.realestate", "https://parksville.homes", "https://chriscrump.com", "https://fernie.homes", "https://nanaimomobiles.com"];
+const PRIORITY: Record<string, string[]> = { "https://bc.realestate": ["/greater-victoria", "/greater-victoria/areas"] };
+const MAX_PAGES = 1200; // per domain: city pages + every type/area page (listing detail pages stay on-demand)
 const CONCURRENCY = 8;
+const UA = { "user-agent": "cache-warmer" };
 
-async function pathsFromSitemap(): Promise<string[]> {
-  const paths = new Set<string>(PRIORITY);
+async function pathsFromSitemap(base: string): Promise<string[]> {
+  const paths = new Set<string>(["/", ...(PRIORITY[base] || [])]);
   const second: string[] = [];
   try {
-    // sitemap.xml is an index (pages + listings); the pages sitemap holds the city, type and area URLs
-    let res = await fetch(`${BASE}/sitemap-pages.xml`, { headers: { "user-agent": "cache-warmer" } });
-    if (!res.ok) res = await fetch(`${BASE}/sitemap.xml`, { headers: { "user-agent": "cache-warmer" } });
+    let res = await fetch(`${base}/sitemap-pages.xml`, { headers: UA });
+    if (!res.ok) res = await fetch(`${base}/sitemap.xml`, { headers: UA });
     if (res.ok) {
       const xml = await res.text();
       for (const m of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
@@ -22,8 +23,8 @@ async function pathsFromSitemap(): Promise<string[]> {
           else if (parts.length === 2) second.push(path);
         } catch {}
       }
-    }
-  } catch {}
+    } else console.log(`cache warm: no sitemap for ${base} (${res.status})`);
+  } catch (e) { console.log(`cache warm: sitemap failed for ${base}`, String(e)); }
   // city pages first, then the main type pages (homes/condos/townhomes...), then the rest of the type + area pages
   const core = /\/(homes|condos|townhomes|houses|mobile-homes|lots-land|market-intelligence)$/;
   second.sort((a, b) => Number(!core.test(a)) - Number(!core.test(b)));
@@ -33,19 +34,27 @@ async function pathsFromSitemap(): Promise<string[]> {
 
 export const handler = async () => {
   const started = Date.now();
-  const paths = await pathsFromSitemap();
-  const lines: string[] = [];
-  for (let i = 0; i < paths.length; i += CONCURRENCY) {
-    const batch = paths.slice(i, i + CONCURRENCY);
-    const results = await Promise.allSettled(
-      batch.map(async (path) => {
+  const summary: string[] = [];
+  for (const base of HOSTS) {
+    const t0 = Date.now();
+    const paths = await pathsFromSitemap(base);
+    const bad: string[] = [];
+    for (let i = 0; i < paths.length; i += CONCURRENCY) {
+      const batch = paths.slice(i, i + CONCURRENCY);
+      const results = await Promise.allSettled(batch.map(async (path) => {
         const t = Date.now();
-        const res = await fetch(BASE + path, { headers: { "user-agent": "cache-warmer" } });
+        const res = await fetch(base + path, { headers: UA });
         await res.arrayBuffer();
-        return `${res.status} ${Date.now() - t}ms ${path}`;
-      })
-    );
-    for (const r of results) lines.push(r.status === "fulfilled" ? r.value : `ERR ${String(r.reason)}`);
+        return { ok: res.status === 200, line: `${res.status} ${Date.now() - t}ms ${path}` };
+      }));
+      for (const r of results) {
+        if (r.status === "rejected") bad.push(`ERR ${String(r.reason)}`);
+        else if (!r.value.ok) bad.push(r.value.line);
+      }
+    }
+    summary.push(`${base}: ${paths.length} pages in ${Math.round((Date.now() - t0) / 1000)}s, ${bad.length} not 200`);
+    if (bad.length) console.log(`cache warm ${base} problems:\n` + bad.slice(0, 20).join("\n"));
   }
-  console.log(`cache warm: ${paths.length} pages in ${Date.now() - started}ms\n` + lines.join("\n"));
+  console.log(`cache warm done in ${Math.round((Date.now() - started) / 1000)}s\n` + summary.join("\n"));
+  return { statusCode: 200 };
 };
