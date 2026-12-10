@@ -30,7 +30,7 @@ if (Astro.request.method === "POST") {
   const keepIds = new Set<string>();
   // areas: featured 1-3
   const areaSlugs = fd.getAll("area_slug").map(String).filter(Boolean).slice(0, 3);
-  const { data: bounds } = areaSlugs.length ? await supabase.from("area_boundaries").select("area_slug,area_name,polygon_geojson").in("city", keys).in("area_slug", areaSlugs) : { data: [] };
+  const { data: bounds } = areaSlugs.length ? await supabase.from("area_boundaries").select("id,area_slug,area_name,polygon_geojson").in("city", keys).in("area_slug", areaSlugs) : { data: [] };
   for (const [i, aSlug] of areaSlugs.entries()) {
     const bd = (bounds || []).find((x: any) => x.area_slug === aSlug); if (!bd) continue;
     const name = String(bd.area_name || titleCase(aSlug));
@@ -46,6 +46,17 @@ if (Astro.request.method === "POST") {
     const { data: saved, error } = ex ? await supabase.from("intent_pages").update(row).eq("id", ex.id).select("id").single()
       : await supabase.from("intent_pages").insert({ ...row, lifestyle_angle: "polygon", site_id: s.id, city: pageCity, slug }).select("id").single();
     if (error) errors.push(`${name}: ${error.message}`); else keepIds.add(saved.id);
+    // setup-area-page-v1: the neighbourhood page (/city/area) reads site_area_pages, so put the same copy there.
+    // Paragraph 1 = Area overview box, the rest = Area Guide. "" (not null) stops the shared copy showing through.
+    const aIntro = clean(fd.get(`intro_${aSlug}`)), aCopy = clean(fd.get(`copy_${aSlug}`));
+    if (bd.id && (aIntro || aCopy)) {
+      const paras = String(aCopy || "").split(/\r?\n\s*\r?\n/).map((x) => x.trim()).filter(Boolean);
+      const own: any = { is_published: true, ...(aIntro ? { intro_copy: aIntro } : {}), ...(aCopy ? { neighbourhood_copy: paras[0] || "", seo_long: paras.slice(1).join("\n\n") } : {}) };
+      const { data: exOwn } = await supabase.from("site_area_pages").select("id").eq("site_id", s.id).eq("area_boundary_id", bd.id).maybeSingle();
+      const { error: oErr } = exOwn ? await supabase.from("site_area_pages").update(own).eq("id", exOwn.id)
+        : await supabase.from("site_area_pages").insert({ ...own, site_id: s.id, area_boundary_id: bd.id });
+      if (oErr) errors.push(`${name} page: ${oErr.message}`);
+    }
   }
   // types: featured 4-8, created from the bc.realestate page of the same slug when the site doesn't have one
   const { data: portal } = await supabase.from("sites").select("id").eq("domain", "bc.realestate").in("city", keys).limit(1);
