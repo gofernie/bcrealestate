@@ -1,7 +1,11 @@
 import type { APIRoute } from "astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser } from "../../../lib/guideAccess";
+import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
 export const prerender = false;
 /* intent-questions-v2: features in plain words, questions must cover them */
 const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as any).process?.env?.[k] || "").trim();
+const pageSite = async (id: any) => { try { if (!id) return null; const db = createClient(env("PUBLIC_SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY")); const { data } = await db.from("intent_pages").select("site_id").eq("id", String(id)).maybeSingle(); return data?.site_id || null; } catch { return null; } };
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 const FLAGS: Record<string, string> = {
   requires_suite: "has a suite", requires_detached_suite: "detached suite (carriage house, garden suite, cottage)", requires_inhome_suite: "in-home suite",
@@ -26,7 +30,8 @@ function describe(f: any) {
   return out;
 }
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
+  const me = await getAdminUser(cookies);
   try {
     const b: any = await request.json();
     const key = env("ANTHROPIC_API_KEY"); if (!key) return json({ error: "No ANTHROPIC_API_KEY" }, 500);
@@ -46,6 +51,7 @@ Return ONLY JSON: [{"question":"...","example":"..."},{"question":"...","example
       body: JSON.stringify({ model: env("QUESTION_MODEL") || "claude-haiku-5-5", max_tokens: 1500, messages: [{ role: "user", content: prompt }] }),
     });
     const o: any = await r.json();
+    if (r.ok) await logAi({ user: me, site_id: await pageSite(b.page_id), kind: "copy-intent-questions", model: o.model, usage: o.usage });
     if (!r.ok) return json({ error: o?.error?.message || "AI " + r.status }, 500);
     const text = (o.content || []).map((c: any) => c.text || "").join("");
     let questions: any = null;

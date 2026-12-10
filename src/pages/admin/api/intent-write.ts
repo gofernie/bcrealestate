@@ -1,4 +1,6 @@
 import type { APIRoute } from "astro";
+import { getAdminUser } from "../../../lib/guideAccess";
+import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
 import { createClient } from "@supabase/supabase-js";
 import { marketBlock } from "../../../lib/guideGenerator";
 export const prerender = false;
@@ -6,7 +8,8 @@ export const prerender = false;
 const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as any).process?.env?.[k] || "").trim();
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
+  const me = await getAdminUser(cookies);
   try {
     const b: any = await request.json();
     const key = env("ANTHROPIC_API_KEY"); if (!key) return json({ error: "No ANTHROPIC_API_KEY" }, 500);
@@ -53,6 +56,7 @@ Return ONLY JSON with these keys:
       body: JSON.stringify({ model: env("COPY_MODEL") || "claude-sonnet-5-5", max_tokens: 3000, messages: [{ role: "user", content: prompt }] }),
     });
     const o: any = await r.json();
+    if (r.ok) await logAi({ user: me, site_id: page.site_id || null, kind: "copy-intent-write", model: o.model, usage: o.usage });
     if (!r.ok) return json({ error: o?.error?.message || "AI " + r.status }, 500);
     const text = (o.content || []).map((c: any) => c.text || "").join("");
     const s = text.indexOf("{"), e = text.lastIndexOf("}");

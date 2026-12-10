@@ -38,7 +38,13 @@ function group(keyFn: (r: any) => any, labelFn: (k: any) => string) {
 const total = R.reduce((a, r) => a + cost(r), 0);
 const drafts = R.filter((r) => r.kind === "research" || r.kind === "agent");
 const draftCost = drafts.reduce((a, r) => a + cost(r), 0);
-const other = R.filter((r) => !(r.kind === "research" || r.kind === "agent"));
+// copy-cost-v1: AI copywriting (kinds starting "copy-")
+const COPY_LABELS: Record<string, string> = { "copy-intent-autofill": "Search page Auto-fill", "copy-intent-write": "Search page write-up", "copy-intent-questions": "Search page questions", "copy-area": "Area page drafts", "copy-site-setup": "Site setup drafts", "copy-social": "Social captions", "copy-type-pages": "Type pages (weekly)" };
+const isCopy = (r: any) => String(r.kind || "").startsWith("copy-");
+const copyRuns = R.filter(isCopy);
+const copyCost = copyRuns.reduce((a, r) => a + cost(r), 0);
+const byCopy = (() => { const mp = new Map<string, any>(); for (const r of copyRuns) { const e = mp.get(r.kind) || { label: COPY_LABELS[r.kind] || r.kind, runs: 0, cost: 0 }; e.runs++; e.cost += cost(r); mp.set(r.kind, e); } return [...mp.values()].sort((a, b) => b.cost - a.cost); })();
+const other = R.filter((r) => !(r.kind === "research" || r.kind === "agent" || isCopy(r)));
 const bySite = group(siteOf, siteName);
 const byUser = group((r) => r.user_email || null, (k) => k || "(not tagged)");
 const byGuide = group((r) => r.guide_id || null, (k) => (k ? G.get(k)?.title || String(k).slice(0, 8) : "(no guide)"));
@@ -57,12 +63,16 @@ const fmtTime = (s: string) => new Date(s).toLocaleString("en-CA", { timeZone: "
   <section class="stats">
     <article><span>Total this month</span><strong>{money(total)}</strong></article>
     <article><span>Guide drafts</span><strong>{drafts.length}</strong><em>{drafts.length ? `${money(draftCost / drafts.length)} avg` : "-"}</em></article>
-    <article><span>Other AI calls</span><strong>{other.length}</strong><em>{money(total - draftCost)}</em></article>
+    <article><span>Copywriting</span><strong>{copyRuns.length}</strong><em>{copyRuns.length ? money(copyCost) : "-"}</em></article>
+    <article><span>Other AI calls</span><strong>{other.length}</strong><em>{money(total - draftCost - copyCost)}</em></article>
     <article><span>All runs</span><strong>{R.length}</strong></article>
   </section>
   <section class="grid">
     <article class="panel"><h2>By site</h2>{bySite.map((x) => <div class="row"><b>{x.label}</b><span>{x.runs} runs</span><strong>{money(x.cost)}</strong></div>)}{!bySite.length && <p class="none">Nothing yet.</p>}</article>
     <article class="panel"><h2>By user</h2>{byUser.map((x) => <div class="row"><b>{x.label}</b><span>{x.runs} runs</span><strong>{money(x.cost)}</strong></div>)}{!byUser.length && <p class="none">Nothing yet.</p>}</article>
+  </section>
+  <section class="grid">
+    <article class="panel"><h2>Copywriting</h2>{byCopy.map((x) => <div class="row"><b>{x.label}</b><span>{x.runs} runs</span><strong>{money(x.cost)}</strong></div>)}{!byCopy.length && <p class="none">No copywriting runs logged this month yet.</p>}</article>
   </section>
   <section class="grid">
     <article class="panel"><h2>By guide</h2>{byGuide.map((x) => <div class="row">{x.key !== "-" ? <a href={`/admin/guide-pages/${x.key}/edit`}><b>{x.label}</b></a> : <b>{x.label}</b>}<span>{x.runs} runs</span><strong>{money(x.cost)}</strong></div>)}{!byGuide.length && <p class="none">Nothing yet.</p>}</article>
@@ -88,7 +98,7 @@ const fmtTime = (s: string) => new Date(s).toLocaleString("en-CA", { timeZone: "
   .eyebrow { margin: 0 0 8px; font-size: .78rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #667085; }
   h1 { margin: 0; font-size: clamp(2rem, 4vw, 3.25rem); letter-spacing: -0.04em; }
   .sub { color: #667085; } .sub a { text-decoration: none; padding: 0 6px; color: #2f6f73; font-weight: 700; }
-  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 28px 0; }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 28px 0; }
   .stats article, .panel { background: #fff; border: 1px solid #eaecf0; border-radius: 22px; box-shadow: 0 14px 40px rgba(16,24,40,.06); }
   .stats article { padding: 20px; } .stats span { display: block; color: #667085; font-weight: 700; font-size: .86rem; }
   .stats strong { display: block; margin-top: 8px; font-size: 2rem; } .stats em { font-style: normal; color: #667085; font-size: .9rem; }

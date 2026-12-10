@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { logAi } from "../aiLog"; // copy-cost-v1
 
 // Property-type pages only. Weekly refresh: netlify/functions/type-copy-schedule.ts
 export const TYPE_PAGES: Record<string, { type: string; label: string }> = {
@@ -54,6 +55,7 @@ ${JSON.stringify(facts, null, 2)}`;
     body: JSON.stringify({ model: process.env.COPY_MODEL || "claude-sonnet-5-5", max_tokens: 8000, messages: [{ role: "user", content: prompt }] }),
   });
   const body = await res.json();
+  if (res.ok) await logAi({ kind: "copy-type-pages", model: body.model, usage: body.usage });
   if (!res.ok) throw new Error(`Anthropic ${res.status}: ${JSON.stringify(body)}`);
   const text = (body.content || []).map((c: any) => c.text || "").join("");
   const s = text.indexOf("{"), e = text.lastIndexOf("}");

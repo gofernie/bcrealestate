@@ -1,4 +1,6 @@
 import type { APIRoute } from "astro";
+import { getAdminUser } from "../../../lib/guideAccess";
+import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
 import { createClient } from "@supabase/supabase-js";
 
 export const prerender = false;
@@ -6,6 +8,7 @@ export const prerender = false;
 const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as any).process?.env?.[k] || "").trim();
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const pageSite = async (id: any) => { try { if (!id) return null; const db = createClient(env("PUBLIC_SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY")); const { data } = await db.from("intent_pages").select("site_id").eq("id", String(id)).maybeSingle(); return data?.site_id || null; } catch { return null; } };
 const title = (s: string) => String(s || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const median = (v: number[]) => {
   const s = v.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
@@ -14,7 +17,8 @@ const median = (v: number[]) => {
   return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
 };
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
+  const me = await getAdminUser(cookies);
   try {
     const key = env("ANTHROPIC_API_KEY");
     if (!key) return json({ error: "ANTHROPIC_API_KEY is not set" }, 500);
@@ -132,6 +136,7 @@ ${JSON.stringify(facts, null, 2)}`;
         }),
       });
       const body = await r.json();
+      if (r.ok) await logAi({ user: me, site_id: await pageSite(f.page_id), kind: "copy-intent-autofill", model: body.model, usage: body.usage });
       if (!r.ok) throw new Error(`Anthropic ${r.status}: ${body?.error?.message || "request failed"}`);
       let out: any = (body.content || []).find((c: any) => c.type === "tool_use")?.input;
       if (!out) {

@@ -1,6 +1,7 @@
 // site-setup-v1: draft the 3 featured-area cards and the five home-type card lines from a person's answers.
 // Agent sites: the agent's voice. bc.realestate: a neutral, factual voice. Facts only from the answers (+ shared area notes).
 import type { APIRoute } from "astro";
+import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
 import { createClient } from "@supabase/supabase-js";
 import { getAdminUser, allowedSiteIds } from "../../../lib/guideAccess";
 import { SETUP_TYPES, AREA_QUESTIONS, cityKeys, titleCase } from "../../../lib/siteSetup";
@@ -58,6 +59,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 6000, messages: [{ role: "user", content: prompt }] }),
   }).catch(() => null);
   const o: any = r ? await r.json().catch(() => ({})) : {};
+  if (r?.ok) await logAi({ user: me, site_id: site.id, kind: "copy-site-setup", model: o.model, usage: o.usage });
   if (!r || !r.ok) return json({ error: o?.error?.message || "The writer did not respond. Try again." }, 502);
   const text = (o.content || []).map((c: any) => c.text || "").join("").trim();
   let draft: any = null;

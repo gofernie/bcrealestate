@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
 import { createClient } from "@supabase/supabase-js";
 import { getAdminUser, canEditGuide, allowedSiteIds } from "../../../lib/guideAccess";
 import { getBranding, getSocialInfo, stripText } from "../../../lib/socialInfo";
@@ -64,6 +65,7 @@ ${pageText ? `\nPage text for facts:\n${pageText}` : ""}`;
     body: JSON.stringify({ model, max_tokens: 1200, messages: [{ role: "user", content: prompt }] }),
   });
   const data: any = await res.json().catch(() => ({}));
+  if (res.ok) await logAi({ user: me, site_id: siteId || null, kind: "copy-social", model: data.model || model, usage: data.usage });
   if (!res.ok) return json({ error: `AI error ${res.status}` }, 502);
   const out = (data.content || []).map((c: any) => c.text || "").join("");
   let parsed: any = {};

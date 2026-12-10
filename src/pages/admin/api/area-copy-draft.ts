@@ -2,6 +2,7 @@
 // Agent sites get the agent's voice; bc.realestate gets a neutral, factual voice. Either way the facts come from the
 // answers and the shared copy only, nothing invented, and the wording is fresh (not a rewrite of the shared copy).
 import type { APIRoute } from "astro";
+import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
 import { createClient } from "@supabase/supabase-js";
 import { getAdminUser, allowedSiteIds } from "../../../lib/guideAccess";
 import { copyOverlap } from "../../../lib/copySimilarity";
@@ -55,6 +56,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 2000, messages: [{ role: "user", content: prompt }] }),
   }).catch(() => null);
   const o: any = r ? await r.json().catch(() => ({})) : {};
+  if (r?.ok) await logAi({ user: me, site_id: site.id, kind: "copy-area", model: o.model, usage: o.usage });
   if (!r || !r.ok) return json({ error: o?.error?.message || "The writer did not respond. Try again." }, 502);
   const text = (o.content || []).map((c: any) => c.text || "").join("").trim();
   let draft: any = null;
