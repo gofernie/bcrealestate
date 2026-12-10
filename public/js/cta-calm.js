@@ -103,6 +103,8 @@
 
     textEls(/\bis nearby\b/i).forEach((el) => {
       if (card.contains(el)) return;
+      /* nearby-copy-guard-v1: only short "X is nearby" prompts, never guide/overview paragraphs that happen to say it */
+      if ((el.textContent || "").trim().length > 140 || el.closest("#guide, .area-flow, .intent-guide")) return;
       const bar = climb(el, (n) => ctrlCount(n) >= 1, 4);
       if (!bar || bar.contains(card) || ctrlCount(bar) !== 1) return;
       const ctrl = bar.querySelector("button, a[href]");
