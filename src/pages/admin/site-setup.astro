@@ -40,6 +40,7 @@ if (Astro.request.method === "POST") {
       intro_copy: clean(fd.get(`intro_${aSlug}`)), seo_long: clean(fd.get(`copy_${aSlug}`)), seo_heading: `Living in ${name}`, // setup-copy-v3: the intro is also the home-page card (after the live numbers); lifestyle_angle is the page kind, never copy
       seo_title: `${name} Homes for Sale | ${cityName} BC`, meta_description: clean(fd.get(`intro_${aSlug}`)) || clean(fd.get(`card_${aSlug}`)),
       is_published: true, featured_rank: i + 1,
+      setup_answers: Object.fromEntries(AREA_QUESTIONS.map(([k]) => [k, String(fd.get(`ans_${aSlug}__${k}`) || "").trim()]).filter(([, v]) => v)), // setup-takes-v1
     };
     const ex = (existing || []).find((p: any) => p.slug === slug);
     const { data: saved, error } = ex ? await supabase.from("intent_pages").update(row).eq("id", ex.id).select("id").single()
@@ -51,7 +52,7 @@ if (Astro.request.method === "POST") {
   const { data: invRows } = await supabase.from("listing_rows").select("normalized_type,price,description").in("normalized_city", keys).eq("status", "A");
   for (const [i, t] of SETUP_TYPES.entries()) {
     const tIntro = clean(fd.get(`tintro_${t.slug}`)), tCopy = clean(fd.get(`tcopy_${t.slug}`));
-    const row: any = { intro_copy: tIntro, seo_long: tCopy, ...(tCopy ? { seo_heading: `${t.label} in ${cityName}`, seo_intro: null, seo_body: null, market_commentary: null } : {}), is_published: true, featured_rank: 4 + i }; // own copy replaces the old generated guide paragraphs
+    const row: any = { intro_copy: tIntro, seo_long: tCopy, ...(tCopy ? { seo_heading: `${t.label} in ${cityName}`, seo_intro: null, seo_body: null, market_commentary: null } : {}), is_published: true, featured_rank: 4 + i, setup_answers: { take: String(fd.get(`take_${t.slug}`) || "").trim() } }; // setup-takes-v1; own copy replaces the old generated guide paragraphs
     // short-slug-v1: "condos" is the main page; an old "fernie-condos" twin hands over its menu spot and then 301s to it
     const ex = (existing || []).find((p: any) => p.slug === t.slug) || (existing || []).find((p: any) => p.slug === `${pageCity}-${t.slug}`);
     const twin = ex && ex.slug === t.slug ? (existing || []).find((p: any) => p.slug === `${pageCity}-${t.slug}`) : null;
@@ -85,7 +86,7 @@ const site = await loadSite(siteId);
 const keys = site ? cityKeys(site.city) : [];
 const cityName = site ? titleCase(site.city) : "";
 const { data: areas } = site ? await supabase.from("area_boundaries").select("area_slug,area_name").in("city", keys).order("area_name") : { data: [] };
-const { data: pages } = site ? await supabase.from("intent_pages").select("slug,intro_copy,seo_long,meta_description,featured_rank,is_published").eq("site_id", site.id) : { data: [] };
+const { data: pages } = site ? await supabase.from("intent_pages").select("slug,intro_copy,seo_long,meta_description,featured_rank,is_published,setup_answers").eq("site_id", site.id) : { data: [] };
 const { data: rows } = site ? await supabase.from("listing_rows").select("normalized_type,price,description").in("normalized_city", keys).eq("status", "A") : { data: [] };
 const featured = (pages || []).filter((p: any) => p.is_published && p.featured_rank != null && p.featured_rank <= 3 && /-homes$/.test(p.slug)).sort((a: any, b: any) => a.featured_rank - b.featured_rank);
 const pickedAreas = featured.map((p: any) => p.slug.replace(/-homes$/, "")).filter((s: string) => (areas || []).some((a: any) => a.area_slug === s));
@@ -150,7 +151,7 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
               {(areas || []).map((a: any) => { const p = pageFor(`${a.area_slug}-homes`); return (
                 <div class="area-block" data-area={a.area_slug} hidden={!pickedAreas.includes(a.area_slug)}>
                   <h2>{a.area_name}</h2>
-                  {AREA_QUESTIONS.map(([k, q]) => <div><label>{q}</label><textarea data-q={`${a.area_slug}:${k}`}></textarea></div>)}
+                  {AREA_QUESTIONS.map(([k, q]) => <div><label>{q}</label><textarea data-q={`${a.area_slug}:${k}`} name={`ans_${a.area_slug}__${k}`}>{p?.setup_answers?.[k] || ""}</textarea></div>)}
                   <label>Intro <span class="hint">· top of the area's page, and the start of its home-page card</span></label><textarea name={`intro_${a.area_slug}`}>{p?.intro_copy || ""}</textarea>
                   <label>About living there <span class="hint">· your full take, as long as your answers</span></label><textarea name={`copy_${a.area_slug}`} style="min-height:120px;">{p?.seo_long || ""}</textarea>
                 </div>); })}
@@ -160,7 +161,7 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
               {SETUP_TYPES.map((t) => { const p = pageFor(t.slug); const dl = typeStatLine(rows || [], t.type); return (
                 <div>
                   <label>{t.label}</label>
-                  <textarea data-take={t.slug} style="min-height:64px;" placeholder={`Your take: what buyers should know about ${t.plural} in ${cityName}. Write as much as you like.`}></textarea>
+                  <textarea data-take={t.slug} name={`take_${t.slug}`} style="min-height:64px;" placeholder={`Your take: what buyers should know about ${t.plural} in ${cityName}. Write as much as you like.`}>{p?.setup_answers?.take || ""}</textarea>
                   <div class="grid2">
                     <div><label>Intro <span class="hint">· top of the {t.label} page; the home-page card shows today's numbers ("{dl}") then the start of this</span></label><textarea name={`tintro_${t.slug}`}>{/^\d+ (for sale|listings?)\b|^No .* for sale/i.test(String(p?.intro_copy || "")) ? "" : (p?.intro_copy || "")}</textarea></div>
                     <div><label>About buying {t.plural} here <span class="hint">· your full take, as long as your answer</span></label><textarea name={`tcopy_${t.slug}`} style="min-height:120px;">{p?.seo_long || ""}</textarea></div>
