@@ -73,6 +73,11 @@ async function purgeListingCache(city: string) {
     }
     await purgeCache({ tags });
     console.log("listing cache purged", c);
+    // listing-refresh-warm-v1: re-render this city's pages right away so a visitor never gets the cold 4-5s render
+    try {
+      const wr = await fetch(`https://bc.realestate/.netlify/functions/cache-warm-background?host=bc.realestate&prefix=${encodeURIComponent("/" + c)}`, { method: "POST" });
+      console.log("listing warm started", c, wr.status);
+    } catch (e) { console.error("listing warm failed", c, e); }
   } catch (e) {
     console.error("listing cache purge failed", c, e);
   }
