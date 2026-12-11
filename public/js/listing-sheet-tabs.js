@@ -352,7 +352,7 @@
   // cta-guy-v2: a host in a suit beside the house, gesturing visitors in (open hand toward the door)
   // host-look-v1: the host is drawn from the agent's chosen look (hair, colour, beard, glasses, smile),
   // set in Admin > Site settings and printed on the page as data-host-look. No look set = the default host.
-  const HOST_DEFAULT = { hair: "short", hairColor: "#3b2f2a", beard: "none", glasses: false, smile: "smile" };
+  const HOST_DEFAULT = { figure: "man", hair: "short", hairColor: "#3b2f2a", beard: "none", glasses: false, smile: "smile" };
   const hostLook = () => {
     try { const raw = document.querySelector("[data-host-look]")?.getAttribute("data-host-look"); return { ...HOST_DEFAULT, ...(raw ? JSON.parse(raw) : {}) }; }
     catch { return { ...HOST_DEFAULT }; }
@@ -373,7 +373,11 @@
     };
     const glasses = L.glasses ? '<path class="glasses" d="M89.1 37.3a.75.75 0 1 0 1.5 0a.75.75 0 1 0 -1.5 0zM91.4 37.3a.75.75 0 1 0 1.5 0a.75.75 0 1 0 -1.5 0zM90.6 37.2h.8"/>' : "";
     const mouth = L.smile === "grin" ? '<path class="grin" d="M89.7 38.6q1.3 1.6 2.6 0z"/>' : '<path class="mouth" d="M90.2 38.9q.8.6 1.6 0"/>';
-    return `<g class="guy" transform="translate(${dx} 0)"><path class="i" d="M89.7 48.8l-.6 6.2M92.3 48.8l.6 6.2"/><path class="suit" d="M88 41.6c0-.6.5-1 1-1h4c.5 0 1 .4 1 1l.6 7.4h-7.2z"/><path class="shirt" d="M90.1 40.8h1.8L91 43.4z"/><path class="tie" d="M91 41.9l-.55 2.9.55 1 .55-1z"/><path class="i" d="M94 42.6l.9 5.6"/><path class="i guy-arm" d="M88 42.8l-3.2.4-1.4-.9"/><circle class="w head" cx="91" cy="37.2" r="3.1"/>${HAIR[L.hair] || HAIR.short}${BEARD[L.beard] || ""}<circle class="eye" cx="90" cy="37.2" r=".34"/><circle class="eye" cx="92" cy="37.2" r=".34"/>${glasses}${mouth}</g>`;
+    // Man: suit and tie. Woman: fitted blazer, skirt, no tie.
+    const body = L.figure === "woman"
+      ? '<path class="i" d="M90.1 49.8l-.3 5.2M91.9 49.8l.3 5.2"/><path class="suit" d="M88.3 41.6c0-.6.5-1 1-1h3.4c.5 0 1 .4 1 1l.2 4.6h-5.8z"/><path class="suit" d="M88.2 46.2h5.6l1 3.8h-7.6z"/><path class="shirt" d="M90.1 40.8h1.8L91 43.6z"/><path class="i" d="M93.7 42.6l.9 4.6"/><path class="i guy-arm" d="M88.3 42.8l-3.2.4-1.4-.9"/>'
+      : '<path class="i" d="M89.7 48.8l-.6 6.2M92.3 48.8l.6 6.2"/><path class="suit" d="M88 41.6c0-.6.5-1 1-1h4c.5 0 1 .4 1 1l.6 7.4h-7.2z"/><path class="shirt" d="M90.1 40.8h1.8L91 43.4z"/><path class="tie" d="M91 41.9l-.55 2.9.55 1 .55-1z"/><path class="i" d="M94 42.6l.9 5.6"/><path class="i guy-arm" d="M88 42.8l-3.2.4-1.4-.9"/>';
+    return `<g class="guy" transform="translate(${dx} 0)">${body}<circle class="w head" cx="91" cy="37.2" r="3.1"/>${HAIR[L.hair] || HAIR.short}${BEARD[L.beard] || ""}<circle class="eye" cx="90" cy="37.2" r=".34"/><circle class="eye" cx="92" cy="37.2" r=".34"/>${glasses}${mouth}</g>`;
   };
   const GUY_DX = { "cta-town": 12, "cta-land": 12 };
   SUBJECT["cta-sign"] = '<path class="i" d="M48 52V18M48 20h30"/><path class="i" d="M56 20v6M70 20v6"/><rect class="a" x="52" y="26" width="24" height="13" rx="2"/><text x="64" y="35.5" text-anchor="middle" font-size="7" font-weight="800" style="stroke:none;fill:#fff;font-family:system-ui,sans-serif">OPEN</text><circle class="a" cx="42" cy="47" r="5"/><circle class="a" cx="82" cy="47" r="4"/>';

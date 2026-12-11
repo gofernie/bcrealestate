@@ -11,6 +11,7 @@ const json = (body: unknown, status = 200) =>
 const pick = <T extends string>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(v as T) ? (v as T) : d);
 function clean(raw: any) {
   return {
+    figure: pick(raw?.figure, ["man", "woman"] as const, "man"),
     hair: pick(raw?.hair, ["bald", "short", "long", "curly"] as const, "short"),
     hairColor: /^#[0-9a-f]{6}$/i.test(String(raw?.hairColor || "")) ? String(raw.hairColor) : "#3b2f2a",
     beard: pick(raw?.beard, ["none", "stubble", "full"] as const, "none"),
