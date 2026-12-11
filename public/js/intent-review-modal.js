@@ -7401,9 +7401,22 @@ sheetImage?.addEventListener("touchend", (event) => {
         let sheetSwipeStartX = 0;
         let sheetSwipeStartY = 0;
 
+        // swipe-skip-hscroll-v1: no listing swipe from the tab bar or any sideways-scrolling strip
+        const inSideScroller = (el) => {
+          for (let n = el; n && n !== sheet; n = n.parentElement) {
+            if (n.matches?.(".st-tabs")) return true;
+            if (n.scrollWidth > n.clientWidth + 2) {
+              const ox = getComputedStyle(n).overflowX;
+              if (ox === "auto" || ox === "scroll") return true;
+            }
+          }
+          return false;
+        };
+
        sheet?.addEventListener("touchstart", (event) => {
           if (event.target.closest(".panel__image-stage")) return;
           if (event.target.closest(".panel__mini-map")) return;
+          if (inSideScroller(event.target)) return;
 
           sheetSwipeStartX = event.changedTouches[0].screenX;
           sheetSwipeStartY = event.changedTouches[0].screenY;
@@ -7412,6 +7425,7 @@ sheetImage?.addEventListener("touchend", (event) => {
        sheet?.addEventListener("touchend", (event) => {
           if (event.target.closest(".panel__image-stage")) return;
           if (event.target.closest(".panel__mini-map")) return;
+          if (inSideScroller(event.target)) return;
 
           const dx = event.changedTouches[0].screenX - sheetSwipeStartX;
           const dy = event.changedTouches[0].screenY - sheetSwipeStartY;
