@@ -85,7 +85,10 @@
   #sheet-cta .st-ill .guy .suit { fill: #33414d; }
   #sheet-cta .st-ill .guy .shirt { fill: #fff; stroke: none; }
   #sheet-cta .st-ill .guy .tie { fill: var(--acc); stroke: none; }
-  #sheet-cta .st-ill .guy :is(.hair, .eye) { fill: #22323d; stroke: none; }
+  #sheet-cta .st-ill .guy .eye { fill: #22323d; stroke: none; }
+  #sheet-cta .st-ill .guy .grin { fill: #fff; stroke-width: .4; }
+  #sheet-cta .st-ill .guy .hairline { fill: none; stroke-width: .9; }
+  #sheet-cta .st-ill .guy .glasses { fill: none; stroke-width: .35; }
   #sheet-cta .st-ill .guy .mouth { fill: none; stroke-width: .4; }
   #sheet-cta .st-ill .guy-arm { transform-box: fill-box; transform-origin: 100% 0; animation: guyWave 3.2s ease-in-out infinite; }
   @keyframes guyWave { 0%, 60%, 100% { transform: rotate(0deg); } 75% { transform: rotate(10deg); } }
@@ -347,7 +350,32 @@
   // Banner subjects, themed per section and rotated per listing: visiting (CTA) and money (Costs).
   SUBJECT["cta-door"] = '<path class="w" d="M42 48V29l18-13 18 13v19z"/><path class="a" d="M39 30l21-16 21 16"/><rect class="i" x="55" y="35" width="10" height="13"/><path class="w" d="M55 35l-6 3v12l6-2z"/><path class="a" d="M53 48h14l7 8H46z"/><rect class="i" x="68" y="33" width="6" height="6"/><circle class="a" cx="38" cy="45" r="4"/><circle class="a" cx="82" cy="45" r="4"/>';
   // cta-guy-v2: a host in a suit beside the house, gesturing visitors in (open hand toward the door)
-  const guyAt = (dx) => '<g class="guy" transform="translate(' + dx + ' 0)"><path class="i" d="M89.7 48.8l-.6 6.2M92.3 48.8l.6 6.2"/><path class="suit" d="M88 41.6c0-.6.5-1 1-1h4c.5 0 1 .4 1 1l.6 7.4h-7.2z"/><path class="shirt" d="M90.1 40.8h1.8L91 43.4z"/><path class="tie" d="M91 41.9l-.55 2.9.55 1 .55-1z"/><path class="i" d="M94 42.6l.9 5.6"/><path class="i guy-arm" d="M88 42.8l-3.2.4-1.4-.9"/><circle class="w head" cx="91" cy="37.4" r="2.6"/><path class="hair" d="M88.5 36.4c.2-1.6 1.2-2.5 2.5-2.5s2.4.9 2.5 2.5c-.7-.5-1.5-.8-2.5-.8s-1.8.3-2.5.8z"/><circle class="eye" cx="90" cy="37.6" r=".34"/><circle class="eye" cx="92" cy="37.6" r=".34"/><path class="mouth" d="M90.3 38.8q.7.45 1.4 0"/></g>';
+  // host-look-v1: the host is drawn from the agent's chosen look (hair, colour, beard, glasses, smile),
+  // set in Admin > Site settings and printed on the page as data-host-look. No look set = the default host.
+  const HOST_DEFAULT = { hair: "short", hairColor: "#3b2f2a", beard: "none", glasses: false, smile: "smile" };
+  const hostLook = () => {
+    try { const raw = document.querySelector("[data-host-look]")?.getAttribute("data-host-look"); return { ...HOST_DEFAULT, ...(raw ? JSON.parse(raw) : {}) }; }
+    catch { return { ...HOST_DEFAULT }; }
+  };
+  const safeColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(String(c || "")) ? c : HOST_DEFAULT.hairColor);
+  window.__hostSvg = (look, dx = 0) => {
+    const L = { ...HOST_DEFAULT, ...(look || {}) }, col = safeColor(L.hairColor);
+    const HAIR = {
+      bald: `<path class="hairline" style="stroke:${col}" d="M88.2 36.6q-.2 1.2.2 2.1M93.8 36.6q.2 1.2-.2 2.1"/>`,
+      short: `<path style="fill:${col};stroke:none" d="M87.9 36.6c0-2.2 1.4-3.6 3.1-3.6s3.1 1.4 3.1 3.5c-.8-.8-1.8-1.3-3.1-1.3s-2.3.5-3.1 1.4z"/>`,
+      long: `<path style="fill:${col};stroke:none" d="M87.6 40.6c-.5-2.4-.4-4.6.6-5.9.7-1 1.7-1.6 2.8-1.6s2.1.6 2.8 1.6c1 1.3 1.1 3.5.6 5.9-.4-1.3-.6-2.6-.7-3.8-.9-.6-1.8-.9-2.7-.9s-1.9.3-2.7.9c-.1 1.2-.3 2.5-.7 3.8z"/>`,
+      curly: `<path style="fill:${col};stroke:none" d="M87.8 37c-.6-.9-.2-2 .6-2.3 0-1 1-1.7 1.9-1.3.5-.7 1.6-.7 2.1 0 .9-.4 1.9.3 1.9 1.3.8.3 1.2 1.4.6 2.3-.9-.7-2-1.1-3.5-1.1s-2.6.4-3.6 1.1z"/>`,
+    };
+    const BEARD = {
+      none: "",
+      stubble: `<path style="fill:${col};stroke:none;opacity:.35" d="M88.4 38.6q2.6 3.6 5.2 0q-.1 2.4-2.6 2.6q-2.5-.2-2.6-2.6z"/>`,
+      full: `<path style="fill:${col};stroke:none" d="M88.2 38.2q.2 3.2 2.8 3.2t2.8-3.2q-.6 1-1.3 1.1-.4-.5-1.5-.5t-1.5.5q-.7-.1-1.3-1.1z"/>`,
+    };
+    const glasses = L.glasses ? '<path class="glasses" d="M89.1 37.3a.75.75 0 1 0 1.5 0a.75.75 0 1 0 -1.5 0zM91.4 37.3a.75.75 0 1 0 1.5 0a.75.75 0 1 0 -1.5 0zM90.6 37.2h.8"/>' : "";
+    const mouth = L.smile === "grin" ? '<path class="grin" d="M89.7 38.6q1.3 1.6 2.6 0z"/>' : '<path class="mouth" d="M90.2 38.9q.8.6 1.6 0"/>';
+    return `<g class="guy" transform="translate(${dx} 0)"><path class="i" d="M89.7 48.8l-.6 6.2M92.3 48.8l.6 6.2"/><path class="suit" d="M88 41.6c0-.6.5-1 1-1h4c.5 0 1 .4 1 1l.6 7.4h-7.2z"/><path class="shirt" d="M90.1 40.8h1.8L91 43.4z"/><path class="tie" d="M91 41.9l-.55 2.9.55 1 .55-1z"/><path class="i" d="M94 42.6l.9 5.6"/><path class="i guy-arm" d="M88 42.8l-3.2.4-1.4-.9"/><circle class="w head" cx="91" cy="37.2" r="3.1"/>${HAIR[L.hair] || HAIR.short}${BEARD[L.beard] || ""}<circle class="eye" cx="90" cy="37.2" r=".34"/><circle class="eye" cx="92" cy="37.2" r=".34"/>${glasses}${mouth}</g>`;
+  };
+  const GUY_DX = { "cta-town": 12, "cta-land": 12 };
   SUBJECT["cta-sign"] = '<path class="i" d="M48 52V18M48 20h30"/><path class="i" d="M56 20v6M70 20v6"/><rect class="a" x="52" y="26" width="24" height="13" rx="2"/><text x="64" y="35.5" text-anchor="middle" font-size="7" font-weight="800" style="stroke:none;fill:#fff;font-family:system-ui,sans-serif">OPEN</text><circle class="a" cx="42" cy="47" r="5"/><circle class="a" cx="82" cy="47" r="4"/>';
   SUBJECT["cost-coins"] = '<path class="a" d="M38 52v-6h18v6zM38 46v-6h18v6zM38 40v-6h18v6zM62 52v-6h18v6zM62 46v-6h18v6z"/><path class="w" d="M63 40V32l8-7 8 7v8z"/><path class="a" d="M61 33l10-9 10 9"/><rect class="i" x="69" y="34" width="4" height="6"/>';
   SUBJECT["cost-calc"] = '<rect class="w" x="48" y="20" width="24" height="32" rx="3"/><rect class="a" x="52" y="24" width="16" height="7" rx="1"/><path class="i" d="M54 36h2M59 36h2M64 36h2M54 41h2M59 41h2M64 41h2M54 46h2M59 46h2"/><rect class="a" x="63" y="44" width="4" height="5" rx="1"/>';
@@ -357,7 +385,6 @@
   SUBJECT["cta-land"] = '<path class="a" d="M30 50l14-6h34l14 6z"/><path class="i" d="M34 50l2-14M88 50l-2-14M44 44l1-12M76 44l-1-12"/><path class="a" d="M34 36l5 2-5 2M86 36l-5 2 5 2"/><path class="i" d="M58 46V22"/><rect class="w" x="50" y="22" width="22" height="12" rx="1"/><path class="i" d="M54 27h14M54 30h9"/>';
   // cta-guy-v3: the host stands beside every CTA picture (wider buildings get him a little further out)
   SUBJECT["cta-mobile"] = '<path class="w" d="M34 49V35h50v14z"/><path class="a" d="M32 36l3-5h48l3 5z"/><path class="i" d="M34 46h50"/><rect class="i" x="39" y="38" width="8" height="5"/><rect class="i" x="50" y="38" width="8" height="5"/><rect class="a" x="63" y="37" width="7" height="12"/><path class="a" d="M60 49h13l3 5H57z"/><rect class="i" x="74" y="38" width="6" height="5"/>';
-  for (const [k, dx] of [["cta-mobile", 5], ["cta-door", 5], ["cta-cabin", 5], ["cta-sign", 5], ["cta-condo", 5], ["cta-town", 12], ["cta-land", 12]]) SUBJECT[k] += guyAt(dx);
   // CTA shows the kind of home this is; a few houses get the "open house" sign for variety
   const ctaSubject = (key, d) => {
     const c = window.__sheetActiveCard;
@@ -433,7 +460,7 @@
     return `<svg viewBox="0 0 200 62" aria-hidden="true" preserveAspectRatio="${/^(cta|cost)/.test(cat) ? "xMidYMax slice" : "xMidYMid meet"}" style="${vars}">
     <rect class="sky" width="200" height="62"/>${showSun ? `<circle class="sun" cx="${sunX}" cy="14" r="7"/>` : ""}
     ${BACK.filter(has).map((k) => LAYERS[k]).join("")}${ground}${FRONT.filter(has).map((k) => LAYERS[k]).join("")}
-    <g class="subj" transform="translate(40 4)">${SUBJECT[cat] || SUBJECT[norm(cat)] || PIN}</g></svg>`;
+    <g class="subj" transform="translate(40 4)">${SUBJECT[cat] || SUBJECT[norm(cat)] || PIN}${/^cta/.test(cat) ? window.__hostSvg(hostLook(), GUY_DX[cat] ?? 5) : ""}</g></svg>`;
   };
 
   // nearby-on-map-v1: put the Nearby places on the modal's map (the same map the top "Map" button opens).
@@ -644,7 +671,11 @@
     #sheet-cta .sc-card { grid-template-columns: 1fr; }
     #sheet-cta .sc-art { order: -1; }
     #sheet-cta .sc-art svg { min-height: 0; height: 110px; }
-    #sheet-cta .sc-quick { grid-template-columns: 1fr; }
+    /* quick-tiles-row-v1: on phones the three tiles sit in one compact row (icon over a short label) */
+    #sheet-cta .sc-quick { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    #sheet-cta .sc-quick button { flex-direction: column; justify-content: center; gap: 6px; padding: 12px 6px; text-align: center; }
+    #sheet-cta .sc-quick b { font-size: .82rem; line-height: 1.2; }
+    #sheet-cta .sc-quick small { display: none; }
   }
 
   /* "Your take" row: three clear tiles */

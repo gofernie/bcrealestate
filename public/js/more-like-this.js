@@ -11,10 +11,10 @@
   const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const k$ = (n) => (n >= 1e6 ? `$${(n / 1e6).toFixed(n % 1e6 ? 2 : 0).replace(/\.?0+$/, "")}M` : `$${Math.round(n / 1000)}K`);
   const cache = new Map();
-  let section = null, current = "";
+  let section = null, current = "", nopeKey = "";
 
   const css = `
-  #sheet-mlt { margin: 14px 0 6px; padding: 18px 18px 16px; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; color: #152536; }
+  #sheet-mlt { text-align: left; margin: 26px 16px 18px; padding: 18px 18px 16px; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; color: #152536; }
   #sheet-mlt .mlt-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
   #sheet-mlt .mlt-eyebrow { color: var(--accent, #2f6f73); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
   #sheet-mlt h3 { margin: 4px 0 2px; font-size: 1.2rem; }
@@ -41,7 +41,10 @@
   #sheet-mlt .mlt-msg { flex-basis: 100%; margin: 0; font-size: .8rem; color: #65717c; }
   #sheet-mlt .mlt-msg.err { color: #b3261e; }
   #sheet-mlt .mlt-alert.done form { display: none; }
-  @media (max-width: 640px) { #sheet-mlt { padding: 16px 14px; } #sheet-mlt .mlt-row { grid-auto-columns: 62%; } }
+  #sheet-mlt .mlt-alert-text, #sheet-mlt .mlt-msg { text-align: left; }
+  #sheet-mlt.is-nope { border-color: color-mix(in srgb, var(--accent, #2f6f73) 45%, #fff); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2f6f73) 12%, transparent); transition: box-shadow .3s ease; }
+  #sheet-mlt form { min-width: 0; } #sheet-mlt form input, #sheet-mlt form button { box-sizing: border-box; max-width: 100%; }
+  @media (max-width: 640px) { #sheet-mlt { margin: 22px 0 14px; padding: 16px 14px; } #sheet-mlt .mlt-row { grid-auto-columns: 62%; } #sheet-mlt form { flex-direction: column; flex-basis: 100%; } #sheet-mlt form button { width: 100%; } #sheet-mlt form input { flex: 0 0 auto; height: 46px; width: 100%; } }
   html[data-theme="dark"] #sheet-mlt { background: #151918; border-color: #2c3533; color: #e8eeee; }
   html[data-theme="dark"] #sheet-mlt .mlt-card { background: #1b201f; border-color: #2c3533; }
   html[data-theme="dark"] #sheet-mlt input { background: #0f1312; color: #e8eeee; border-color: #3a4645; }
@@ -141,9 +144,9 @@
     const engage = document.getElementById("sheet-engage");
     if (!engage) return null;
     if (!section) { section = document.createElement("section"); section.id = "sheet-mlt"; section.setAttribute("aria-label", "More like this"); }
-    const cta = document.getElementById("sheet-cta");
-    if (cta && cta.parentElement === engage) { if (cta.nextElementSibling !== section) cta.after(section); }
-    else if (section.parentElement !== engage) engage.appendChild(section);
+    // mlt-bottom-v1: last thing in the listing, after the details, so the top stays about this home
+    const body = engage.parentElement;
+    if (body && body.lastElementChild !== section) body.appendChild(section);
     return section;
   }
 
@@ -163,7 +166,7 @@
       <div class="mlt-head">
         <div>
           <span class="mlt-eyebrow">More like this</span>
-          <h3>${total > list.length ? `${total} more` : "More"} ${esc(TYPE_WORD[c.type])} like this one</h3>
+          <h3>${nopeKey === key ? "Not this one? Here are similar homes" : `${total > list.length ? `${total} more` : "More"} ${esc(TYPE_WORD[c.type])} like this one`}</h3>
           <p class="mlt-sub">${esc(describe(c).replace(/^\w/, (m) => m.toUpperCase()))}</p>
         </div>
         ${total > list.length ? `<a class="mlt-all" href="${esc(all)}" data-astro-reload>See all ${total} →</a>` : ""}
@@ -239,11 +242,29 @@
     });
   }
 
+  // mlt-bottom-v1: the "… more like this" pill jumps down to this section; tapping Nope brings it into view.
+  const reveal = (asNope) => {
+    if (!section || section.hidden) return false;
+    if (asNope) {
+      nopeKey = current; section.classList.add("is-nope");
+      const h = section.querySelector("h3"); if (h) h.textContent = "Not this one? Here are similar homes";
+    }
+    section.scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  };
+  document.addEventListener("click", (e) => {
+    const t = e.target instanceof Element ? e.target : null; if (!t) return;
+    const pill = t.closest("#preview-sheet a.ls-link");
+    if (pill && /more like this/i.test(pill.textContent || "") && reveal(false)) { e.preventDefault(); e.stopPropagation(); return; }
+    if (t.closest("#preview-sheet .decision-btn--pass")) setTimeout(() => reveal(true), 350);
+  }, true);
+
   window.renderMoreLikeThis = (card) => {
     if (!card) return;
     const key = String(card.dataset.mls || card.dataset.listingId || "").toLowerCase();
     if (!key || !place()) return;
     current = key;
+    section.classList.toggle("is-nope", nopeKey === key);
     if (!cache.has(key)) {
       section.hidden = false;
       section.innerHTML = `<span class="mlt-eyebrow">More like this</span><div class="mlt-row"><div class="mlt-skel"></div><div class="mlt-skel"></div><div class="mlt-skel"></div></div>`;
