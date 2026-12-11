@@ -28,15 +28,15 @@
   #sheet-tabs .st-rows div { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-bottom: 1px solid #eef1ef; font-size: .92rem; }
   #sheet-tabs .st-rows dt { color: #65717c; }
   #sheet-tabs .st-rows dd { margin: 0; font-weight: 650; text-align: right; }
-  #sheet-tabs .st-rsum { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 18px; padding: 12px 14px; border-radius: 14px; background: #f6f8f7; font-weight: 700; font-size: .92rem; }
+  #sheet-tabs .st-rsum { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 18px; padding: 12px 14px; border-radius: 6px; background: #f6f8f7; font-weight: 700; font-size: .92rem; }
   #sheet-tabs .st-rsum span { display: inline-flex; align-items: center; gap: 8px; }
-  #sheet-tabs .st-rsum .st-ri { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 8px; }
-  #sheet-tabs .st-hl { margin: 0 0 18px; padding: 12px 14px; border-radius: 14px; background: #f6f8f7; }
+  #sheet-tabs .st-rsum .st-ri { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 3px; }
+  #sheet-tabs .st-hl { margin: 0 0 18px; padding: 12px 14px; border-radius: 6px; background: #f6f8f7; }
   #sheet-tabs .st-hl .st-eyebrow { display: block; margin-bottom: 8px; color: var(--accent, #2f6f73); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
   #sheet-tabs .st-hl div { display: flex; flex-wrap: wrap; gap: 8px; }
-  #sheet-tabs .st-hl div span { padding: 6px 12px; border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 30%, #fff); border-radius: 99px; background: #fff; font-size: .86rem; font-weight: 700; color: #152536; }
+  #sheet-tabs .st-hl div span { padding: 6px 12px; border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 30%, #fff); border-radius: 3px; background: #fff; font-size: .86rem; font-weight: 700; color: #152536; }
   #sheet-tabs .st-roomview { max-width: 240px; margin: 0 0 14px; }
-  #sheet-tabs .st-roommap { display: block; width: 100%; height: auto; border: 1px solid #e3e7e4; border-radius: 14px; background: #fff; }
+  #sheet-tabs .st-roommap { display: block; width: 100%; height: auto; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; }
   #sheet-tabs .st-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 22px 36px; }
   #sheet-tabs .st-level-head { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 6px; border-bottom: 2px solid #152536; }
   #sheet-tabs .st-level-head h4 { margin: 0; }
@@ -45,7 +45,7 @@
   #sheet-tabs .st-roomlist li { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 9px 0; border-bottom: 1px solid #eef1ef; font-size: .93rem; }
   #sheet-tabs .st-rn { flex: 1; font-weight: 650; }
   #sheet-tabs .st-roomlist li { align-items: center; }
-  #sheet-tabs .st-ri { flex: 0 0 30px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: #3d5566; background: #eef2f4; }
+  #sheet-tabs .st-ri { flex: 0 0 30px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 3px; color: #3d5566; background: #eef2f4; }
   #sheet-tabs .st-ri--bed, #sheet-tabs .st-ri--primary { color: #7a5aa6; background: #f1ebf8; }
   #sheet-tabs .st-ri--bath { color: #2f7f9a; background: #e6f3f7; }
   #sheet-tabs .st-ri--kitchen, #sheet-tabs .st-ri--dining { color: #b0693a; background: #fbeee4; }
@@ -53,7 +53,7 @@
   #sheet-tabs .st-rs { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   #sheet-tabs .st-rn small, #sheet-tabs .st-rs small { display: block; margin-top: 2px; color: #65717c; font-size: .78rem; font-weight: 500; white-space: normal; }
   #sheet-tabs .st-nearcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
-  #sheet-tabs .st-nc { overflow: hidden; border: 1px solid #e3e7e4; border-radius: 14px; background: #fff; }
+  #sheet-tabs .st-nc { overflow: hidden; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; }
   :is(#sheet-tabs, #sheet-cta) .st-ill svg { display: block; width: 100%; height: auto; }
   :is(#sheet-tabs, #sheet-cta) .st-ill .sky { fill: var(--sky); }
   :is(#sheet-tabs, #sheet-cta) .st-ill .sun { fill: var(--sun); }
@@ -73,6 +73,16 @@
   :is(#sheet-tabs, #sheet-cta) .st-ill .sail { fill: #fff; stroke: var(--acc); stroke-width: .8; }
   :is(#sheet-tabs, #sheet-cta) .st-ill .subj * { stroke: #22323d; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
   :is(#sheet-tabs, #sheet-cta) .st-ill .w { fill: #fffdf8; }
+  #sheet-cta .st-ill .guy * { stroke-width: 1.15; }
+  #sheet-cta .st-ill .guy .head { stroke-width: .9; }
+  #sheet-cta .st-ill .guy .suit { fill: #33414d; }
+  #sheet-cta .st-ill .guy .shirt { fill: #fff; stroke: none; }
+  #sheet-cta .st-ill .guy .tie { fill: var(--acc); stroke: none; }
+  #sheet-cta .st-ill .guy :is(.hair, .eye) { fill: #22323d; stroke: none; }
+  #sheet-cta .st-ill .guy .mouth { fill: none; stroke-width: .4; }
+  #sheet-cta .st-ill .guy-arm { transform-box: fill-box; transform-origin: 100% 0; animation: guyWave 3.2s ease-in-out infinite; }
+  @keyframes guyWave { 0%, 60%, 100% { transform: rotate(0deg); } 75% { transform: rotate(10deg); } }
+  @media (prefers-reduced-motion: reduce) { #sheet-cta .st-ill .guy-arm { animation: none; } }
   :is(#sheet-tabs, #sheet-cta) .st-ill .a { fill: var(--acc); }
   :is(#sheet-tabs, #sheet-cta) .st-ill .i { fill: none; }
   :is(#sheet-tabs, #sheet-cta) .st-ill rect.i { fill: color-mix(in srgb, var(--acc) 35%, #fff); }
@@ -87,14 +97,14 @@
   #sheet-tabs .st-near p { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 5px 0; border-bottom: 1px solid #eef1ef; font-size: .9rem; }
   #sheet-tabs .st-near p span:last-child { color: #65717c; white-space: nowrap; }
   #sheet-tabs .st-cost { --seg1: #2f6f73; --seg2: #e0a245; --seg3: #b98ac0; }
-  #sheet-tabs .st-cost-hero { overflow: hidden; border: 1px solid #e3e7e4; border-radius: 16px; background: #fff; }
+  #sheet-tabs .st-cost-hero { overflow: hidden; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; }
   #sheet-tabs .st-cost-hero .st-ill svg { height: 160px; } /* wide banner: cropped to a strip, ground kept */
   #sheet-tabs .st-cost-head { padding: 14px 18px 8px; }
   #sheet-tabs .st-eyebrow { display: block; color: var(--accent, #2f6f73); font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
   #sheet-tabs .st-cost-head strong { display: block; font-size: clamp(2rem, 6vw, 2.6rem); line-height: 1.1; letter-spacing: -.02em; }
   #sheet-tabs .st-cost-head strong::after { content: " /month"; font-size: .95rem; font-weight: 600; color: #65717c; letter-spacing: 0; }
   #sheet-tabs .st-sub { color: #65717c; font-size: .86rem; }
-  #sheet-tabs .st-bar { display: flex; gap: 3px; height: 12px; margin: 6px 18px 10px; border-radius: 99px; overflow: hidden; }
+  #sheet-tabs .st-bar { display: flex; gap: 3px; height: 12px; margin: 6px 18px 10px; border-radius: 3px; overflow: hidden; }
   #sheet-tabs .st-bar span { min-width: 6px; }
   #sheet-tabs .st-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0 18px 16px; list-style: none; font-size: .88rem; color: #4a5864; }
   #sheet-tabs .st-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
@@ -105,10 +115,10 @@
   #sheet-tabs .st-ctl b { color: #152536; }
   #sheet-tabs .st-ctl input[type=range] { width: 100%; accent-color: var(--accent, #2f6f73); }
   #sheet-tabs .st-pills { display: flex; gap: 6px; }
-  #sheet-tabs .st-pills button { flex: 1; padding: 8px 10px; border: 1px solid #d7ddd9; border-radius: 99px; background: #fff; color: #4a5864; font: inherit; font-weight: 700; cursor: pointer; }
+  #sheet-tabs .st-pills button { flex: 1; padding: 8px 10px; border: 1px solid #d7ddd9; border-radius: 3px; background: #fff; color: #4a5864; font: inherit; font-weight: 700; cursor: pointer; }
   #sheet-tabs .st-pills button[aria-pressed=true] { border-color: var(--accent, #2f6f73); background: var(--accent, #2f6f73); color: #fff; }
   #sheet-tabs .st-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 12px; }
-  #sheet-tabs .st-card { padding: 14px 16px; border: 1px solid #e3e7e4; border-radius: 14px; background: #fafbfa; }
+  #sheet-tabs .st-card { padding: 14px 16px; border: 1px solid #e3e7e4; border-radius: 6px; background: #fafbfa; }
   #sheet-tabs .st-card h4 { margin: 0 0 6px; color: var(--accent, #2f6f73); font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; }
   #sheet-tabs .st-card .st-total { border-bottom: 0; padding-top: 10px; font-size: 1.04rem; }
   #sheet-tabs .st-card .st-total dt { color: #152536; font-weight: 800; }
@@ -329,6 +339,8 @@
   };
   // Banner subjects, themed per section and rotated per listing: visiting (CTA) and money (Costs).
   SUBJECT["cta-door"] = '<path class="w" d="M42 48V29l18-13 18 13v19z"/><path class="a" d="M39 30l21-16 21 16"/><rect class="i" x="55" y="35" width="10" height="13"/><path class="w" d="M55 35l-6 3v12l6-2z"/><path class="a" d="M53 48h14l7 8H46z"/><rect class="i" x="68" y="33" width="6" height="6"/><circle class="a" cx="38" cy="45" r="4"/><circle class="a" cx="82" cy="45" r="4"/>';
+  // cta-guy-v2: a host in a suit beside the house, gesturing visitors in (open hand toward the door)
+  const guyAt = (dx) => '<g class="guy" transform="translate(' + dx + ' 0)"><path class="i" d="M89.7 48.8l-.6 6.2M92.3 48.8l.6 6.2"/><path class="suit" d="M88 41.6c0-.6.5-1 1-1h4c.5 0 1 .4 1 1l.6 7.4h-7.2z"/><path class="shirt" d="M90.1 40.8h1.8L91 43.4z"/><path class="tie" d="M91 41.9l-.55 2.9.55 1 .55-1z"/><path class="i" d="M94 42.6l.9 5.6"/><path class="i guy-arm" d="M88 42.8l-3.2.4-1.4-.9"/><circle class="w head" cx="91" cy="37.4" r="2.6"/><path class="hair" d="M88.5 36.4c.2-1.6 1.2-2.5 2.5-2.5s2.4.9 2.5 2.5c-.7-.5-1.5-.8-2.5-.8s-1.8.3-2.5.8z"/><circle class="eye" cx="90" cy="37.6" r=".34"/><circle class="eye" cx="92" cy="37.6" r=".34"/><path class="mouth" d="M90.3 38.8q.7.45 1.4 0"/></g>';
   SUBJECT["cta-sign"] = '<path class="i" d="M48 52V18M48 20h30"/><path class="i" d="M56 20v6M70 20v6"/><rect class="a" x="52" y="26" width="24" height="13" rx="2"/><text x="64" y="35.5" text-anchor="middle" font-size="7" font-weight="800" style="stroke:none;fill:#fff;font-family:system-ui,sans-serif">OPEN</text><circle class="a" cx="42" cy="47" r="5"/><circle class="a" cx="82" cy="47" r="4"/>';
   SUBJECT["cost-coins"] = '<path class="a" d="M38 52v-6h18v6zM38 46v-6h18v6zM38 40v-6h18v6zM62 52v-6h18v6zM62 46v-6h18v6z"/><path class="w" d="M63 40V32l8-7 8 7v8z"/><path class="a" d="M61 33l10-9 10 9"/><rect class="i" x="69" y="34" width="4" height="6"/>';
   SUBJECT["cost-calc"] = '<rect class="w" x="48" y="20" width="24" height="32" rx="3"/><rect class="a" x="52" y="24" width="16" height="7" rx="1"/><path class="i" d="M54 36h2M59 36h2M64 36h2M54 41h2M59 41h2M64 41h2M54 46h2M59 46h2"/><rect class="a" x="63" y="44" width="4" height="5" rx="1"/>';
@@ -336,14 +348,19 @@
   SUBJECT["cta-town"] = '<path class="w" d="M32 50V32l10-9 10 9v18zM52 50V32l10-9 10 9v18zM72 50V32l10-9 10 9v18z"/><path class="a" d="M30 33l12-11 10 9 10-9 10 9 10-9 12 11"/><rect class="i" x="39" y="41" width="6" height="9"/><rect class="a" x="59" y="41" width="6" height="9"/><rect class="i" x="79" y="41" width="6" height="9"/><rect class="i" x="38" y="31" width="8" height="5"/><rect class="i" x="58" y="31" width="8" height="5"/><rect class="i" x="78" y="31" width="8" height="5"/>';
   SUBJECT["cta-cabin"] = '<path class="w" d="M42 50V32h36v18z"/><path class="a" d="M36 34l24-20 24 20z"/><path class="i" d="M42 37h36M42 42h36M42 47h36"/><rect class="a" x="55" y="38" width="10" height="12"/><path class="i" d="M71 20v-6h4v9"/><circle class="w" cx="73" cy="10" r="2"/>';
   SUBJECT["cta-land"] = '<path class="a" d="M30 50l14-6h34l14 6z"/><path class="i" d="M34 50l2-14M88 50l-2-14M44 44l1-12M76 44l-1-12"/><path class="a" d="M34 36l5 2-5 2M86 36l-5 2 5 2"/><path class="i" d="M58 46V22"/><rect class="w" x="50" y="22" width="22" height="12" rx="1"/><path class="i" d="M54 27h14M54 30h9"/>';
+  // cta-guy-v3: the host stands beside every CTA picture (wider buildings get him a little further out)
+  SUBJECT["cta-mobile"] = '<path class="w" d="M34 49V35h50v14z"/><path class="a" d="M32 36l3-5h48l3 5z"/><path class="i" d="M34 46h50"/><rect class="i" x="39" y="38" width="8" height="5"/><rect class="i" x="50" y="38" width="8" height="5"/><rect class="a" x="63" y="37" width="7" height="12"/><path class="a" d="M60 49h13l3 5H57z"/><rect class="i" x="74" y="38" width="6" height="5"/>';
+  for (const [k, dx] of [["cta-mobile", 5], ["cta-door", 5], ["cta-cabin", 5], ["cta-sign", 5], ["cta-condo", 5], ["cta-town", 12], ["cta-land", 12]]) SUBJECT[k] += guyAt(dx);
   // CTA shows the kind of home this is; a few houses get the "open house" sign for variety
   const ctaSubject = (key, d) => {
-    const t = String(d?.keyFacts?.find?.((f) => f.label === "Type")?.value || "").toLowerCase() + " " + String(d?.keyFacts?.find?.((f) => f.label === "Style")?.value || "").toLowerCase();
+    const c = window.__sheetActiveCard;
+    const t = [d?.keyFacts?.find?.((f) => f.label === "Type")?.value, d?.keyFacts?.find?.((f) => f.label === "Style")?.value, c?.dataset.type, c?.dataset.propertyType].map((v) => String(v || "").toLowerCase()).join(" ");
+    if (/mobile|manufactured|modular|single.?wide|double.?wide/.test(t)) return "cta-mobile";
     if (/condo|apartment/.test(t)) return "cta-condo";
     if (/town|row|duplex|half/.test(t)) return "cta-town";
     if (/land|lot/.test(t)) return "cta-land";
     if (/cabin|chalet|acreage|recreational|log|rural/.test(t)) return "cta-cabin";
-    return hashOf(key) % 4 === 0 ? "cta-sign" : "cta-door";
+    return "cta-door"; // cta-guy-v3: always the house with the host at the door (the OPEN sign is retired)
   };
   const costSubject = (key) => ["cost-coins", "cost-calc"][hashOf(key + "c") % 2];
   const PIN = '<path class="a" d="M60 14c-7 0-12 5-12 12 0 9 12 22 12 22s12-13 12-22c0-7-5-12-12-12z"/><circle class="w" cx="60" cy="26" r="4"/>';
@@ -402,7 +419,7 @@
     const scenes = scenesFor(d), f = scenes[i % scenes.length], has = (k) => f.includes(k);
     const water = has("ocean") || has("lake");
     // On the water, the subject stands on a small shore; elsewhere on rolling ground.
-    const ground = water ? '<path class="hill" d="M54 62c8-10 84-10 92 0z"/>'
+    const ground = water ? (/^cta/.test(cat) ? '<path class="hill" d="M46 62c8-11 100-11 108 0z"/>' : '<path class="hill" d="M54 62c8-10 84-10 92 0z"/>') /* wider shore on CTA cards so the host stands on land */
       : '<path class="hill2" d="M0 50c30-8 62-9 98-5s70 2 102-6v23H0z"/><path class="hill" d="M0 56c44-5 84-5 120-1s58 1 80-2v9H0z"/>';
     const sunX = i % 2 ? 30 : 170;
     const showSun = (seed + i) % 3 === 0; // about one card in three, so it feels like weather, not a pattern
@@ -542,19 +559,19 @@
     clip-path: inset(50%) !important; opacity: 0 !important; pointer-events: none !important; margin: 0 !important; padding: 0 !important;
   }
   #sheet-cta { margin: 28px 0 6px; color: #152536; text-align: left; }
-  #sheet-cta .sc-card { display: grid; grid-template-columns: 1.25fr 1fr; overflow: hidden; border: 1px solid #e3e7e4; border-radius: 18px; }
+  #sheet-cta .sc-card { display: grid; grid-template-columns: 1.25fr 1fr; overflow: hidden; border: 1px solid #e3e7e4; border-radius: 6px; }
   #sheet-cta .sc-text { padding: 20px 22px; }
   #sheet-cta .st-eyebrow { display: block; color: var(--accent, #2f6f73); font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
   #sheet-cta h3 { margin: 4px 0 6px; font-size: clamp(1.2rem, 3.2vw, 1.5rem); line-height: 1.2; letter-spacing: -.01em; }
   #sheet-cta p { margin: 0 0 16px; color: #4a5864; font-size: .93rem; line-height: 1.5; }
   #sheet-cta .sc-main { display: flex; flex-wrap: wrap; gap: 10px; }
-  #sheet-cta .sc-main button { display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 12px; font: inherit; font-weight: 800; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+  #sheet-cta .sc-main button { display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 3px; font: inherit; font-weight: 800; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
   #sheet-cta .sc-primary { border: 0; background: var(--accent, #2f6f73); color: #fff; box-shadow: 0 6px 16px color-mix(in srgb, var(--accent, #2f6f73) 30%, transparent); }
   #sheet-cta .sc-secondary { border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 45%, #fff); background: #fff; color: var(--accent, #2f6f73); }
   #sheet-cta .sc-main button:hover { transform: translateY(-1px); }
   #sheet-cta .sc-art svg { display: block; width: 100%; height: 100%; min-height: 170px; }
   #sheet-cta .sc-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
-  #sheet-cta .sc-quick button { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid #e3e7e4; border-radius: 14px; background: #fff; color: #152536; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+  #sheet-cta .sc-quick button { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid #e3e7e4; border-radius: 3px; background: #fff; color: #152536; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
   #sheet-cta .sc-quick button:hover { border-color: color-mix(in srgb, var(--accent, #2f6f73) 40%, #fff); background: color-mix(in srgb, var(--accent, #2f6f73) 4%, #fff); }
   #sheet-cta .sc-quick svg { flex: 0 0 auto; color: var(--accent, #2f6f73); }
   #sheet-cta .sc-quick b { display: block; font-size: .92rem; }
@@ -571,7 +588,7 @@
   #preview-sheet.has-sheet-cta .decision-actions { gap: 10px !important; max-width: 520px !important; padding: 0 !important; background: transparent !important; }
   #preview-sheet.has-sheet-cta .decision-actions::before { content: "What do you think of this one?" !important; font-size: .72rem !important; letter-spacing: .08em !important; color: #65717c !important; }
   #preview-sheet.has-sheet-cta .decision-actions > .decision-btn {
-    height: 48px !important; border: 1.5px solid #e3e7e4 !important; border-radius: 14px !important; background: #fff !important;
+    height: 48px !important; border: 1.5px solid #e3e7e4 !important; border-radius: 3px !important; background: #fff !important;
     color: #152536 !important; font-weight: 750 !important; transition: transform .12s ease, border-color .12s ease, background .12s ease !important;
   }
   #preview-sheet.has-sheet-cta .decision-actions > .decision-btn:hover { transform: translateY(-1px) !important; }
@@ -583,7 +600,7 @@
   /* Highlight chips: soft pills; the "more like this" link stands out */
   #preview-sheet.has-sheet-cta .panel__highlight-chips { gap: 8px !important; }
   #preview-sheet.has-sheet-cta .panel__highlight-chip {
-    padding: 6px 12px !important; border: 0 !important; border-radius: 99px !important;
+    padding: 6px 12px !important; border: 0 !important; border-radius: 3px !important;
     background: color-mix(in srgb, var(--accent, #2f6f73) 8%, #f6f5f1) !important; color: #2c3e4c !important; font-size: .84rem !important; font-weight: 650 !important;
   }
   #preview-sheet.has-sheet-cta .panel__highlight-chip.ls-link {
@@ -745,7 +762,7 @@
   }
 
   const ctasCss = `
-  #st-chat-ready { margin: 0 12px 6px; padding: 7px 10px; border-radius: 8px; background: #ecfdf3; color: #14532d; font-size: 12.5px; line-height: 1.35; animation: st-pop .25s ease; }
+  #st-chat-ready { margin: 0 12px 6px; padding: 7px 10px; border-radius: 3px; background: #ecfdf3; color: #14532d; font-size: 12.5px; line-height: 1.35; animation: st-pop .25s ease; }
   #lfc-in.st-ready { background: #f6fef9; transition: height .15s ease; }
   @keyframes st-send-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, .5); } 50% { box-shadow: 0 0 0 7px rgba(22, 163, 74, 0); } }
   #lfc-form .st-pulse { animation: st-send-pulse 1s ease 3; }
@@ -753,13 +770,13 @@
     background: var(--accent, #2f6f73); color: #fff; font-size: 1.7rem; line-height: 1; cursor: pointer; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); }
   #sheet-end-arrow.show { display: block; }
   #sheet-love-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; max-width: 560px; margin: 12px auto 4px; padding: 10px 14px;
-    border: 1.5px solid #f3c3d0; border-radius: 14px; background: #fdf1f4; color: #152536; font-size: .9rem; font-weight: 700; animation: st-pop .25s ease; }
+    border: 1.5px solid #f3c3d0; border-radius: 6px; background: #fdf1f4; color: #152536; font-size: .9rem; font-weight: 700; animation: st-pop .25s ease; }
   #sheet-love-cta button, #sheet-sticky-cta button, #sheet-photo-end button[data-end=book], #sheet-photo-end button[data-end=ask] {
-    display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; border: 0; border-radius: 10px; background: var(--accent, #2f6f73); color: #fff; font: inherit; font-size: .88rem; font-weight: 800; cursor: pointer; }
+    display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; border: 0; border-radius: 3px; background: var(--accent, #2f6f73); color: #fff; font: inherit; font-size: .88rem; font-weight: 800; cursor: pointer; }
   #sheet-love-cta button.ghost, #sheet-sticky-cta button.ghost, #sheet-photo-end button.ghost { background: #fff; color: var(--accent, #2f6f73); border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 40%, #fff); }
   @keyframes st-pop { from { opacity: 0; transform: translateY(-4px); } }
   #sheet-tabs .st-ask { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 18px; padding: 12px 14px; border: 1px dashed color-mix(in srgb, var(--accent, #2f6f73) 35%, #d7ddd9);
-    border-radius: 12px; background: color-mix(in srgb, var(--accent, #2f6f73) 3%, #fff); color: #4a5864; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; }
+    border-radius: 3px; background: color-mix(in srgb, var(--accent, #2f6f73) 3%, #fff); color: #4a5864; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; }
   #sheet-tabs .st-ask svg { flex: 0 0 auto; color: var(--accent, #2f6f73); }
   #sheet-tabs .st-ask b { color: var(--accent, #2f6f73); white-space: nowrap; }
   #sheet-tabs .st-ask:hover { background: color-mix(in srgb, var(--accent, #2f6f73) 7%, #fff); }
@@ -775,7 +792,7 @@
   #sheet-photo-end { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; padding: 18px; background: rgba(12, 22, 30, .72); backdrop-filter: blur(6px);
     opacity: 0; pointer-events: none; transition: opacity .2s ease; }
   #sheet-photo-end.show { opacity: 1; pointer-events: auto; }
-  #sheet-photo-end .st-end-card { max-width: 380px; padding: 22px 22px 16px; border-radius: 18px; background: #fff; color: #152536; text-align: center; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
+  #sheet-photo-end .st-end-card { max-width: 380px; padding: 22px 22px 16px; border-radius: 6px; background: #fff; color: #152536; text-align: center; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
   #sheet-photo-end .st-eyebrow { display: block; color: var(--accent, #2f6f73); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
   #sheet-photo-end h3 { margin: 6px 0 4px; font-size: 1.4rem; }
   #sheet-photo-end p { margin: 0 0 14px; color: #4a5864; }
@@ -792,6 +809,12 @@
     current = key;
     try { ensureCta(card, key); } catch (e) { console.warn("sheet cta", e); }
     try { endEl?.classList.remove("show"); syncLove(card); ensureBar(); watchLastPhoto(); } catch (e) { console.warn("sheet ctas", e); }
+    /* more-like-this-v1 */
+    try {
+      window.__mltCard = card;
+      if (window.renderMoreLikeThis) window.renderMoreLikeThis(card);
+      else if (!window.__mltLoading) { window.__mltLoading = true; const s2 = document.createElement("script"); s2.src = "/js/more-like-this.js"; s2.onload = () => window.renderMoreLikeThis?.(window.__mltCard); document.head.appendChild(s2); }
+    } catch (e) { console.warn("more like this", e); }
     if (cache.has(key)) { const d = cache.get(key); return d ? draw(key, d) : off(); }
     if (ensureBlock()) { block.innerHTML = '<div class="st-tabs"><button type="button" aria-selected="true">Details</button></div><p class="st-muted">Loading details…</p>'; }
     fetch(`/api/listing-detail?id=${encodeURIComponent(id || mls)}&mls=${encodeURIComponent(mls || id)}&v=tabs3`) /* v= keeps cached copies from before `details` existed out of the way */

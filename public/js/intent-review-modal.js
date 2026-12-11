@@ -3343,6 +3343,14 @@ if (activeCard === card && sheetFloorplanBtn) {
 }
 
 window.setTimeout(openListingDeepLink, 300);
+/* more-like-this-v1: open any listing (even one not on this page) in the modal, the same way a ?listing_id= link does */
+window.__openListingById = async (id) => {
+  const u = new URL(window.location.href);
+  u.searchParams.set("listing_id", String(id));
+  u.searchParams.delete("photo");
+  history.replaceState(history.state, "", u);
+  await openListingDeepLink();
+};
 
 function resetExpandedSheetMap() {
   mapIsExpanded = false;
