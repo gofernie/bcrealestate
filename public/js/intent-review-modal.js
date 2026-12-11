@@ -3672,12 +3672,24 @@ lastRegularPhotoIndex = activePhotoIndex;
             if (photoPrevBtn) photoPrevBtn.disabled = activePhotoIndex === 0;
             if (photoNextBtn) photoNextBtn.disabled = activePhotoIndex >= activePhotoUrls.length - 1;
 
+            /* photo-flash-guard-v1: the card renders twice (summary, then full detail). If this photo is already
+               showing or already loading, leave it alone instead of hiding it and loading it again (that was the flash). */
+            if (sheetImage.dataset.shownSrc === targetSrc && sheetImage.complete && sheetImage.getAttribute("src") === targetSrc) {
+              sheetImage.style.opacity = "1";
+              if (sheetImageStage) sheetImageStage.style.visibility = "visible";
+              return;
+            }
+            if (sheetImage.dataset.loadingSrc === targetSrc) return;
+            sheetImage.dataset.loadingSrc = targetSrc;
+
             sheetImage.style.transition = "none";
             sheetImage.style.opacity = "0";
 
             const loader = new Image();
         loader.onload = () => {
+  if (sheetImage.dataset.loadingSrc === targetSrc) delete sheetImage.dataset.loadingSrc;
   if (activePhotoUrls[activePhotoIndex] !== targetSrc) return; // photo-race-guard-v1: user already moved on
+  sheetImage.dataset.shownSrc = targetSrc;
   sheetImage.src = targetSrc;
   sheetImage.style.opacity = "1";
 
@@ -3701,6 +3713,7 @@ lastRegularPhotoIndex = activePhotoIndex;
   }
 };
             loader.onerror = () => {
+              if (sheetImage.dataset.loadingSrc === targetSrc) delete sheetImage.dataset.loadingSrc;
               if (activePhotoUrls[activePhotoIndex] !== targetSrc) return; // photo-race-guard-v1
               sheetImage.src = targetSrc;
               sheetImage.style.opacity = "1";
@@ -5684,6 +5697,11 @@ try {
   sheetMiniMapMarker = L.marker([point.lat, point.lng], { icon: window.__lhHouseIcon(), zIndexOffset: 1000 }).addTo(sheetMiniMapInstance)
     .bindPopup(activeCard.dataset.address || "Listing", { closeButton: false });
 
+  /* nearby-on-map-v1: the Nearby tab can ask for its places on this map; it returns bounds to fit */
+  window.__sheetMiniMapInstance = sheetMiniMapInstance;
+  let nearbyBounds = null;
+  try { nearbyBounds = window.__onSheetMapReady?.(sheetMiniMapInstance, point) || null; } catch (e) { console.warn("nearby on map", e); }
+
   const resizeModalMap = () => {
     if (!sheetMiniMapInstance) return;
 
@@ -5691,6 +5709,8 @@ try {
       animate: false,
       pan: false,
     });
+
+    if (nearbyBounds) { sheetMiniMapInstance.fitBounds(nearbyBounds, { padding: [36, 36], maxZoom: 15, animate: false }); return; }
 
     sheetMiniMapInstance.setView(
       [point.lat, point.lng],

@@ -52,6 +52,13 @@
   #sheet-tabs .st-ri--living, #sheet-tabs .st-ri--family { color: #3f7d5c; background: #e8f3ec; }
   #sheet-tabs .st-rs { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   #sheet-tabs .st-rn small, #sheet-tabs .st-rs small { display: block; margin-top: 2px; color: #65717c; font-size: .78rem; font-weight: 500; white-space: normal; }
+  #sheet-tabs .st-nearmap { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin: -6px 0 2px; }
+  #sheet-tabs .st-nearmap button { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 40%, #fff); border-radius: 3px; background: #fff; color: var(--accent, #2f6f73); font: inherit; font-size: .9rem; font-weight: 750; cursor: pointer; }
+  #sheet-tabs .st-nearmap button:hover { background: color-mix(in srgb, var(--accent, #2f6f73) 8%, #fff); }
+  .st-pin-wrap { background: none; border: 0; }
+  .st-pin { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 2px; border-radius: 3px; background: #fff; color: #152536; font: 700 11.5px/1.15 system-ui, sans-serif; box-shadow: 0 1px 5px rgba(0,0,0,.28); white-space: nowrap; }
+  .st-pin i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 3px; background: var(--pin); }
+  .st-pin b { max-width: 150px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
   #sheet-tabs .st-nearcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
   #sheet-tabs .st-nc { overflow: hidden; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; }
   :is(#sheet-tabs, #sheet-cta) .st-ill svg { display: block; width: 100%; height: auto; }
@@ -429,12 +436,67 @@
     <g class="subj" transform="translate(40 4)">${SUBJECT[cat] || SUBJECT[norm(cat)] || PIN}</g></svg>`;
   };
 
+  // nearby-on-map-v1: put the Nearby places on the modal's map (the same map the top "Map" button opens).
+  // One pin per category (the closest place), each with its own colour and icon plus the place's name.
+  const MAP_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>';
+  const PI = (d) => `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const PIN_STYLE = {
+    grocery: ["#2e7d5b", PI('<path d="M3 4h2l2.4 11h10.2L20 8H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>')],
+    school: ["#c0662f", PI('<path d="M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5"/>')],
+    park: ["#4f8a3c", PI('<path d="M12 3l5 8h-3l4 6H6l4-6H7zM12 17v4"/>')],
+    trail: ["#6d7f3a", PI('<circle cx="13" cy="4" r="1.6"/><path d="M10 21l2-6 3 3v3M9 12l2-4 4 2 2 3M11 8l-1 4"/>')],
+    recreation: ["#3a6fb0", PI('<path d="M3 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0M6 13V6a2 2 0 014 0M14 13V6a2 2 0 014 0M6 9h8"/>')],
+    restaurant: ["#b3473f", PI('<path d="M7 3v8M5 3v4a2 2 0 004 0V3M7 11v10M17 3c-2 0-3 3-3 6s1 3 3 3V3zM17 12v9"/>')],
+    cafe: ["#8a5a3c", PI('<path d="M4 9h12v5a5 5 0 01-5 5H9a5 5 0 01-5-5zM16 10h2a2 2 0 010 4h-2"/>')],
+    medical: ["#c23a4b", PI('<path d="M12 5v14M5 12h14"/>')],
+    transit: ["#555f9e", PI('<rect x="5" y="4" width="14" height="13" rx="2"/><path d="M5 11h14M8 20l1-3M16 20l-1-3"/>')],
+    "ev charging": ["#2f8a8a", PI('<path d="M13 2L5 13h6l-1 9 8-11h-6z"/>')],
+    golf: ["#5c8f3a", PI('<path d="M8 21V3l9 4-9 4"/>')],
+    beach: ["#c79a2e", PI('<circle cx="12" cy="8" r="4"/><path d="M3 19c3-2 6-2 9 0s6 2 9 0"/>')],
+    playground: ["#c0662f", PI('<path d="M4 21V5l8 6 8-6v16"/>')],
+    childcare: ["#a0558c", PI('<circle cx="12" cy="7" r="3"/><path d="M6 21c0-4 3-7 6-7s6 3 6 7"/>')],
+    marina: ["#2f6f9e", PI('<path d="M12 3v14M7 8h10M5 13a7 7 0 0014 0"/>')],
+  };
+  let nearbyRequest = null, nearbyLayer = null;
+  window.__onSheetMapReady = (map, point) => {
+    const req = nearbyRequest; nearbyRequest = null;
+    if (!req || req.key !== current || !window.L) return null;
+    const L = window.L;
+    nearbyLayer = L.layerGroup().addTo(map);
+    const pts = [[point.lat, point.lng]];
+    for (const [cat, items] of req.cats) {
+      const x = items[0]; const lat = +x?.lat, lng = +x?.lng; if (!lat || !lng) continue;
+      const [color, glyph] = PIN_STYLE[norm(cat)] || ["#4a5864", PI('<circle cx="12" cy="12" r="3"/>')];
+      const icon = L.divIcon({ className: "st-pin-wrap", html: `<span class="st-pin" style="--pin:${color}"><i>${glyph}</i><b>${esc(x.name)}</b></span>`, iconSize: null, iconAnchor: [12, 12] });
+      L.marker([lat, lng], { icon, title: x.name }).addTo(nearbyLayer)
+        .bindPopup(`<strong>${esc(x.name)}</strong><br><span style="color:#65717c">${esc(catLabel(cat))} · ${esc(travel(+x.distKm || 0))}</span>`, { closeButton: false });
+      pts.push([lat, lng]);
+    }
+    return pts.length > 1 ? L.latLngBounds(pts) : null;
+  };
+  function showNearbyOnMap(key, cats) {
+    nearbyRequest = { key, cats };
+    const mapEl = document.getElementById("sheet-mini-map");
+    if (mapEl && !mapEl.hidden && window.__sheetMiniMapInstance) {
+      // Map already showing: add the places to it and fit them in.
+      try { nearbyLayer?.remove(); } catch {}
+      const map = window.__sheetMiniMapInstance, c = map.getCenter();
+      const b = window.__onSheetMapReady(map, { lat: c.lat, lng: c.lng });
+      if (b) map.fitBounds(b, { padding: [36, 36], maxZoom: 15 });
+      document.getElementById("preview-sheet")?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    document.getElementById("sheet-map-btn")?.click();
+  }
+
   function loadNearby(key, d) {
     const box = block.querySelector("#st-nearby"); if (!box) return;
     const draw = (cats) => {
       const el = block.querySelector("#st-nearby"); if (!el) return;
       el.className = "st-nearcards";
-      el.innerHTML = cats.length ? cats.map(([cat, items], ci) => {
+      /* nearby-on-map-v1: a "Show on map" button above the cards */
+      const mapBtn = cats.length && d.lat && d.lng ? `<div class="st-nearmap"><button type="button" data-nearmap>${MAP_ICON}Show these on the map</button></div>` : "";
+      el.innerHTML = mapBtn + (cats.length ? cats.map(([cat, items], ci) => {
         const first = items[0];
         return `<article class="st-nc">
           <div class="st-ill">${illustration(cat, ci, d, hashOf(key))}</div>
@@ -443,7 +505,8 @@
             <p class="st-nc-top"><strong>${esc(first.name)}</strong><span>${esc(travel(+first.distKm || 0))}</span></p>
             ${items.slice(1, 3).map((x) => `<p><span>${esc(x.name)}</span><span>${esc(dist(+x.distKm || 0))}</span></p>`).join("")}
           </div></article>`;
-      }).join("") : '<p class="st-muted">No nearby places on file yet.</p>';
+      }).join("") : '<p class="st-muted">No nearby places on file yet.</p>');
+      el.querySelector("[data-nearmap]")?.addEventListener("click", () => showNearbyOnMap(key, cats));
     };
     if (nearbyCache.has(key)) return draw(nearbyCache.get(key));
     fetch(`/api/osm-amenities?city=${encodeURIComponent(d.city || document.body.dataset.city || "")}&lat=${d.lat}&lng=${d.lng}&radius=5`)
