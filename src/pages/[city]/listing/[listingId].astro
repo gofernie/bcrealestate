@@ -2,6 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 import Layout from "../../../layouts/Layout.astro";
 import { getSite } from "../../../lib/getSite";
+import { buildListingDetails } from "../../../lib/listingDetails";
 
 export const prerender = false;
 
@@ -397,6 +398,26 @@ const schema = listing
   : null;
 
 const accentColor = site?.accent_color || "#2f6f73";
+
+// listing-tabs-v1: everything we hold for this listing, grouped into tabs (shared with the listing modal via /api/listing-detail)
+const roomKeys = [listing?.mls_number, listing?.id].filter(Boolean).map(String);
+const [roomsResult, plansResult] = await Promise.all([
+  roomKeys.length ? supabase.from("listing_rooms").select("*").in("listing_id", roomKeys) : Promise.resolve({ data: [] as any[] }),
+  listing?.id ? supabase.from("listing_floorplans").select("image_url").eq("listing_id", String(listing.id)) : Promise.resolve({ data: [] as any[] }),
+]);
+const details = buildListingDetails(listing, (roomsResult as any).data || []);
+const { keyFacts, featureGroups, roomLevels, tax, strataFee, brokerage, videoUrl, areaLabel } = details;
+const listingLat = details.lat, listingLng = details.lng;
+const hasMap = Boolean(listingLat && listingLng);
+const floorplans = ((plansResult as any).data || []).map((row: any) => String(row.image_url || "")).filter(Boolean);
+
+const tabs = [
+  { id: "overview", label: "Overview" },
+  featureGroups.length ? { id: "features", label: "Features" } : null,
+  roomLevels.length || floorplans.length ? { id: "rooms", label: floorplans.length && !roomLevels.length ? "Floor plans" : "Rooms" } : null,
+  hasMap ? { id: "location", label: "Location" } : null,
+  isActive && listingPrice > 0 ? { id: "costs", label: "Costs" } : null,
+].filter(Boolean) as { id: string; label: string }[];
 ---
 
 <Layout title={pageTitle} city={city} accentColor={accentColor} site={site}>
@@ -497,6 +518,7 @@ const accentColor = site?.accent_color || "#2f6f73";
             <section class="listing-gallery" aria-label="Property photos">
               <img
                 class="listing-gallery__hero"
+                data-photo="0"
                 src={images[0]}
                 alt={address}
                 width="1200"
@@ -504,8 +526,9 @@ const accentColor = site?.accent_color || "#2f6f73";
                 fetchpriority="high"
               />
 
-              {images.slice(1, 5).map((image) => (
+              {images.slice(1, 5).map((image, i) => (
                 <img
+                  data-photo={i + 1}
                   src={image}
                   alt={`${address} property photo`}
                   width="600"
@@ -513,35 +536,112 @@ const accentColor = site?.accent_color || "#2f6f73";
                   loading="lazy"
                 />
               ))}
+              {images.length > 1 && (
+                <button class="lt-allphotos" type="button" data-photo="0">Show all {images.length} photos</button>
+              )}
             </section>
           )}
 
           <section class="listing-content">
             <div class="listing-main">
-              <div class="listing-facts">
-                <span><strong>{listing.beds || "—"}</strong> beds</span>
-                <span><strong>{listing.baths || "—"}</strong> baths</span>
-
-                {listing.sqft && (
-                  <span>
-                    <strong>
-                      {Number(listing.sqft).toLocaleString("en-CA")}
-                    </strong> sq ft
-                  </span>
-                )}
-
-                {listing.year_built && (
-                  <span>
-                    Built <strong>{listing.year_built}</strong>
-                  </span>
-                )}
+              <div class="lt-tabs" role="tablist" aria-label="Listing information">
+                {tabs.map((t, i) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`lt-tab-${t.id}`}
+                    aria-controls={`lt-panel-${t.id}`}
+                    aria-selected={i === 0 ? "true" : "false"}
+                    tabindex={i === 0 ? 0 : -1}
+                    data-tab={t.id}
+                  >{t.label}</button>
+                ))}
               </div>
 
-              {plainDescription && (
-                <div class="listing-description">
-                  <h2>About this property</h2>
-                  <p>{plainDescription}</p>
-                </div>
+              <section class="lt-panel" role="tabpanel" id="lt-panel-overview" aria-labelledby="lt-tab-overview">
+                <dl class="lt-facts">
+                  {keyFacts.map((f) => (<div><dt>{f.label}</dt><dd>{f.value}</dd></div>))}
+                </dl>
+                {plainDescription && (
+                  <div class="lt-desc">
+                    <h2>About this property</h2>
+                    <p class:list={["lt-desc__text", plainDescription.length > 700 && "is-clamped"]} id="lt-desc">{plainDescription}</p>
+                    {plainDescription.length > 700 && <button class="lt-link" type="button" id="lt-more">Read more</button>}
+                  </div>
+                )}
+                {videoUrl && <a class="lt-video" href={videoUrl} target="_blank" rel="noopener">▶ Watch the video tour</a>}
+                {brokerage && <p class="lt-courtesy">Listing courtesy of {brokerage}</p>}
+              </section>
+
+              {featureGroups.length > 0 && (
+                <section class="lt-panel" role="tabpanel" id="lt-panel-features" aria-labelledby="lt-tab-features" hidden>
+                  <div class="lt-groups">
+                    {featureGroups.map((g) => (
+                      <div class="lt-group">
+                        <h3>{g.title}</h3>
+                        <dl>{g.rows.map((r) => (<div><dt>{r.label}</dt><dd>{r.value}</dd></div>))}</dl>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {(roomLevels.length > 0 || floorplans.length > 0) && (
+                <section class="lt-panel" role="tabpanel" id="lt-panel-rooms" aria-labelledby="lt-tab-rooms" hidden>
+                  {roomLevels.map((l) => (
+                    <div class="lt-level">
+                      <h3>{l.level}</h3>
+                      <table class="lt-rooms">
+                        <tbody>
+                          {l.rooms.map((r: any) => (<tr><th scope="row">{r.name}</th><td>{r.size}</td><td>{r.feats}</td></tr>))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                  {floorplans.length > 0 && (
+                    <div class="lt-plans">
+                      <h3>Floor plans</h3>
+                      <div class="lt-plans__grid">
+                        {floorplans.map((u: string, i: number) => (
+                          <a href={u} target="_blank" rel="noopener"><img src={u} loading="lazy" alt={`Floor plan ${i + 1}`} /></a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {hasMap && (
+                <section class="lt-panel" role="tabpanel" id="lt-panel-location" aria-labelledby="lt-tab-location" hidden
+                  data-lat={listingLat} data-lng={listingLng} data-city={city}>
+                  <div class="lt-map" id="lt-map"></div>
+                  <p class="lt-muted">{String(address)}, {cityLabel}{areaLabel && ` · ${areaLabel}`}</p>
+                  <h3>What's nearby</h3>
+                  <div class="lt-nearby" id="lt-nearby"><p class="lt-muted">Loading what's nearby…</p></div>
+                </section>
+              )}
+
+              {isActive && listingPrice > 0 && (
+                <section class="lt-panel" role="tabpanel" id="lt-panel-costs" aria-labelledby="lt-tab-costs" hidden
+                  data-price={listingPrice} data-tax={tax?.annual || 0} data-tax-year={tax?.year || ""} data-strata={strataFee}>
+                  <div class="lt-calc">
+                    <label>Down payment
+                      <select id="lt-down">
+                        <option value="5">5%</option><option value="10">10%</option><option value="15">15%</option>
+                        <option value="20" selected>20%</option><option value="25">25%</option><option value="35">35%</option>
+                      </select>
+                    </label>
+                    <label>Interest rate
+                      <span class="lt-rate"><input id="lt-rate" type="number" inputmode="decimal" step="0.05" min="0" max="20" value="4.5" /> %</span>
+                    </label>
+                    <label>Amortization
+                      <select id="lt-amort"><option value="25" selected>25 years</option><option value="30">30 years</option></select>
+                    </label>
+                  </div>
+                  <dl class="lt-costs" id="lt-costs"></dl>
+                  <p class="lt-muted" id="lt-calc-note"></p>
+                  <p class="lt-muted">An estimate only. Set the rate to the one you've been offered, and confirm the numbers with your lender.</p>
+                </section>
               )}
             </div>
 
@@ -719,6 +819,124 @@ const accentColor = site?.accent_color || "#2f6f73";
       </>
     )}
   </main>
+  {images.length > 0 && (
+    <dialog class="lt-lightbox" id="lt-lightbox" aria-label="Property photos">
+      <button class="lt-lb-close" type="button" aria-label="Close">×</button>
+      <button class="lt-lb-nav lt-lb-prev" type="button" aria-label="Previous photo">‹</button>
+      <img id="lt-lb-img" alt="" />
+      <button class="lt-lb-nav lt-lb-next" type="button" aria-label="Next photo">›</button>
+      <span class="lt-lb-count" id="lt-lb-count"></span>
+    </dialog>
+  )}
+  <script is:inline type="application/json" id="lt-images" set:html={JSON.stringify(images)}></script>
+  <script is:inline>
+    // listing-tabs-v1: tabs, photo viewer, map + nearby, monthly cost estimate
+    (() => {
+      const $ = (s) => document.querySelector(s);
+      const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const money = (n) => "$" + Math.round(n).toLocaleString("en-CA");
+
+      // Tabs
+      const tabs = [...document.querySelectorAll(".lt-tabs [role=tab]")];
+      const opened = {};
+      const openTab = (id, focus) => {
+        tabs.forEach((t) => {
+          const on = t.dataset.tab === id;
+          t.setAttribute("aria-selected", on ? "true" : "false"); t.tabIndex = on ? 0 : -1;
+          const panel = document.getElementById("lt-panel-" + t.dataset.tab);
+          if (panel) panel.hidden = !on;
+          if (on && focus) t.focus();
+        });
+        if (id === "location") initMap();
+        if (id === "costs") calc();
+        opened[id] = true;
+        if (history.replaceState) history.replaceState(null, "", id === "overview" ? location.pathname + location.search : "#" + id);
+      };
+      tabs.forEach((t, i) => {
+        t.addEventListener("click", () => openTab(t.dataset.tab));
+        t.addEventListener("keydown", (e) => {
+          const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          if (d) { e.preventDefault(); openTab(tabs[(i + d + tabs.length) % tabs.length].dataset.tab, true); }
+        });
+      });
+      const fromHash = location.hash.slice(1);
+      if (tabs.some((t) => t.dataset.tab === fromHash)) openTab(fromHash);
+
+      // Read more
+      const more = $("#lt-more");
+      if (more) more.onclick = () => { const d = $("#lt-desc"); const c = d.classList.toggle("is-clamped"); more.textContent = c ? "Read more" : "Show less"; };
+
+      // Photo viewer
+      let photos = []; try { photos = JSON.parse($("#lt-images")?.textContent || "[]"); } catch {}
+      const lb = $("#lt-lightbox"); let at = 0;
+      const show = (i) => { at = (i + photos.length) % photos.length; $("#lt-lb-img").src = photos[at]; $("#lt-lb-count").textContent = (at + 1) + " / " + photos.length; if (photos[at + 1]) new Image().src = photos[at + 1]; };
+      if (lb && photos.length) {
+        document.querySelectorAll("[data-photo]").forEach((el) => el.addEventListener("click", () => { show(+el.dataset.photo || 0); lb.showModal(); }));
+        lb.querySelector(".lt-lb-prev").onclick = () => show(at - 1);
+        lb.querySelector(".lt-lb-next").onclick = () => show(at + 1);
+        lb.querySelector(".lt-lb-close").onclick = () => lb.close();
+        lb.addEventListener("click", (e) => { if (e.target === lb) lb.close(); });
+        lb.addEventListener("keydown", (e) => { if (e.key === "ArrowRight") show(at + 1); if (e.key === "ArrowLeft") show(at - 1); });
+      }
+
+      // Map + nearby (loaded the first time the Location tab opens)
+      let mapDone = false;
+      function initMap() {
+        const panel = $("#lt-panel-location"); if (!panel || mapDone) return; mapDone = true;
+        const lat = +panel.dataset.lat, lng = +panel.dataset.lng;
+        const go = () => {
+          const map = L.map("lt-map", { scrollWheelZoom: false }).setView([lat, lng], 15);
+          L.tileLayer(window.__LV_JAWG__ || "https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+          L.marker([lat, lng], { icon: L.divIcon({ className: "", iconSize: [30, 42], iconAnchor: [15, 41], html: '<svg width="30" height="42" viewBox="0 0 30 42" style="filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))"><path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.4 15 41 15 41s14-15.6 14-26.1C29 7.2 22.7 1 15 1z" fill="var(--accent, #2f6f73)" stroke="#fff" stroke-width="2"/><circle cx="15" cy="15" r="5" fill="#fff"/></svg>' }) }).addTo(map);
+          setTimeout(() => map.invalidateSize(), 60);
+        };
+        if (window.L) go();
+        else {
+          const c = document.createElement("link"); c.rel = "stylesheet"; c.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(c);
+          const sc = document.createElement("script"); sc.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; sc.onload = go; document.head.appendChild(sc);
+        }
+        const dist = (km) => km < 1 ? Math.round(km * 1000 / 10) * 10 + " m" : km.toFixed(1) + " km";
+        fetch(`/api/osm-amenities?city=${encodeURIComponent(panel.dataset.city)}&lat=${lat}&lng=${lng}&radius=5`)
+          .then((r) => r.json())
+          .then((j) => {
+            const cats = Object.entries(j.categories || {})
+              .map(([cat, items]) => [cat, (items || []).filter((x, i, a) => x && x.name && a.findIndex((y) => y && y.name === x.name) === i)])
+              .filter(([, items]) => items.length)
+              .sort((a, b) => a[1][0].distKm - b[1][0].distKm)
+              .slice(0, 9);
+            $("#lt-nearby").innerHTML = cats.length ? cats.map(([cat, items]) =>
+              `<div class="lt-near"><h4>${esc(cat.replace(/[_-]+/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()))}</h4>` +
+              items.slice(0, 3).map((x) => `<p><span>${esc(x.name)}</span><span>${dist(+x.distKm || 0)}</span></p>`).join("") + `</div>`).join("")
+              : '<p class="lt-muted">No nearby places on file yet.</p>';
+          })
+          .catch(() => { $("#lt-nearby").innerHTML = '<p class="lt-muted">Couldn\'t load nearby places.</p>'; });
+      }
+
+      // Monthly cost estimate (Canadian mortgages compound semi-annually; CMHC premium under 20% down, homes under $1.5M)
+      function calc() {
+        const p = $("#lt-panel-costs"); if (!p) return;
+        const price = +p.dataset.price, taxYr = +p.dataset.tax, strata = +p.dataset.strata;
+        const pct = +$("#lt-down").value / 100, rate = Math.max(0, +$("#lt-rate").value || 0), years = +$("#lt-amort").value;
+        const minDown = price <= 500000 ? price * 0.05 : price < 1500000 ? 25000 + (price - 500000) * 0.1 : price * 0.2;
+        const down = Math.max(price * pct, minDown);
+        let loan = price - down; const ltv = loan / price;
+        const prem = price < 1500000 ? (ltv > 0.9 ? 0.04 : ltv > 0.85 ? 0.031 : ltv > 0.8 ? 0.028 : 0) : 0;
+        loan += loan * prem;
+        const i = Math.pow(1 + rate / 200, 1 / 6) - 1, n = years * 12;
+        const pay = i ? loan * i / (1 - Math.pow(1 + i, -n)) : loan / n;
+        const rows = [[`Mortgage${prem ? " (incl. CMHC insurance)" : ""}`, pay]];
+        if (taxYr) rows.push([`Property tax${p.dataset.taxYear ? " (" + p.dataset.taxYear + ")" : ""}`, taxYr / 12]);
+        if (strata) rows.push(["Strata fee", strata]);
+        const total = rows.reduce((s, r) => s + r[1], 0);
+        $("#lt-costs").innerHTML = rows.map(([l, v]) => `<div><dt>${esc(l)}</dt><dd>${money(v)}</dd></div>`).join("") +
+          `<div class="lt-total"><dt>Estimated monthly</dt><dd>${money(total)}</dd></div>`;
+        $("#lt-calc-note").textContent = `${money(down)} down, ${money(loan)} mortgage` +
+          (down > price * pct + 1 ? `. The minimum down payment at this price is ${money(minDown)} (${(minDown / price * 100).toFixed(1)}%).` : ".") +
+          (!taxYr ? " Property tax isn't on file for this listing." : "");
+      }
+      ["#lt-down", "#lt-rate", "#lt-amort"].forEach((s) => { const el = $(s); if (el) el.addEventListener("input", calc); });
+    })();
+  </script>
   <script is:inline>
     document.addEventListener("click", (event) => {
       const target = event.target.closest(
@@ -762,6 +980,85 @@ const accentColor = site?.accent_color || "#2f6f73";
 </Layout>
 
 <style>
+  /* listing-tabs-v1 */
+  .listing-gallery { position: relative; }
+  .listing-gallery img[data-photo] { cursor: zoom-in; }
+  .lt-allphotos {
+    position: absolute; right: 14px; bottom: 14px; padding: 9px 14px; border: 1px solid rgba(21, 37, 54, .15);
+    border-radius: 10px; background: rgba(255, 255, 255, .94); color: #152536; font: inherit; font-size: .88rem; font-weight: 750; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .12);
+  }
+  .lt-tabs {
+    display: flex; gap: 4px; margin: 0 0 22px; border-bottom: 1px solid #e1e5e3; overflow-x: auto; scrollbar-width: none;
+  }
+  .lt-tabs::-webkit-scrollbar { display: none; }
+  .lt-tabs [role=tab] {
+    flex: 0 0 auto; padding: 12px 14px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px;
+    background: none; color: #65717c; font: inherit; font-weight: 750; cursor: pointer; white-space: nowrap;
+  }
+  .lt-tabs [role=tab]:hover { color: #152536; }
+  .lt-tabs [role=tab][aria-selected=true] { color: #152536; border-bottom-color: var(--accent); }
+  .lt-panel { animation: lt-in .2s ease; }
+  @keyframes lt-in { from { opacity: 0; transform: translateY(4px); } }
+  .lt-panel h3 { margin: 0 0 10px; font-size: 1.02rem; }
+  .lt-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0 0 26px; }
+  .lt-facts div { padding: 12px 14px; border: 1px solid #e3e7e4; border-radius: 12px; background: #fafbfa; }
+  .lt-facts dt { color: #65717c; font-size: .78rem; font-weight: 700; }
+  .lt-facts dd { margin: 2px 0 0; font-weight: 800; }
+  .lt-desc h2 { margin: 0 0 10px; font-size: 1.3rem; }
+  .lt-desc__text { margin: 0; line-height: 1.7; }
+  .lt-desc__text.is-clamped { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
+  .lt-link { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 800; cursor: pointer; }
+  .lt-video { display: inline-block; margin-top: 18px; color: var(--accent); font-weight: 800; text-decoration: none; }
+  .lt-courtesy { margin: 22px 0 0; color: #65717c; font-size: .85rem; }
+  .lt-muted { color: #65717c; font-size: .88rem; }
+  .lt-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 26px 32px; }
+  .lt-group dl { margin: 0; }
+  .lt-group dl div, .lt-costs div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #eef1ef; }
+  .lt-group dt { color: #65717c; }
+  .lt-group dd { margin: 0; font-weight: 650; text-align: right; }
+  .lt-level { margin-bottom: 22px; }
+  .lt-rooms { width: 100%; border-collapse: collapse; font-size: .94rem; }
+  .lt-rooms th, .lt-rooms td { padding: 8px 10px 8px 0; border-bottom: 1px solid #eef1ef; text-align: left; vertical-align: top; }
+  .lt-rooms th { font-weight: 700; }
+  .lt-rooms td { color: #4a5864; }
+  .lt-plans__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .lt-plans img { width: 100%; border: 1px solid #e3e7e4; border-radius: 10px; background: #fff; }
+  .lt-map { height: 340px; margin-bottom: 8px; border-radius: 14px; background: #edf0ee; overflow: hidden; z-index: 0; }
+  .lt-nearby { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px 26px; }
+  .lt-near h4 { margin: 0 0 6px; font-size: .9rem; }
+  .lt-near p { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 5px 0; border-bottom: 1px solid #eef1ef; font-size: .9rem; }
+  .lt-near p span:last-child { color: #65717c; white-space: nowrap; }
+  .lt-calc { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 18px; }
+  .lt-calc label { display: grid; gap: 5px; color: #65717c; font-size: .82rem; font-weight: 700; }
+  .lt-calc select, .lt-calc input { padding: 9px 10px; border: 1px solid #d7ddd9; border-radius: 10px; background: #fff; color: #152536; font: inherit; font-weight: 700; }
+  .lt-calc input { width: 84px; }
+  .lt-rate { display: flex; align-items: center; gap: 6px; color: #152536; }
+  .lt-costs { max-width: 460px; margin: 0; }
+  .lt-costs dt { color: #4a5864; }
+  .lt-costs dd { margin: 0; font-weight: 750; }
+  .lt-costs .lt-total { border-bottom: 0; padding-top: 12px; font-size: 1.12rem; }
+  .lt-costs .lt-total dt { color: #152536; font-weight: 800; }
+  .lt-costs .lt-total dd { font-weight: 850; }
+  .lt-lightbox { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgba(10, 16, 22, .94); }
+  .lt-lightbox[open] { display: grid; place-items: center; }
+  .lt-lightbox::backdrop { background: rgba(10, 16, 22, .94); }
+  .lt-lightbox img { max-width: min(1400px, 92vw); max-height: 84vh; object-fit: contain; border-radius: 8px; }
+  .lt-lb-close, .lt-lb-nav {
+    position: fixed; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .92); color: #152536; cursor: pointer;
+    width: 46px; height: 46px; font-size: 1.7rem; line-height: 1;
+  }
+  .lt-lb-close { top: 18px; right: 18px; }
+  .lt-lb-prev { left: 18px; top: 50%; transform: translateY(-50%); }
+  .lt-lb-next { right: 18px; top: 50%; transform: translateY(-50%); }
+  .lt-lb-count { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); color: #fff; font-weight: 700; }
+  @media (max-width: 640px) {
+    .lt-facts { grid-template-columns: repeat(2, 1fr); }
+    .lt-rooms td:last-child { display: none; }
+    .lt-map { height: 260px; }
+    .lt-lb-nav { width: 40px; height: 40px; }
+  }
+
   .listing-page {
     width: min(1180px, calc(100% - 32px));
     margin: 0 auto;

@@ -1,0 +1,431 @@
+---
+// price-game-v1: daily "Price Check" — guess the list price of 5 homes, see the crowd, share how far off you were.
+const city = String(Astro.url.searchParams.get("city") || "nanaimo").toLowerCase().replace(/[^a-z0-9-]/g, "") || "nanaimo";
+const label = city.replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+const pageTitle = `Price Check: ${label} | bc.realestate`;
+export const prerender = false;
+const dev = import.meta.env.DEV;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={`Guess the list price of five ${label} homes. New homes every day.`} />
+    <meta property="og:title" content={`Price Check: ${label}`} />
+    <meta property="og:description" content={`Five ${label} homes. Guess what they're listed for. How close can you get?`} />
+    <title>{pageTitle}</title>
+    <!-- Fathom: one site ID per domain, not admin or localhost -->
+    <script is:inline>
+      (function () {
+        if (window.__fathomOnce) return; window.__fathomOnce = true; var h = location.hostname;
+        var ids = {}; ids["bc" + ".realestate"] = "AGYCZBFE"; ids["chriscrump" + ".com"] = "BIJPUDPH"; ids["fernie" + ".homes"] = "AXSVRXTN"; var hh = h.replace(/^www\./, ""); var fid = ids[hh] || (/^(localhost|127\.|\d+\.\d+\.\d+\.\d+$)|\.netlify\.app$/.test(hh) ? "" : "AGYCZBFE"); if (!fid) return;
+        var s = document.createElement("script");
+        s.src = "https://cdn.usefathom.com/script.js"; s.setAttribute("data-site", fid); s.defer = true;
+        document.head.appendChild(s);
+      })();
+    </script>
+  </head>
+  <body>
+    <main class="game-page" data-city={city}>
+      <header class="site-bar">
+        <a class="wordmark" href={`/${city}`}>bc.realestate</a>
+        <a class="back-link" href={`/${city}/homes`}>Browse homes <span>→</span></a>
+      </header>
+
+      <section class="game-shell" aria-labelledby="game-title">
+        <div class="intro">
+          <p class="eyebrow" id="eyebrow">Daily game · {label}</p>
+          <h1 id="game-title">Price Check</h1>
+          <p class="subhead">Five homes. Guess what each is listed for. New homes every day.</p>
+        </div>
+
+        <div class="tiles" id="tiles" aria-label="Your results so far"></div>
+
+        <div id="status" class="status">Loading today's homes…</div>
+
+        <!-- Guessing a home -->
+        <article id="home-card" class="home-card" hidden>
+          <div class="photo-wrap">
+            <img id="photo" alt="" />
+            <button class="photo-nav prev" id="prev-photo" type="button" aria-label="Previous photo">‹</button>
+            <button class="photo-nav next" id="next-photo" type="button" aria-label="Next photo">›</button>
+            <span class="photo-count" id="photo-count"></span>
+            <span class="home-count" id="home-count"></span>
+          </div>
+          <ul class="facts" id="facts"></ul>
+
+          <form id="guess-form" class="guess-form">
+            <div class="guess-head"><label for="guess-input">Your guess</label><span class="clock" id="clock">30s</span></div>
+            <div class="clock-track"><span id="clock-fill"></span></div>
+            <div class="guess-row">
+              <input id="guess-input" inputmode="decimal" autocomplete="off" placeholder="$650,000" />
+              <button id="guess-button" class="primary" type="submit">Lock it in</button>
+            </div>
+            <input id="guess-slider" type="range" min="0" max="1000" step="1" aria-label="Guess slider" />
+            <p class="hint">30 seconds per home. Type a number like 650k or 1.2m, or drag the slider.</p>
+          </form>
+
+          <div id="reveal" class="reveal" hidden>
+            <p class="listed">Listed at <strong id="actual"></strong></p>
+            <p class="verdict" id="verdict"></p>
+            <div class="crowd">
+              <div class="bars" id="bars"></div>
+              <div class="bars-axis"><span id="axis-lo"></span><span>list price</span><span id="axis-hi"></span></div>
+              <p class="legend"><i class="dot you"></i> your guess <i class="dot list"></i> list price</p>
+              <p class="crowd-copy" id="crowd-copy"></p>
+            </div>
+            <div class="reveal-actions">
+              <button id="next-button" class="primary" type="button">Next home →</button>
+              <a id="view-listing" class="secondary" target="_blank" rel="noopener" hidden>View this listing ↗</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- End of day -->
+        <section id="done" class="done" hidden>
+          <p class="eyebrow">That's today's five</p>
+          <h2 id="done-headline"></h2>
+          <p class="done-copy" id="done-copy"></p>
+          <pre class="share-preview" id="share-preview"></pre>
+          <div class="done-actions">
+            <button id="share-button" class="primary" type="button">Share my result</button>
+            <a class="return-link" href={`/${city}/homes`}>Browse {label} homes →</a>
+          </div>
+          <p class="hint">New homes tomorrow.</p>
+        </section>
+      </section>
+      {dev && <button id="dev-reset" class="dev-reset" type="button">Reset today (testing)</button>}
+    </main>
+
+    <script is:inline>
+      (() => {
+        const city = document.querySelector(".game-page").dataset.city;
+        const $ = (s) => document.querySelector(s);
+        const store = {
+          get(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } },
+          set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+        };
+        let player = store.get("pc:player");
+        if (!player) { player = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(36).slice(2)); store.set("pc:player", player); }
+
+        const money = (n) => "$" + Math.round(n).toLocaleString("en-CA");
+        const short = (n) => n >= 995000 ? "$" + (n / 1e6).toFixed(n >= 9.95e6 ? 0 : 2).replace(/\.?0+$/, "") + "M" : "$" + Math.round(n / 1000) + "K";
+        const tile = (p) => p <= 0.05 ? "🟩" : p <= 0.12 ? "🟨" : p <= 0.25 ? "🟧" : "🟥";
+        const verdictFor = (p) => p <= 0.02 ? "Bang on." : p <= 0.05 ? "Very close." : p <= 0.12 ? "Not bad." : p <= 0.25 ? "In the neighbourhood." : "Way off.";
+        const parseMoney = (t) => {
+          const s = String(t).toLowerCase().replace(/[$,\s]/g, "");
+          const m = s.match(/^(\d*\.?\d+)(k|m)?$/); if (!m) return NaN;
+          let n = parseFloat(m[1]); if (m[2] === "k") n *= 1e3; if (m[2] === "m") n *= 1e6;
+          if (!m[2] && n < 100) n *= 1e6; // "1.2" means $1.2M
+          else if (!m[2] && n < 10000) n *= 1000; // "650" means $650K
+          return Math.round(n);
+        };
+        // Slider is log scale from $75K to $5M, rounded to the nearest $5K.
+        const SMIN = 75000, SMAX = 5000000;
+        const fromSlider = (v) => Math.round(SMIN * Math.pow(SMAX / SMIN, v / 1000) / 5000) * 5000;
+        const toSlider = (n) => Math.round(1000 * Math.log(Math.min(SMAX, Math.max(SMIN, n)) / SMIN) / Math.log(SMAX / SMIN));
+
+        let game = null, state = null, idx = 0, photo = 0;
+        const key = () => `pc:${game.day}:${city}`;
+
+        const api = async (body) => {
+          const r = await fetch(body ? "/api/price-game" : `/api/price-game?city=${encodeURIComponent(city)}`, { method: body ? "POST" : "GET", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || "Something went wrong.");
+          return j;
+        };
+
+        const renderTiles = () => {
+          $("#tiles").innerHTML = game.homes.map((_, i) => {
+            const res = state.results[i];
+            const cls = res ? "tile done" : i === idx ? "tile current" : "tile";
+            return `<span class="${cls}">${res ? tile(res.pct) : i + 1}</span>`;
+          }).join("");
+        };
+
+        const showPhoto = () => {
+          const imgs = game.homes[idx].images;
+          $("#photo").src = imgs[photo];
+          $("#photo").alt = `Photo ${photo + 1} of ${imgs.length}`;
+          $("#photo-count").textContent = `${photo + 1} / ${imgs.length}`;
+          // Warm the next photo so paging feels instant.
+          if (imgs[photo + 1]) { const i = new Image(); i.src = imgs[photo + 1]; }
+        };
+
+        const dom = (d) => { const t = Date.parse(d || ""); if (!t) return ""; const n = Math.max(0, Math.floor((Date.now() - t) / 86400000)); return `${n} day${n === 1 ? "" : "s"} on market`; };
+        const showHome = () => {
+          const h = game.homes[idx];
+          photo = 0; showPhoto();
+          $("#home-count").textContent = `Home ${idx + 1} of ${game.homes.length}`;
+          const facts = [h.type, h.beds && `${h.beds} bed`, h.baths && `${h.baths} bath`, h.sqft && `${Number(h.sqft).toLocaleString("en-CA")} sq ft`, h.lot && `${h.lot} lot`, h.year && `Built ${h.year}`, h.area, dom(h.listedAt)].filter(Boolean);
+          $("#facts").innerHTML = facts.map((f) => `<li>${String(f).replace(/</g, "&lt;")}</li>`).join("");
+          const res = state.results[idx];
+          $("#guess-form").hidden = !!res;
+          $("#reveal").hidden = !res;
+          if (res) { stopTimer(); showReveal(res); } else { $("#guess-input").value = ""; $("#guess-slider").value = 500; $("#guess-input").focus({ preventScroll: true }); startTimer(); }
+          renderTiles();
+        };
+
+        const showReveal = (res) => {
+          const off = Math.abs(res.guess - res.actual);
+          $("#actual").textContent = money(res.actual);
+          $("#verdict").innerHTML = `${res.timedOut ? "⏱ Time's up, so we locked in what you had. " : ""}${tile(res.pct)} ${verdictFor(res.pct)} You guessed ${money(res.guess)}, off by <b>${short(off)}</b> (${Math.round(res.pct * 100)}% ${res.guess > res.actual ? "high" : "low"}).`;
+          // Crowd histogram: 13 bins from -60% to +60% of list price, outliers piled into the end bins.
+          const BINS = 13, lo = res.actual * 0.4, hi = res.actual * 1.6;
+          const bin = (g) => Math.max(0, Math.min(BINS - 1, Math.floor(((g - lo) / (hi - lo)) * BINS)));
+          const counts = Array(BINS).fill(0);
+          (res.crowd || []).forEach((g) => counts[bin(g)]++);
+          const max = Math.max(1, ...counts), youBin = bin(res.guess), listBin = bin(res.actual);
+          $("#bars").innerHTML = counts.map((c, i) =>
+            `<span class="bar${i === youBin ? " you" : ""}${i === listBin ? " list" : ""}" style="height:${Math.max(4, (c / max) * 100)}%" title="${c} guess${c === 1 ? "" : "es"}"></span>`).join("");
+          $("#axis-lo").textContent = short(lo) + "↓"; $("#axis-hi").textContent = short(hi) + "↑";
+          const n = (res.crowd || []).length;
+          const beat = n > 1 ? Math.round(((res.crowd || []).filter((g) => Math.abs(g - res.actual) > off).length / (n - 1)) * 100) : null;
+          $("#crowd-copy").textContent = n < 3
+            ? "You're one of the first to guess this one today."
+            : `Crowd's middle guess: ${money(res.median)} from ${n} players. You were closer than ${beat}% of them.`;
+          $("#view-listing").hidden = !res.url;
+          if (res.url) $("#view-listing").href = res.url;
+          $("#next-button").textContent = idx < game.homes.length - 1 ? "Next home →" : "See my result →";
+        };
+
+        const shareText = (summary) => {
+          const pcts = state.results.map((r) => r.pct);
+          const avg = pcts.reduce((s, p) => s + p, 0) / pcts.length;
+          const worst = Math.max(...state.results.map((r) => Math.abs(r.guess - r.actual)));
+          return [
+            `Price Check #${game.number} · ${game.cityLabel}`,
+            state.results.map((r) => tile(r.pct)).join(""),
+            `Off by ${Math.round(avg * 100)}% on average · biggest miss ${short(worst)}`,
+            summary && summary.beatPct != null ? `Closer than ${summary.beatPct}% of players today` : "",
+            `${location.origin}/price-check?city=${city}`,
+          ].filter(Boolean).join("\n");
+        };
+
+        const showDone = async () => {
+          $("#home-card").hidden = true; $("#done").hidden = false; idx = game.homes.length; renderTiles();
+          const pcts = state.results.map((r) => r.pct);
+          const avg = pcts.reduce((s, p) => s + p, 0) / pcts.length;
+          $("#done-headline").textContent = `Off by ${Math.round(avg * 100)}% on average`;
+          let summary = null;
+          try { summary = await api({ action: "summary", city, day: game.day, player }); } catch {}
+          $("#done-copy").textContent = summary && summary.beatPct != null
+            ? `Closer than ${summary.beatPct}% of the ${summary.players} people who played ${game.cityLabel} today.`
+            : `You're one of the first to finish ${game.cityLabel} today. Check back later to see how you stack up.`;
+          const text = shareText(summary);
+          $("#share-preview").textContent = text;
+          $("#share-button").onclick = async () => {
+            try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+            try { await navigator.clipboard.writeText(text); $("#share-button").textContent = "Copied. Paste it anywhere."; }
+            catch { $("#share-button").textContent = "Copy the text above"; }
+          };
+        };
+
+        $("#prev-photo").onclick = () => { const n = game.homes[idx].images.length; photo = (photo - 1 + n) % n; showPhoto(); };
+        $("#next-photo").onclick = () => { const n = game.homes[idx].images.length; photo = (photo + 1) % n; showPhoto(); };
+        $("#guess-slider").oninput = (e) => { $("#guess-input").value = money(fromSlider(+e.target.value)); };
+        $("#guess-input").oninput = (e) => { const n = parseMoney(e.target.value); if (n) $("#guess-slider").value = toSlider(n); };
+        $("#guess-input").onblur = (e) => { const n = parseMoney(e.target.value); if (n) e.target.value = money(n); };
+
+        // 30-second timer per home. The start time is saved, so reloading doesn't reset the clock.
+        const TIME = 30;
+        let tick = null, submitting = false;
+        const stopTimer = () => { clearInterval(tick); tick = null; };
+        const startTimer = () => {
+          stopTimer();
+          state.started = state.started || {};
+          if (!state.started[idx]) { state.started[idx] = Date.now(); store.set(key(), state); }
+          const update = () => {
+            const left = Math.max(0, TIME - (Date.now() - state.started[idx]) / 1000);
+            $("#clock").textContent = `${Math.ceil(left)}s`;
+            $("#clock-fill").style.width = `${(left / TIME) * 100}%`;
+            $("#guess-form").classList.toggle("urgent", left <= 10);
+            if (left <= 0) {
+              stopTimer();
+              // Lock in whatever they have: typed number, else the slider.
+              let g = parseMoney($("#guess-input").value);
+              if (!g || g < 10000) g = fromSlider(+$("#guess-slider").value);
+              $("#guess-input").value = money(g);
+              submitGuess(g, true);
+            }
+          };
+          update(); tick = setInterval(update, 250);
+        };
+
+        const submitGuess = async (guess, timedOut = false) => {
+          if (submitting) return; submitting = true;
+          const btn = $("#guess-button"); btn.disabled = true; btn.textContent = "Checking…";
+          try {
+            const r = await api({ action: "guess", city, day: game.day, index: idx, guess, player });
+            stopTimer();
+            const res = { guess: r.guess, actual: r.actual, pct: Math.abs(r.guess - r.actual) / r.actual, crowd: r.crowd, median: r.median, url: r.url, timedOut };
+            state.results[idx] = res; store.set(key(), state);
+            $("#guess-form").hidden = true; $("#reveal").hidden = false; showReveal(res); renderTiles();
+            if (window.fathom && idx === 0) window.fathom.trackEvent("price-check start");
+          } catch (err) { $("#status").hidden = false; $("#status").textContent = err.message; }
+          finally { submitting = false; btn.disabled = false; btn.textContent = "Lock it in"; }
+        };
+
+        $("#guess-form").onsubmit = (e) => {
+          e.preventDefault();
+          const guess = parseMoney($("#guess-input").value);
+          if (!guess || guess < 10000) { $("#guess-input").focus(); $("#guess-input").classList.add("shake"); setTimeout(() => $("#guess-input").classList.remove("shake"), 400); return; }
+          submitGuess(guess);
+        };
+
+        $("#next-button").onclick = () => {
+          if (idx < game.homes.length - 1) { idx++; showHome(); window.scrollTo({ top: $("#tiles").offsetTop - 16, behavior: "smooth" }); }
+          else { if (window.fathom) window.fathom.trackEvent("price-check finish"); showDone(); }
+        };
+
+        const devReset = $("#dev-reset");
+        if (devReset) devReset.onclick = async () => {
+          if (!game) return location.reload();
+          devReset.textContent = "Resetting…";
+          try { await api({ action: "reset", city, day: game.day, player }); } catch (e) { devReset.textContent = e.message; return; }
+          try { localStorage.removeItem(key()); } catch {}
+          location.reload();
+        };
+
+        (async () => {
+          try {
+            game = await api();
+            $("#eyebrow").textContent = `Daily game #${game.number} · ${game.cityLabel}`;
+            state = store.get(key()) || { results: [] };
+            $("#status").hidden = true;
+            const next = game.homes.findIndex((_, i) => !state.results[i]);
+            if (next === -1) return showDone();
+            idx = next; $("#home-card").hidden = false; showHome();
+          } catch (err) { $("#status").textContent = err.message; }
+        })();
+      })();
+    </script>
+  </body>
+</html>
+
+<style is:global>
+  /* global: tiles, facts and bars are built in JS, so scoped styles wouldn't reach them */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-width: 320px; color: #18262d; background: #edf1ed;
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  [hidden] { display: none !important; }
+  .game-page {
+    min-height: 100vh; padding: 24px;
+    background:
+      radial-gradient(circle at 8% 2%, rgba(130, 184, 166, 0.2), transparent 28rem),
+      radial-gradient(circle at 96% 92%, rgba(244, 193, 111, 0.2), transparent 30rem),
+      #f4f5f0;
+  }
+  .site-bar { display: flex; width: min(720px, 100%); align-items: center; justify-content: space-between; margin: 0 auto 32px; }
+  .wordmark { color: #143a40; font-family: Georgia, serif; font-size: 1.45rem; font-weight: 700; text-decoration: none; }
+  .back-link, .return-link { color: #235e65; font-size: 0.9rem; font-weight: 700; text-decoration: none; }
+  .back-link span { padding-left: 4px; }
+  .game-shell {
+    width: min(720px, 100%); margin: 0 auto; padding: clamp(20px, 4vw, 40px);
+    border: 1px solid rgba(22, 57, 61, 0.12); border-radius: 22px;
+    background: rgba(255, 255, 252, 0.9); box-shadow: 0 22px 70px rgba(36, 58, 49, 0.14);
+  }
+  .intro { margin-bottom: 20px; }
+  .eyebrow { margin: 0 0 8px; color: #37766d; font-size: 0.78rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+  h1 { margin: 0; color: #143a40; font-family: Georgia, serif; font-size: clamp(2.2rem, 6vw, 3.2rem); line-height: 1; }
+  h2 { margin: 0 0 8px; color: #143a40; font-family: Georgia, serif; font-size: clamp(1.7rem, 5vw, 2.3rem); }
+  .subhead { margin: 10px 0 0; color: #50626a; }
+
+  .tiles { display: flex; gap: 8px; margin-bottom: 18px; }
+  .tile {
+    display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px;
+    border: 1px solid #d6ddd7; background: #f0f2ee; color: #7a8a88; font-weight: 800; font-size: 0.95rem;
+  }
+  .tile.current { border-color: #246c6a; color: #246c6a; box-shadow: 0 0 0 3px rgba(36, 108, 106, 0.14); }
+  .tile.done { background: #fff; font-size: 1.3rem; }
+  .status { padding: 30px 0; color: #50626a; text-align: center; }
+
+  .photo-wrap { position: relative; overflow: hidden; border-radius: 16px; background: #dfe5e1; aspect-ratio: 3 / 2; }
+  .photo-wrap img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .photo-nav {
+    position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border: 0; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.88); color: #143a40; font-size: 1.6rem; line-height: 1; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  }
+  .photo-nav.prev { left: 12px; } .photo-nav.next { right: 12px; }
+  .photo-count, .home-count {
+    position: absolute; bottom: 12px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(20, 40, 44, 0.72); color: #fff; font-size: 0.78rem; font-weight: 700;
+  }
+  .photo-count { right: 12px; } .home-count { left: 12px; }
+
+  .facts { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 18px; padding: 0; list-style: none; }
+  .facts li { padding: 6px 11px; border-radius: 999px; background: #eaf1ed; color: #234a4c; font-size: 0.85rem; font-weight: 600; }
+
+  .guess-form label { display: block; margin-bottom: 6px; color: #143a40; font-weight: 800; }
+  .guess-row { display: flex; gap: 10px; }
+  #guess-input {
+    flex: 1; min-width: 0; padding: 14px 16px; border: 1px solid #c9d3ce; border-radius: 12px;
+    font: inherit; font-size: 1.3rem; font-weight: 700; color: #143a40; background: #fff;
+  }
+  #guess-input:focus { outline: 3px solid rgba(36, 108, 106, 0.25); border-color: #246c6a; }
+  #guess-input.shake { animation: shake 0.35s; }
+  @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+  .guess-head { display: flex; align-items: baseline; justify-content: space-between; }
+  .clock { color: #246c6a; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .clock-track { height: 4px; margin: 0 0 10px; border-radius: 4px; background: #e3e9e5; overflow: hidden; }
+  #clock-fill { display: block; height: 100%; width: 100%; background: #246c6a; }
+  .urgent .clock { color: #c2452d; }
+  .urgent #clock-fill { background: #c2452d; }
+  #guess-slider { width: 100%; margin: 16px 0 4px; accent-color: #246c6a; }
+  .hint { margin: 6px 0 0; color: #6b7b80; font-size: 0.85rem; }
+  .primary {
+    padding: 14px 22px; border: 0; border-radius: 12px; background: #246c6a; color: #fff;
+    font: inherit; font-weight: 800; cursor: pointer; white-space: nowrap;
+  }
+  .primary:hover { background: #1c5957; }
+  .primary:disabled { opacity: 0.6; cursor: default; }
+
+  .reveal-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .secondary {
+    padding: 13px 20px; border: 1px solid #246c6a; border-radius: 12px; background: #fff; color: #246c6a;
+    font-weight: 800; text-decoration: none; white-space: nowrap;
+  }
+  .secondary:hover { background: #eef5f2; }
+  .reveal { animation: rise 0.35s ease; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .listed { margin: 0; color: #50626a; font-size: 1rem; }
+  .listed strong { display: block; color: #143a40; font-family: Georgia, serif; font-size: clamp(2rem, 6vw, 2.6rem); }
+  .verdict { margin: 8px 0 18px; font-size: 1.05rem; }
+  .crowd { margin-bottom: 20px; padding: 16px; border-radius: 14px; background: #f3f6f3; }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 90px; }
+  .bar { flex: 1; border-radius: 4px 4px 0 0; background: #c3d3cc; }
+  .bar.list { background: #52a280; }
+  .bar.you { background: #e0a245; }
+  .bar.you.list { background: linear-gradient(90deg, #52a280 50%, #e0a245 50%); }
+  .bars-axis { display: flex; justify-content: space-between; margin-top: 6px; color: #6b7b80; font-size: 0.75rem; }
+  .legend { margin: 10px 0 0; color: #50626a; font-size: 0.8rem; }
+  .dot { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 8px; border-radius: 3px; vertical-align: -1px; }
+  .dot:first-child { margin-left: 0; }
+  .dot.you { background: #e0a245; } .dot.list { background: #52a280; }
+  .crowd-copy { margin: 8px 0 0; color: #234a4c; font-size: 0.92rem; font-weight: 600; }
+
+  .done { text-align: center; padding: 10px 0; }
+  .done-copy { color: #50626a; }
+  .share-preview {
+    display: inline-block; margin: 14px auto; padding: 16px 20px; border-radius: 14px; background: #f3f6f3;
+    font-family: inherit; font-size: 0.95rem; line-height: 1.6; text-align: left; white-space: pre-wrap; word-break: break-word;
+  }
+  .done-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: center; }
+
+  .dev-reset {
+    display: block; margin: 18px auto 0; padding: 8px 14px; border: 1px dashed #c2452d; border-radius: 8px;
+    background: #fff; color: #c2452d; font: inherit; font-size: 0.85rem; font-weight: 700; cursor: pointer;
+  }
+  @media (max-width: 560px) {
+    .game-page { padding: 14px; }
+    .site-bar { margin-bottom: 20px; }
+    .game-shell { padding: 20px 16px; border-radius: 16px; }
+    .guess-row { flex-direction: column; }
+    .tile { width: 38px; height: 38px; }
+  }
+</style>

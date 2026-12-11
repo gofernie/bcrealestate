@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
+import { buildListingDetails } from "../../lib/listingDetails";
 
 export const prerender = false;
 
@@ -118,6 +119,8 @@ export const GET: APIRoute = async ({ request }) => {
         ? listingResult.data.images
         : [],
       floorplans,
+      // listing-details-v1: facts, features, rooms by floor, tax/strata for the modal's tabs
+      details: listingResult.data ? buildListingDetails(listingResult.data, roomResult.data || []) : null,
       rooms: (roomResult.data || []).map((room) => ({
         ...room,
         label:

@@ -20,7 +20,7 @@ const TOOLS = [
       offset: { type: "number", description: "skip this many, for 'show me more' (5, 10, ...)" } }, required: ["city"] } },
   { name: "area_breakdown", description: "Which neighbourhoods currently have matching homes for sale, with a count and price range for each. Use for 'which areas have mobiles under $300K' or 'where are the cheapest condos'.",
     input_schema: { type: "object", properties: { city: { type: "string" }, type: { type: "string" }, min_beds: { type: "number" }, max_price: { type: "number" }, min_price: { type: "number" } }, required: ["city"] } },
-  { name: "get_listing", description: "Full facts for one listing by MLS number or street address (taxes, strata fees, lot, year built, open house, description).",
+  { name: "get_listing", description: "Full facts for one listing by MLS number or street address (taxes, strata fees, lot, year built, open house, rooms by floor with sizes, whether a floor plan is on the listing, description).",
     input_schema: { type: "object", properties: { mls: { type: "string" }, address: { type: "string" } } } },
   { name: "market_snapshot", description: "Live numbers for a city (and optional home type): how many for sale, median and range of asking prices.",
     input_schema: { type: "object", properties: { city: { type: "string" }, type: { type: "string" } }, required: ["city"] } },
@@ -73,6 +73,27 @@ async function liveTax(mls: string): Promise<any> {
   } finally { clearTimeout(t); }
 }
 
+// listing-rooms-v1: room list by floor (with sizes) and whether a floor plan is on file, so the assistant can answer
+// "how big is the kitchen?" or "is there a floor plan?" instead of saying it doesn't have them.
+async function roomsAndPlans(sb: any, r: any) {
+  const keys = [r.mls_number, r.id].filter(Boolean).map(String);
+  const [rooms, plans] = await Promise.all([
+    keys.length ? sb.from("listing_rooms").select("*").in("listing_id", keys).limit(60) : { data: [] },
+    r.id ? sb.from("listing_floorplans").select("image_url").eq("listing_id", String(r.id)).limit(6) : { data: [] },
+  ]);
+  const byFloor: Record<string, string[]> = {};
+  for (const x of rooms.data || []) {
+    const name = String(x.label || x.room_label || x.room_type || x.description || "").trim(); if (!name) continue;
+    const size = [x.length, x.width].filter(Boolean).join(" x ") || String(x.dimensions || "");
+    (byFloor[String(x.level || "Other").trim() || "Other"] ||= []).push(size ? `${name} (${size})` : name);
+  }
+  const planCount = (plans.data || []).length;
+  return {
+    rooms_by_floor: Object.keys(byFloor).length ? byFloor : null,
+    floor_plan: planCount ? `Yes: ${planCount} floor plan image${planCount > 1 ? "s" : ""} on the listing. Tell them to tap the Floorplan button at the top of the listing to open it.` : "Not on file for this listing.",
+  };
+}
+
 async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any> {
   if (name === "search_listings") {
     let q = sb.from("listing_rows").select(COLS).eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000);
@@ -101,7 +122,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
     return areas.length ? { total: (data || []).length, areas } : { error: "Nothing matching is for sale right now." };
   }
   if (name === "get_listing") {
-    let q = sb.from("listing_rows").select(COLS + ", description, listed_at, building_name, raw");
+    let q = sb.from("listing_rows").select(COLS + ", id, description, listed_at, building_name, raw");
     if (input.mls) q = q.eq("mls_number", String(input.mls).replace(/[^A-Za-z0-9]/g, ""));
     else if (input.address) {
       // address-match-v1: match on the numbers and the street name only, so "Drive" finds "Dr", "#22 6245" finds "22 6245" etc.
@@ -123,7 +144,8 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
     return { ...brief(r), status: r.status === "A" ? "for sale" : "not currently for sale", year_built: r.year_built, lot: r.lot_size_acres ? r.lot_size_acres + " acres" : r.lot_size_sqft ? r.lot_size_sqft + " sq ft" : null,
       building: r.building_name || null, waterfront: !!r.waterfront, listed: r.listed_at ? String(r.listed_at).slice(0, 10) : null,
       taxes: tax, strata_fees: raw?.condominium?.fees || null, open_house: raw?.openHouse || null,
-      details: JSON.stringify(raw?.details || {}).slice(0, 1500), description: String(r.description || "").slice(0, 1500) };
+      details: JSON.stringify(raw?.details || {}).slice(0, 1500), description: String(r.description || "").slice(0, 1500),
+      ...(await roomsAndPlans(sb, r)) };
   }
   if (name === "market_snapshot") {
     let q = sb.from("listing_rows").select("price").eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000).limit(3000);

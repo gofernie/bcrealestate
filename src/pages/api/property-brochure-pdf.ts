@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from "pdf-lib";
+import sharp from "sharp";
 import QRCode from "qrcode";
 import { createClient } from "@supabase/supabase-js";
 import { getAgentForSite } from "../../lib/getAgentForSite";
@@ -128,12 +129,46 @@ const drawCoverImage = (
   page.drawRectangle({ x, y, width, height, color: background });
   if (!image) return;
   const size = cover(image.width, image.height, width, height);
+  // brochure-v4: clip to the box, so a photo never spills over headings or off the page edge
+  page.pushOperators(pushGraphicsState(), rectangle(x, y, width, height), clip(), endPath());
   page.drawImage(image, {
     x: x + (width - size.width) / 2,
     y: y + (height - size.height) / 2,
     width: size.width,
     height: size.height,
   });
+  page.pushOperators(popGraphicsState());
+};
+
+// brochure-v4: is this image really a floor plan? Plans are mostly white paper with thin dark lines and little colour;
+// a listing photo (aerial, exterior) is neither. Checked on a small copy so it's quick.
+const looksLikeFloorplan = async (bytes: Uint8Array) => {
+  try {
+    const { data, info } = await sharp(bytes).resize(96, 96, { fit: "inside" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let light = 0, colourful = 0;
+    const n = info.width * info.height;
+    for (let i = 0; i < data.length; i += info.channels) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      if (min > 215) light++;
+      if (max - min > 60) colourful++;
+    }
+    return light / n > 0.45 && colourful / n < 0.25;
+  } catch { return true; }
+};
+
+// Room helpers shared by the rooms page and the floor plan page
+const LEVEL_RANK = (l: string) => { const t = l.toLowerCase(); return /main|ground|first|entry/.test(t) ? 0 : /second|upper|top|third|loft/.test(t) ? 1 : /lower|below/.test(t) ? 2 : /basement/.test(t) ? 3 : 4; };
+const ROOM_RANK = (n: string) => /primary|master/i.test(n) ? 1 : /bed/i.test(n) ? 2 : /bath|ensuite|powder|\dpc/i.test(n) ? 3 : /kitchen|dining|living|great|family|rec|media/i.test(n) ? 0 : 5;
+const ROOM_TINT = (n: string) => /bed|primary|master/i.test(n) ? [0.94, 0.92, 0.97] : /bath|ensuite|powder|\dpc/i.test(n) ? [0.9, 0.95, 0.97] : /kitchen|dining|pantry/i.test(n) ? [0.98, 0.93, 0.89] : /living|family|rec|great|media/i.test(n) ? [0.91, 0.95, 0.92] : [0.94, 0.95, 0.95];
+const sqftOfDims = (a: string, b: string) => {
+  const ft = (t: string) => { const m = String(t).match(/(\d+(?:\.\d+)?)'\s*(?:(\d+)"?)?/); return m ? +m[1] + (+m[2] || 0) / 12 : 0; };
+  const v = ft(a) * ft(b); return v > 4 && v < 3000 ? Math.round(v) : 0;
+};
+const levelSummary = (list: any[]) => {
+  const beds = list.filter((r) => /bed/i.test(r.label)).length;
+  const baths = list.filter((r) => /bath|ensuite|powder|\dpc/i.test(r.label)).reduce((t, r) => t + (/partial|half|powder|2.?pc|2.?piece/i.test(r.label) ? 0.5 : 1), 0);
+  return [beds ? `${beds} bed` : "", baths ? `${baths} bath` : ""].filter(Boolean).join(" | ");
 };
 
 const titleCase = (value: unknown) =>
@@ -413,12 +448,16 @@ export const POST: APIRoute = async ({ request }) => {
       { label: "Health or pharmacy", keys: ["medical", "doctor", "clinic", "pharmacy"], color: "0xC62838" },
     ];
 
+    const usedNames = new Set<string>();
     const mapAmenities = mapCategoryDefinitions
       .map((definition) => {
+        // brochure-v4: a real name only, and never the same place twice (Save-On-Foods was grocery and pharmacy)
         const amenity = nearbyAmenities.find((item: any) => {
           const category = clean(item.category).toLowerCase();
-          return definition.keys.some((key) => category.includes(key));
+          const name = clean(item.name).toLowerCase();
+          return name && !usedNames.has(name) && definition.keys.some((key) => category.includes(key));
         });
+        if (amenity) usedNames.add(clean(amenity.name).toLowerCase());
         return amenity ? { ...definition, amenity } : null;
       })
       .filter(Boolean) as Array<{
@@ -462,8 +501,40 @@ export const POST: APIRoute = async ({ request }) => {
 
     const embeddedFloorplans: any[] = [];
     for (const url of floorplans) {
-      try { embeddedFloorplans.push(await embedRaster(pdf, url)); } catch {}
+      try {
+        const { bytes, contentType } = await fetchBytes(url);
+        if (!(await looksLikeFloorplan(bytes))) { console.warn("Brochure: skipped a 'floorplan' that looks like a photo:", url); continue; }
+        embeddedFloorplans.push(contentType.includes("png") || /\.png(?:\?|$)/i.test(url) ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes));
+      } catch {}
     }
+
+    // Rooms grouped by floor (main first), each floor sorted living -> bedrooms -> baths -> the rest
+    const roomRows = rooms.map((room: any) => {
+      const label = printable(room?.label || room?.room_label || room?.room_type, "Room");
+      const length = formatRoomDimension(room?.length), widthValue = formatRoomDimension(room?.width);
+      return { label, level: titleCase(printable(room?.level, "Other")) || "Other", dims: [length, widthValue].filter(Boolean).join(" x "), area: sqftOfDims(length, widthValue) };
+    });
+    const levels = [...new Set(roomRows.map((r: any) => r.level))].sort((a: any, b: any) => LEVEL_RANK(a) - LEVEL_RANK(b))
+      .map((level: any) => ({ level, rooms: roomRows.filter((r: any) => r.level === level).sort((a: any, b: any) => ROOM_RANK(a.label) - ROOM_RANK(b.label)) }));
+
+    // Light tint of the accent for labels on dark panels (the plain accent disappears on navy)
+    const lift = (c: any, t: number) => rgb(c.red + (1 - c.red) * t, c.green + (1 - c.green) * t, c.blue + (1 - c.blue) * t);
+    const accentLight = lift(accent, 0.62);
+
+    // Description, split into whole sentences (used for "what stands out" and highlights)
+    const sentences = (description.match(/[^.!?]+[.!?]+/g) || [description]).map((t) => t.trim()).filter((t) => t.length > 25);
+    const STANDOUT = /view|deck|patio|suite|separate entrance|garage|updated|renovat|kitchen|fireplace|yard|lot|zoning|walk|trail|ski|lake|river|ocean|private|quiet|workshop|shop|basement|character|light/i;
+    const standout = sentences.filter((t) => !/^welcome/i.test(t)).sort((a, b) => (STANDOUT.test(b) ? 1 : 0) - (STANDOUT.test(a) ? 1 : 0)).slice(0, 3);
+    const zoning = (description.match(/\b([A-Z]{1,3}-?[A-Z0-9]{1,4})\s+zon/) || [])[1];
+    const featureHits = [
+      /separate entrance|in-law|suite|mortgage helper/i.test(description) && "Suite potential with a separate entrance",
+      /garage/i.test(description) && (/heated[^.]{0,30}garage/i.test(description) ? "Heated garage" : "Garage"),
+      /deck|patio/i.test(description) && (/view/i.test(description) ? "Deck with views" : "Outdoor deck or patio"),
+      /fireplace|wood stove/i.test(description) && "Fireplace or wood stove",
+      /shed|workshop|\bshop\b/i.test(description) && "Extra storage: shed or workshop",
+      /renovat|updated|new roof|new windows/i.test(description) && "Updated over the years",
+      zoning && `Zoned ${zoning}`,
+    ].filter(Boolean) as string[];
 
     let neighbourhoodMap: any = null;
     const staticMapsKey =
@@ -565,26 +636,25 @@ export const POST: APIRoute = async ({ request }) => {
     {
       const page = pdf.addPage([612, 792]);
       page.drawRectangle({ x: 0, y: 0, width: 612, height: 792, color: white });
-      page.drawText("ARCHITECTURE & SETTING", { x: 52, y: 724, size: 7.5, font: bold, color: accent });
-      page.drawText("A home shaped by its surroundings.", { x: 52, y: 678, size: 24, font: bold, color: ink });
-      page.drawText("Old City character, street-and-lane access, and a site with room to think ahead.", { x: 52, y: 654, size: 9.5, font: regular, color: muted });
+      page.drawText("THE SETTING", { x: 52, y: 724, size: 7.5, font: bold, color: accent });
+      page.drawText(`${propertyTypeLabel} in ${titleCase(area || city)}`.slice(0, 44), { x: 52, y: 684, size: 24, font: bold, color: ink });
+      page.drawText([year && `Built ${year}`, sqft && `${sqft} sq ft`, [area, city].filter(Boolean).map(titleCase).join(", ")].filter(Boolean).join("  |  "), { x: 52, y: 660, size: 9.5, font: regular, color: muted });
 
       drawCoverImage(page, galleryImages[0] || embeddedImages[1], 52, 378, 508, 250, pale);
       drawCoverImage(page, galleryImages[1] || galleryImages[0], 52, 116, 238, 232, pale);
 
       page.drawRectangle({ x: 310, y: 116, width: 250, height: 232, color: ink });
       page.drawRectangle({ x: 310, y: 116, width: 6, height: 232, color: accent });
-      page.drawText("THE ARRIVAL", { x: 332, y: 316, size: 7.5, font: bold, color: accent });
-      page.drawText("AN OLD CITY OPPORTUNITY", { x: 332, y: 285, size: 13.5, font: bold, color: white });
-
-      const architectureWords = printable(description).split(/\s+/).filter(Boolean);
-      const architectureExcerpt =
-        architectureWords.slice(0, 58).join(" ") +
-        (architectureWords.length > 58 ? "..." : "");
-
-      wrapLines(architectureExcerpt, regular, 9.2, 204).slice(0, 8).forEach((line, index) => {
-        page.drawText(line, { x: 332, y: 254 - index * 14, size: 9.2, font: regular, color: white });
-      });
+      page.drawText("WHAT STANDS OUT", { x: 332, y: 322, size: 7.5, font: bold, color: accentLight });
+      // Whole sentences only, as many as fit: never cut mid-thought
+      let sy = 300;
+      for (const sentence of standout) {
+        const lines = wrapLines(sentence, regular, 9.2, 210);
+        if (sy - lines.length * 13 < 150) break;
+        page.drawRectangle({ x: 332, y: sy - 1, width: 3, height: 9, color: accentLight });
+        lines.forEach((line, i) => page.drawText(line, { x: 342, y: sy - i * 13, size: 9.2, font: regular, color: white }));
+        sy -= lines.length * 13 + 10;
+      }
 
       const locationLine = [area, city].filter(Boolean).map(titleCase).join("  |  ").toUpperCase();
       if (locationLine) {
@@ -606,77 +676,53 @@ export const POST: APIRoute = async ({ request }) => {
       drawCoverImage(page, galleryImages[4] || galleryImages[2], 322, 194, 238, 160, white);
 
       page.drawRectangle({ x: 52, y: 52, width: 508, height: 118, color: ink });
-      page.drawText("PROPERTY HIGHLIGHTS", { x: 66, y: 144, size: 8, font: bold, color: accent });
-
+      page.drawText("PROPERTY HIGHLIGHTS", { x: 66, y: 148, size: 8, font: bold, color: accentLight });
+      const largest = [...roomRows].sort((a: any, b: any) => b.area - a.area)[0];
+      const split = levels.filter((l: any) => l.rooms.some((r: any) => /bed/i.test(r.label)))
+        .map((l: any) => `${l.rooms.filter((r: any) => /bed/i.test(r.label)).length} on the ${l.level.toLowerCase().replace(/ level$/, "")}`);
       const highlights = [
-        sqft && `${sqft} sq ft of considered living space`,
-        beds && baths && `${beds} bedrooms | ${baths} bathroom${baths === 1 ? "" : "s"}`,
-        area && `Set within ${titleCase(area)}`,
-      ].filter(Boolean);
-
+        beds && `${beds} bedrooms${split.length > 1 ? ` (${split.join(", ")})` : ""}, ${baths} bath${String(baths) === "1" ? "" : "s"}`,
+        ...featureHits,
+        largest?.area && `Largest room: ${largest.label.toLowerCase()}, about ${largest.area} sq ft`,
+        sqft && price && Number(String(price).replace(/[^\d]/g, "")) && `${sqft} sq ft, about $${Math.round(Number(String(price).replace(/[^\d]/g, "")) / Number(String(sqft).replace(/[^\d]/g, ""))).toLocaleString("en-US")} per sq ft`,
+      ].filter(Boolean).slice(0, 6) as string[];
       highlights.forEach((line, index) => {
-        page.drawText(`- ${printable(line)}`, { x: 66, y: 118 - index * 20, size: 9.5, font: regular, color: white });
+        const col = index % 2, row = Math.floor(index / 2);
+        const x = 66 + col * 246, y = 124 - row * 22;
+        page.drawRectangle({ x, y: y + 1, width: 5, height: 5, color: accentLight });
+        page.drawText(printable(line).slice(0, 52), { x: x + 13, y, size: 9.2, font: regular, color: white });
       });
       addPageNumber(page, 4);
     }
     const floorplanCount = embeddedFloorplans.length;
 
     const drawRoomMeasurements = (page: any) => {
-      const maxRows = 9;
-      const roomWidth = 250;
-
-      rooms.slice(0, maxRows * 2).forEach((room: any, index: number) => {
-        const column = index >= maxRows ? 1 : 0;
-        const row = index % maxRows;
-        const x = 42 + column * 278;
-        const y = 658 - row * 44;
-
-        const label = printable(room?.label, "Room");
-        const level = printable(room?.level);
-        const length = formatRoomDimension(room?.length);
-        const widthValue = formatRoomDimension(room?.width);
-        const dimensions = [length, widthValue]
-          .filter(Boolean)
-          .join(" x ");
-
-        page.drawText(label, {
-          x,
-          y,
-          size: 9,
-          font: bold,
-          color: ink,
-        });
-
-        if (level) {
-          page.drawText(level, {
-            x,
-            y: y - 13,
-            size: 7.2,
-            font: regular,
-            color: muted,
-          });
+      // Floors flow down two columns: a floor heading with its bed/bath count, then its rooms with size and sq ft.
+      const colW = 250, top = 652, bottom = 190;
+      let col = 0, y = top;
+      const nextCol = () => { col++; y = top; };
+      for (const lvl of levels) {
+        if (y - 28 - 24 < bottom) nextCol();
+        if (col > 1) break;
+        const x = 42 + col * 278;
+        page.drawText(lvl.level, { x, y, size: 11, font: bold, color: ink });
+        const sum = levelSummary(lvl.rooms);
+        if (sum) page.drawText(sum, { x: x + colW - regular.widthOfTextAtSize(sum, 8), y, size: 8, font: regular, color: muted });
+        page.drawLine({ start: { x, y: y - 7 }, end: { x: x + colW, y: y - 7 }, thickness: 1.4, color: ink });
+        y -= 26;
+        for (const r of lvl.rooms) {
+          if (y < bottom) { nextCol(); if (col > 1) break; }
+          const cx = 42 + col * 278;
+          const tint = ROOM_TINT(r.label);
+          page.drawRectangle({ x: cx, y: y - 4, width: 4, height: 14, color: rgb(tint[0] - 0.25, tint[1] - 0.2, tint[2] - 0.15) });
+          page.drawText(r.label.slice(0, 30), { x: cx + 12, y, size: 9, font: bold, color: ink });
+          if (r.dims) page.drawText(r.dims, { x: cx + colW - regular.widthOfTextAtSize(r.dims, 8.4), y: y + 1, size: 8.4, font: regular, color: ink });
+          if (r.area) { const t = `${r.area} sq ft`; page.drawText(t, { x: cx + colW - regular.widthOfTextAtSize(t, 7), y: y - 10, size: 7, font: regular, color: muted }); }
+          page.drawLine({ start: { x: cx, y: y - 15 }, end: { x: cx + colW, y: y - 15 }, thickness: 0.45, color: rgb(0.85, 0.87, 0.86) });
+          y -= 30;
         }
-
-        if (dimensions) {
-          const textWidth =
-            regular.widthOfTextAtSize(dimensions, 8.2);
-
-          page.drawText(dimensions, {
-            x: x + roomWidth - textWidth,
-            y,
-            size: 8.2,
-            font: regular,
-            color: ink,
-          });
-        }
-
-        page.drawLine({
-          start: { x, y: y - 22 },
-          end: { x: x + roomWidth, y: y - 22 },
-          thickness: 0.45,
-          color: rgb(0.8, 0.83, 0.82),
-        });
-      });
+        y -= 12;
+      }
     };
 
     // 5. Room measurements always receive a dedicated page.
@@ -699,7 +745,7 @@ export const POST: APIRoute = async ({ request }) => {
         color: accent,
       });
 
-      page.drawText("A guide to the home's proportions", {
+      page.drawText("Room by room, floor by floor", {
         x: 42,
         y: 710,
         size: 22,
@@ -739,67 +785,75 @@ export const POST: APIRoute = async ({ request }) => {
       addPageNumber(page, 5);
     }
 
-    // Each floorplan is given its own landscape page.
+    // Floor plans: each real plan gets its own page, shaped to the plan, with a per-floor summary underneath.
+    // No real plan (or only photos were tagged as plans): a room-size diagram per floor, drawn from the measurements.
+    const summaryLine = levels.map((l: any) => [l.level, levelSummary(l.rooms)].filter(Boolean).join(": ")).join("     ");
     embeddedFloorplans.forEach((plan: any, index: number) => {
-      const page = pdf.addPage([792, 612]);
-      const pageNumber = 6 + index;
-
-      page.drawRectangle({
-        x: 0,
-        y: 0,
-        width: 792,
-        height: 612,
-        color: white,
-      });
-
-      page.drawText(
-        floorplanCount > 1
-          ? `FLOORPLAN ${index + 1} OF ${floorplanCount}`
-          : "FLOORPLAN",
-        {
-          x: 42,
-          y: 566,
-          size: 9,
-          font: bold,
-          color: accent,
-        }
-      );
-
-      page.drawText("A clearer view of the layout", {
-        x: 42,
-        y: 532,
-        size: 22,
-        font: bold,
-        color: ink,
-      });
-
-      page.drawLine({
-        start: { x: 42, y: 512 },
-        end: { x: 750, y: 512 },
-        thickness: 0.6,
-        color: rgb(0.82, 0.85, 0.86),
-      });
-
-      page.drawRectangle({
-        x: 42,
-        y: 64,
-        width: 708,
-        height: 424,
-        color: pale,
-      });
-
-      drawFitImage(
-        page,
-        plan,
-        54,
-        76,
-        684,
-        400,
-        pale
-      );
-
-      addPageNumber(page, pageNumber);
+      const landscape = plan.width / plan.height > 1.15;
+      const W = landscape ? 792 : 612, H = landscape ? 612 : 792;
+      const page = pdf.addPage([W, H]);
+      page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: white });
+      page.drawText(floorplanCount > 1 ? `FLOOR PLAN ${index + 1} OF ${floorplanCount}` : "FLOOR PLAN", { x: 42, y: H - 46, size: 9, font: bold, color: accent });
+      page.drawText("How the home is laid out", { x: 42, y: H - 78, size: 22, font: bold, color: ink });
+      page.drawLine({ start: { x: 42, y: H - 96 }, end: { x: W - 42, y: H - 96 }, thickness: 0.6, color: rgb(0.82, 0.85, 0.86) });
+      drawFitImage(page, plan, 42, 86, W - 84, H - 196, white);
+      if (summaryLine) page.drawText(printable(summaryLine).slice(0, 110), { x: 42, y: 62, size: 8.5, font: bold, color: muted });
+      addPageNumber(page, 6 + index);
     });
+
+    let extraPages = embeddedFloorplans.length;
+    const sizedLevels = levels.map((l: any) => ({ ...l, rooms: l.rooms.map((r: any) => ({ ...r, a: r.area || (/bath|ensuite|powder|\dpc/i.test(r.label) ? 45 : 60) })) }))
+      .filter((l: any) => l.rooms.some((r: any) => r.area));
+    if (!embeddedFloorplans.length && sizedLevels.length) {
+      extraPages = 1;
+      const page = pdf.addPage([612, 792]);
+      page.drawRectangle({ x: 0, y: 0, width: 612, height: 792, color: white });
+      page.drawText("ROOM SIZES", { x: 42, y: 744, size: 9, font: bold, color: accent });
+      page.drawText("How the space is shared out", { x: 42, y: 710, size: 22, font: bold, color: ink });
+      page.drawText("Each block is a room, drawn to its size. A guide to proportions, not a floor plan.", { x: 42, y: 690, size: 9, font: regular, color: muted });
+      // Squarified layout: rows of blocks whose areas match the rooms', inside each floor's panel
+      const panelTop = 664, panelBottom = 90, gap = 18;
+      const total = sizedLevels.reduce((t: number, l: any) => t + l.rooms.reduce((s: number, r: any) => s + r.a, 0), 0);
+      const avail = panelTop - panelBottom - gap * (sizedLevels.length - 1) - 24 * sizedLevels.length;
+      let top = panelTop;
+      for (const lvl of sizedLevels) {
+        const sum = lvl.rooms.reduce((s: number, r: any) => s + r.a, 0);
+        const h = Math.max(90, avail * sum / total);
+        page.drawText(lvl.level, { x: 42, y: top - 12, size: 11, font: bold, color: ink });
+        const ls = [levelSummary(lvl.rooms), `about ${sum.toLocaleString("en-US")} sq ft of rooms`].filter(Boolean).join("  |  ");
+        page.drawText(ls, { x: 570 - regular.widthOfTextAtSize(ls, 8), y: top - 12, size: 8, font: regular, color: muted });
+        let bx = 42, by = top - 24 - h, bw = 528, bh = h;
+        const items = [...lvl.rooms].sort((a: any, b: any) => b.a - a.a);
+        const scale = (bw * bh) / sum;
+        let rest = items.map((r: any) => ({ ...r, px: r.a * scale }));
+        const worst = (row: any[], side: number) => { const s = row.reduce((t, r) => t + r.px, 0); const mx = Math.max(...row.map((r) => r.px)), mn = Math.min(...row.map((r) => r.px)); return Math.max(side * side * mx / (s * s), (s * s) / (side * side * mn)); };
+        while (rest.length) {
+          const side = Math.min(bw, bh); let row = [rest[0]]; let i = 1;
+          while (i < rest.length && worst([...row, rest[i]], side) <= worst(row, side)) { row.push(rest[i]); i++; }
+          const rs = row.reduce((t: number, r: any) => t + r.px, 0);
+          const horizontal = bw >= bh; const thick = rs / (horizontal ? bh : bw);
+          let off = 0;
+          for (const r of row) {
+            const len = r.px / thick;
+            const x = horizontal ? bx : bx + off, yb = horizontal ? by + bh - off - len : by + bh - thick;
+            const w = horizontal ? thick : len, hh = horizontal ? len : thick;
+            const t = ROOM_TINT(r.label);
+            page.drawRectangle({ x: x + 1.5, y: yb + 1.5, width: Math.max(0, w - 3), height: Math.max(0, hh - 3), color: rgb(t[0], t[1], t[2]), borderColor: rgb(0.78, 0.81, 0.8), borderWidth: 0.6 });
+            const name = r.label.length > 18 ? r.label.slice(0, 17) + "." : r.label;
+            if (w > 46 && hh > 22) {
+              const fs = Math.min(9, (w - 10) / Math.max(1, bold.widthOfTextAtSize(name, 1)));
+              page.drawText(name, { x: x + 7, y: yb + hh - 14, size: Math.max(6, fs), font: bold, color: ink });
+              if (hh > 34 && r.area) page.drawText(`${r.area} sq ft`, { x: x + 7, y: yb + hh - 26, size: 7, font: regular, color: muted });
+            }
+            off += len;
+          }
+          if (horizontal) { bx += thick; bw -= thick; } else { bh -= thick; }
+          rest = rest.slice(i);
+        }
+        top = top - 24 - h - gap;
+      }
+      addPageNumber(page, 6);
+    }
     // 6. Neighbourhood map and local market context.
     {
       const page = pdf.addPage([612, 792]);
@@ -1097,14 +1151,14 @@ export const POST: APIRoute = async ({ request }) => {
         }
       );
 
-      addPageNumber(page, 6 + embeddedFloorplans.length);
+      addPageNumber(page, 6 + extraPages);
     }
     // 7. Contact and QR
     {
       const page = pdf.addPage([612, 792]);
       page.drawRectangle({ x: 0, y: 0, width: 612, height: 792, color: ink });
       page.drawRectangle({ x: 0, y: 0, width: 12, height: 792, color: accent });
-      page.drawText("YOUR NEXT MOVE", { x: 48, y: 706, size: 10, font: bold, color: accent });
+      page.drawText("YOUR NEXT MOVE", { x: 48, y: 706, size: 10, font: bold, color: accentLight });
       page.drawText("Experience this property", { x: 48, y: 650, size: 30, font: bold, color: white });
       page.drawText("in person.", { x: 48, y: 614, size: 30, font: bold, color: white });
       // Contained agent contact panel.
@@ -1158,7 +1212,7 @@ export const POST: APIRoute = async ({ request }) => {
       });
 
       page.drawImage(qr, { x: 48, y: 152, width: 132, height: 132 });
-      page.drawText("SCAN FOR LIVE LISTING", { x: 204, y: 244, size: 10, font: bold, color: accent });
+      page.drawText("SCAN FOR LIVE LISTING", { x: 204, y: 244, size: 10, font: bold, color: accentLight });
       page.drawText("Current status, complete photo gallery,", { x: 204, y: 218, size: 10, font: regular, color: white });
       page.drawText("property details and showing requests.", { x: 204, y: 200, size: 10, font: regular, color: white });
 

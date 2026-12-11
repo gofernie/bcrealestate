@@ -3863,6 +3863,8 @@ if (descToggle && sheetDescription) {
 }
 
 hydrateRoomMeasurements(card);
+/* listing-sheet-tabs-v1: tabbed Details | Features | Rooms | Nearby | Costs (public/js/listing-sheet-tabs.js, loaded on first use) */
+window.__sheetActiveCard = card; if (window.renderSheetTabs) window.renderSheetTabs(card); else if (!window.__sheetTabsLoading) { window.__sheetTabsLoading = true; const st = document.createElement("script"); st.src = "/js/listing-sheet-tabs.js"; st.onload = () => window.renderSheetTabs?.(window.__sheetActiveCard); document.head.appendChild(st); }
 
           if (sheetPosition) {
             sheetPosition.textContent = `${index + 1} of ${total}`;
