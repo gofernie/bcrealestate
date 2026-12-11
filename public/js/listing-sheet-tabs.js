@@ -5,7 +5,7 @@
 (() => {
   if (window.renderSheetTabs) return;
   const cache = new Map(), nearbyCache = new Map();
-  const state = { tab: "details", down: "20", rate: "4.5", amort: "25", fthb: false };
+  const state = { tab: "details", down: "20", rate: "4.5", amort: "25", fthb: false, roomView: "list" };
   const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const money = (n) => "$" + Math.round(n).toLocaleString("en-CA");
   let block = null, current = null;
@@ -35,6 +35,8 @@
   #sheet-tabs .st-hl .st-eyebrow { display: block; margin-bottom: 8px; color: var(--accent, #2f6f73); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
   #sheet-tabs .st-hl div { display: flex; flex-wrap: wrap; gap: 8px; }
   #sheet-tabs .st-hl div span { padding: 6px 12px; border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 30%, #fff); border-radius: 99px; background: #fff; font-size: .86rem; font-weight: 700; color: #152536; }
+  #sheet-tabs .st-roomview { max-width: 240px; margin: 0 0 14px; }
+  #sheet-tabs .st-roommap { display: block; width: 100%; height: auto; border: 1px solid #e3e7e4; border-radius: 14px; background: #fff; }
   #sheet-tabs .st-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 22px 36px; }
   #sheet-tabs .st-level-head { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 6px; border-bottom: 2px solid #152536; }
   #sheet-tabs .st-level-head h4 { margin: 0; }
@@ -195,13 +197,24 @@
   function panel(id, d) {
     if (id === "details") return `<dl class="st-facts">${d.keyFacts.map((f) => `<div><dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join("")}</dl>`;
     if (id === "features") return `${d.highlights?.length ? `<div class="st-hl"><span class="st-eyebrow">Stands out</span><div>${d.highlights.map((h) => `<span>${esc(h)}</span>`).join("")}</div></div>` : ""}<div class="st-groups">${d.featureGroups.map((g) => `<div><h4>${esc(g.title)}</h4><dl class="st-rows">${g.rows.map((r) => `<div><dt>${esc(r.label)}</dt><dd>${esc(r.value)}</dd></div>`).join("")}</dl></div>`).join("")}</div>`;
-    if (id === "rooms") return `${roomsSummary(d)}<div class="st-levels">${[...d.roomLevels].sort((a, b) => levelRank(a.level) - levelRank(b.level)).map((l) => `
+    if (id === "rooms" && !cardHasPlan()) {
+      const mls = window.__sheetActiveCard?.dataset.mls || current;
+      const toggle = `<div class="st-pills st-roomview">${[["list", "List"], ["map", "Size map"]].map(([v, l]) => `<button type="button" data-rv="${v}" aria-pressed="${state.roomView === v}">${l}</button>`).join("")}</div>`;
+      if (state.roomView === "map") return `${roomsSummary(d)}${toggle}<img class="st-roommap" src="/api/room-map?mls=${encodeURIComponent(mls)}" alt="Every room drawn to its size, by floor" loading="lazy" />`;
+      return `${roomsSummary(d)}${toggle}${roomsList(d)}`;
+    }
+    if (id === "rooms") return `${roomsSummary(d)}${roomsList(d)}`;
+    return panelOther(id, d);
+  }
+  const cardHasPlan = () => { try { return JSON.parse(window.__sheetActiveCard?.dataset.floorplans || "[]").length > 0; } catch { return false; } };
+  const roomsList = (d) => `<div class="st-levels">${[...d.roomLevels].sort((a, b) => levelRank(a.level) - levelRank(b.level)).map((l) => `
       <div class="st-level">
         <div class="st-level-head"><h4>${esc(l.level)}</h4><span>${esc(levelSummary(l.rooms))}</span></div>
         <ul class="st-roomlist">${sortRooms(l.rooms).map((r) => { const size = cleanSize(r.size), area = sqftOf(size), t = roomType(r.name)[0]; return `
           <li><span class="st-ri st-ri--${t}">${ROOM_ICONS[t]}</span><span class="st-rn">${esc(r.name)}${r.feats ? `<small>${esc(r.feats)}</small>` : ""}</span>
           <span class="st-rs">${esc(size)}${area ? `<small>${area.toLocaleString("en-CA")} sq ft</small>` : ""}</span></li>`; }).join("")}</ul>
       </div>`).join("")}</div>`;
+  function panelOther(id, d) {
     if (id === "nearby") return `<div class="st-near" id="st-nearby"><p class="st-muted">Loading what's nearby…</p></div>`;
     if (id === "costs") return `<div class="st-cost">
         <div class="st-cost-hero">
@@ -435,12 +448,21 @@
     const hasPlan = (() => { try { return JSON.parse(window.__sheetActiveCard?.dataset.floorplans || "[]").length > 0; } catch { return false; } })();
     const ask = state.tab === "rooms" && hasPlan
       ? ["Questions about the layout?", "Is there anything about the layout I should know, like ceiling heights, storage, or which rooms get the best light?", "Ask about the layout"]
-      : TAB_ASK[state.tab];
+      : state.tab === "rooms" && state.roomView !== "map"
+        ? ["Want to see how it all fits together?", "", "View the room-size map"]  // no plan: show the map instead of asking
+        : state.tab === "rooms"
+          ? ["Want the actual floor plan?", "Could you send me the full floor plan for this home?", "Ask for the floor plan"]
+          : TAB_ASK[state.tab];
     block.innerHTML = `<div class="st-tabs" role="tablist">${tabs.map(([id, label]) =>
       `<button type="button" role="tab" data-st="${id}" aria-selected="${id === state.tab}">${label}</button>`).join("")}</div>
       <div class="st-panel" role="tabpanel">${panel(state.tab, d)}
       ${ask ? `<button type="button" class="st-ask" data-ask="${esc(ask[1])}">${ICONS.chat}<span>${esc(ask[0])} <b>${esc(ask[2])} →</b></span></button>` : ""}</div>`;
-    block.querySelector(".st-ask")?.addEventListener("click", (e) => askWith(e.currentTarget.dataset.ask));
+    block.querySelector(".st-ask")?.addEventListener("click", (e) => {
+      const q = e.currentTarget.dataset.ask;
+      if (q) return askWith(q);
+      state.roomView = "map"; draw(key, d); block.querySelector(".st-roomview")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    block.querySelectorAll("[data-rv]").forEach((b) => b.addEventListener("click", () => { state.roomView = b.dataset.rv; draw(key, d); }));
     sheet()?.classList.add("has-sheet-tabs");
     const art = cta?.querySelector(".sc-art"); if (art && art.dataset.key !== key) { art.innerHTML = illustration(ctaSubject(key, d), 2, d, hashOf(key)); art.dataset.key = key; }
     block.querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.st; draw(key, d); }));
@@ -519,7 +541,7 @@
     position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important;
     clip-path: inset(50%) !important; opacity: 0 !important; pointer-events: none !important; margin: 0 !important; padding: 0 !important;
   }
-  #sheet-cta { margin: 8px 0 6px; color: #152536; text-align: left; }
+  #sheet-cta { margin: 28px 0 6px; color: #152536; text-align: left; }
   #sheet-cta .sc-card { display: grid; grid-template-columns: 1.25fr 1fr; overflow: hidden; border: 1px solid #e3e7e4; border-radius: 18px; }
   #sheet-cta .sc-text { padding: 20px 22px; }
   #sheet-cta .st-eyebrow { display: block; color: var(--accent, #2f6f73); font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }

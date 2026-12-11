@@ -90,7 +90,10 @@ async function roomsAndPlans(sb: any, r: any) {
   const planCount = (plans.data || []).length;
   return {
     rooms_by_floor: Object.keys(byFloor).length ? byFloor : null,
-    floor_plan: planCount ? `Yes: ${planCount} floor plan image${planCount > 1 ? "s" : ""} on the listing. Tell them to tap the Floorplan button at the top of the listing to open it.` : "Not on file for this listing.",
+    floor_plan: planCount ? `Yes: ${planCount} floor plan image${planCount > 1 ? "s" : ""} on the listing. Tell them to tap the Floorplan button at the top of the listing to open it.`
+      : "Not on file for this listing.",
+    // No real plan: the room-size map stands in for it (see the Floor plans rule in the prompt)
+    room_map_url: !planCount && Object.keys(byFloor).length && r.mls_number ? `/api/room-map?mls=${encodeURIComponent(String(r.mls_number))}` : null,
   };
 }
 
@@ -255,7 +258,8 @@ Rules:
 - Asking prices under $10,000 are data errors; ignore them.
 - For "show me more", call search_listings again with the next offset. For "which areas", use area_breakdown and list each area with its count and price range.
 - After showing homes, offer once to send the list to their email or phone so they have it (and ${agent} can help). If they give one, call send_list with those MLS numbers, then confirm.
-- Every home you mention gets a link using its url from the tools, written exactly like [#205 4971 Songbird Pl](/nanaimo/listing/1055230). For lists, one home per line: "- [address](url) · $price · 2 bed, 2 bath · area". Never make up a url.`;
+- Every home you mention gets a link using its url from the tools, written exactly like [#205 4971 Songbird Pl](/nanaimo/listing/1055230). For lists, one home per line: "- [address](url) · $price · 2 bed, 2 bath · area". Never make up a url.
+- Floor plans: if get_listing says floor_plan is on the listing, tell them to tap the Floorplan button. If there is none but room_map_url is given, reply in one or two sentences with that link written exactly like [room-size map](/api/room-map?mls=123), saying it shows every room drawn to its size by floor, and offer to ask Chris for a full floor plan. Never list all the rooms and sizes as text; only give a size when they ask about a specific room.`;
   // bot-online-v1: the agent is online and watching this chat: hand off to them here instead of collecting contact details
   const sysBase = o.agentOnline && !o.asAgent ? system + `
 
