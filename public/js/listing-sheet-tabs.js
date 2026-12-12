@@ -803,8 +803,10 @@
     form?.addEventListener("submit", reset, { once: true });
     field.addEventListener("input", () => { if (!field.value.trim()) reset(); }, { once: false });
   }
-  const book = () => document.getElementById("book-showing-btn")?.click();
-  const askPlain = () => document.getElementById("ask-question-btn")?.click();
+  // love-to-form-v1: the request form opens down in the booking section; take the buyer there and start them typing
+  const goToForm = () => { let n = 0; (function f() { const el = document.getElementById("lead-inline"); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => el.querySelector("input, textarea")?.focus({ preventScroll: true }), 450); return; } if (n++ < 20) setTimeout(f, 50); })(); };
+  const book = () => { document.getElementById("book-showing-btn")?.click(); goToForm(); };
+  const askPlain = () => { document.getElementById("ask-question-btn")?.click(); goToForm(); };
 
   // 1. After a Love: a small inline prompt under the reactions. Like/Nope: nothing.
   let loveEl = null;

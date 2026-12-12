@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { rebuildListingRows } from "../../scripts/rebuild-listing-rows";
+import { applyDdfPhotoOrder } from "./ddfPhotoOrder";
 
 const PAGE_SIZE = 50;
 const RUN_LOCK_MINUTES = 45;
@@ -506,6 +507,23 @@ export async function refreshListingMarket(
       `Starting direct listing_rows rebuild for ${searchKey} with ${allListings.length} listings...`
     );
 
+    // ddf-photo-order-v2: match realtor.ca's photos and order (see ddfPhotoOrder.ts). Never blocks the refresh.
+    if (String(effectiveBoardId) !== "86" && allListings.length) {
+      try {
+        const photoStats = await applyDdfPhotoOrder({
+          supabase, listings: allListings, cities: citiesToFetch, pageSize: PAGE_SIZE,
+          fetchPage: async (city, page) => {
+            const q = new URLSearchParams({ city, pageNum: String(page), resultsPerPage: String(PAGE_SIZE), status: "A", boardId: "86", fields: "mlsNumber,images" });
+            const res = await fetchRepliersWithRetry(`${REPLIERS_BASE_URL}/listings?${q.toString()}`, REPLIERS_API_KEY, { city: `${city} (DDF photos)`, page });
+            const j = await res.json();
+            return Array.isArray(j?.listings) ? j.listings : [];
+          },
+        });
+        console.log(`DDF photo order for ${searchKey}:`, photoStats);
+      } catch (e) {
+        console.warn(`DDF photo order skipped for ${searchKey}:`, e instanceof Error ? e.message : e);
+      }
+    }
     const rebuildResult =
       await rebuildListingRows({ city: searchKey, listings: allListings, extraCleanupCities: citiesToFetch } as any);
 
