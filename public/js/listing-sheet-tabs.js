@@ -60,6 +60,12 @@
   .st-pin i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 3px; background: var(--pin); }
   .st-pin b { max-width: 150px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
   #sheet-tabs .st-nearcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+  /* nearby-calm-v1: Nearby card art as quiet decoration: thin slate lines, muted colours */
+  #sheet-tabs .st-nearcards .st-ill svg { filter: saturate(.42) brightness(1.05); }
+  #sheet-tabs .st-nearcards .st-ill .subj * { stroke: #6b7a84; stroke-width: .85; }
+  #sheet-tabs .st-nearcards .st-ill :is(.win, .furrow, .ripple) { stroke-width: .7; opacity: .7; }
+  #sheet-tabs .st-nearcards .st-ill .sun { opacity: .55; }
+  #sheet-tabs .st-nearcards .st-ill :is(.hull, .sail) { opacity: .6; }
   #sheet-tabs .st-nc { overflow: hidden; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; }
   :is(#sheet-tabs, #sheet-cta) .st-ill svg { display: block; width: 100%; height: auto; }
   :is(#sheet-tabs, #sheet-cta) .st-ill .sky { fill: var(--sky); }
@@ -611,7 +617,7 @@
     });
     block.querySelectorAll("[data-rv]").forEach((b) => b.addEventListener("click", () => { state.roomView = b.dataset.rv; draw(key, d); }));
     sheet()?.classList.add("has-sheet-tabs");
-    const art = cta?.querySelector(".sc-art"); if (art && art.dataset.key !== key) { art.innerHTML = illustration(ctaSubject(key, d), 2, d, hashOf(key)); art.dataset.key = key; }
+    const art = cta?.querySelector(".sc-art"); if (art && art.dataset.key !== key) { art.innerHTML = ctaPhotoArt(key); art.dataset.key = key; }
     block.querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.st; draw(key, d); }));
     if (state.tab === "nearby") loadNearby(key, d);
     if (state.tab === "costs") {
@@ -633,6 +639,12 @@
     people: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c3 0 6 1.8 6 5"/></svg>',
     share: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"/></svg>',
   };
+  // cta-photo-v1: the CTA shows this listing's own photo, soft-faded on the right (no illustration, no figure)
+  function ctaPhotoArt(key) {
+    const c = window.__sheetActiveCard, ci = c?.querySelector("img"), si = document.getElementById("sheet-image");
+    const src = ci?.currentSrc || ci?.src || si?.currentSrc || si?.src || "";
+    return src ? `<div class="sc-photo" style="background-image:url('${String(src).replace(/'/g, "%27")}')"></div>` : "";
+  }
   let cta = null, watchObs = null;
   function ensureCta(card, key) {
     const engage = document.getElementById("sheet-engage"), sh = sheet();
@@ -648,7 +660,7 @@
     const address = (card.dataset.address || document.getElementById("sheet-address")?.textContent || "this home").split(",")[0].trim();
     const P = PALETTES[(hashOf(key) + 2) % PALETTES.length];
     cta.innerHTML = `
-      <div class="sc-card" style="background:${P.sky}">
+      <div class="sc-card" style="background:#f7f5f0">
         <div class="sc-text">
           <span class="st-eyebrow">Like what you see?</span>
           <h3>See ${esc(address)} in person</h3>
@@ -658,7 +670,7 @@
             <button type="button" class="sc-secondary" data-proxy="ask-question-btn">${ICONS.chat}Ask a question</button>
           </div>
         </div>
-        <div class="sc-art st-ill">${illustration(ctaSubject(key, cache.get(key)), 2, cache.get(key) || null, hashOf(key))}</div>
+        <div class="sc-art st-ill">${ctaPhotoArt(key)}</div>
       </div>
       <div class="sc-quick">
         <button type="button" data-proxy="watch-home-btn" class="sc-watch">${ICONS.bell}<span><b>Watch</b><small>Price-drop and sold alerts</small></span></button>
@@ -700,6 +712,8 @@
   #sheet-cta .sc-secondary { border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 45%, #fff); background: #fff; color: var(--accent, #2f6f73); }
   #sheet-cta .sc-main button:hover { transform: translateY(-1px); }
   #sheet-cta .sc-art svg { display: block; width: 100%; height: 100%; min-height: 170px; }
+  #sheet-cta .sc-art { position: relative; min-height: 170px; }
+  #sheet-cta .sc-photo { position: absolute; inset: 0; background-size: cover; background-position: center; -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.6) 30%, #000 62%); mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.6) 30%, #000 62%); }
   #sheet-cta .sc-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
   #sheet-cta .sc-quick button { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid #e3e7e4; border-radius: 3px; background: #fff; color: #152536; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
   #sheet-cta .sc-quick button:hover { border-color: color-mix(in srgb, var(--accent, #2f6f73) 40%, #fff); background: color-mix(in srgb, var(--accent, #2f6f73) 4%, #fff); }
@@ -711,6 +725,8 @@
     #sheet-cta .sc-card { grid-template-columns: 1fr; }
     #sheet-cta .sc-art { order: -1; }
     #sheet-cta .sc-art svg { min-height: 0; height: 110px; }
+    #sheet-cta .sc-art { min-height: 130px; }
+    #sheet-cta .sc-photo { -webkit-mask-image: linear-gradient(to top, transparent 0%, rgba(0,0,0,.6) 30%, #000 65%); mask-image: linear-gradient(to top, transparent 0%, rgba(0,0,0,.6) 30%, #000 65%); }
     /* quick-tiles-row-v1: on phones the three tiles sit in one compact row (icon over a short label) */
     #sheet-cta .sc-quick { grid-template-columns: repeat(3, 1fr); gap: 8px; }
     #sheet-cta .sc-quick button { flex-direction: column; justify-content: center; gap: 6px; padding: 12px 6px; text-align: center; }

@@ -53,6 +53,7 @@ const DEMO_FEEDBACK_WIDGET = `
 #lfc-x{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:5px 9px;cursor:pointer;font:inherit}
 #lfc-msgs{height:min(416px,60vh);overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px;background:#faf9f7}
 .lfc-m{max-width:85%;padding:9px 13px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word}
+#lfc-panel #lfc-msgs .lfc-m{border-radius:8px!important;transition:none!important;animation:none!important} /* chat-bubble-steady-v1: one shape, no flip on the 3s repaint */
 .lfc-m.agent{align-self:flex-end;background:#16a34a;color:#fff}.lfc-m.chris{align-self:flex-start;background:#eceae5}
 .lfc-hi{color:#5d6868;font-size:13px;text-align:center;margin:6px 0}
 .lfc-ask>div{margin-top:2px}.lfc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.lfc-chips button{border:1px solid #cfd6d6;background:#fff;color:#1f2933;border-radius:999px;padding:6px 10px;font:600 13px/1.2 system-ui,-apple-system,sans-serif;cursor:pointer}.lfc-chips button:hover{background:#f2f5f5}

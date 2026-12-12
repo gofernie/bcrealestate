@@ -386,7 +386,14 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
         const listing = ((raw.match(/https?:\/\/\S+\/listing\/\S+/i) || [])[0] || "").trim();
         const said = String(L.question || raw.replace(/^.*(Property|Listing):.*$/gim, "").replace(/I'?m interested in this property and have a question\.?/i, "").replace(/Agent introduction contact request\.?/i, "")).replace(/\s+/g, " ").trim();
         const days = Math.round((Date.now() - Date.parse(L.created_at)) / 864e5);
-        ideas.push({ id: "reply", icon: "\u{1F4AC}", label: "Reply to their enquiry", why: (days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`) + (prop ? ` · ${prop}` : said ? ` · "${said.slice(0, 40)}${said.length > 40 ? "…" : ""}"` : ""),
+        // saved-search-reply-v1: a saved search isn't a question; reply about the search instead of quoting its raw data
+        const ss = ((raw.match(/Saved search:\s*([^\n]+)/i) || [])[1] || "").replace(/\s*·\s*/g, " ").replace(/\s+/g, " ").trim();
+        const ssUrl = ((raw.match(/Search URL:\s*(\S+)/i) || [])[1] || "").trim();
+        const ssName = ss ? ss.charAt(0).toLowerCase() + ss.slice(1) : "";
+        if (ss) ideas.push({ id: "reply", icon: "\u{1F50E}", label: "Reply to their saved search", why: (days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`) + ` · ${ss}`,
+          subject: `Your search: ${ss}`,
+          body: `${hi}\n\nThanks for saving your search for ${ssName}. You'll get an email when new listings come up${ssUrl ? `, and you can see everything available right now here:\n${ssUrl}` : "."}\n\nIf you tell me a bit more about what you're after (budget, must-haves, timing), I can narrow it down and flag the right homes early.\n\nJust reply here or give me a call, whichever is easier.` });
+        else ideas.push({ id: "reply", icon: "\u{1F4AC}", label: "Reply to their enquiry", why: (days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`) + (prop ? ` · ${prop}` : said ? ` · "${said.slice(0, 40)}${said.length > 40 ? "…" : ""}"` : ""),
           subject: prop ? `Re: ${prop}` : "Re: your question",
           body: `${hi}\n\nThanks for reaching out${prop ? ` about ${prop}` : ""}. I'd be glad to help.${said ? `\n\nYou asked: "${said}"` : ""}\n\n${prop ? "Would you like to see it in person? I can set up a showing at a time that suits you, and pull recent sales nearby so you can see how it's priced." : "Just reply here or give me a call, whichever is easier."}${listing ? `\n\nHere's the listing again: ${listing}` : ""}` });
       }
