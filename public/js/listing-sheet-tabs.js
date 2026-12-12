@@ -90,6 +90,20 @@
   #sheet-cta .st-ill .guy .hairline { fill: none; stroke-width: .9; }
   #sheet-cta .st-ill .guy .glasses { fill: none; stroke-width: .35; }
   #sheet-cta .st-ill .guy .mouth { fill: none; stroke-width: .4; }
+  /* calc-typing-v1: Costs calculator types 55378008 (BOOBLESS upside down), clears, repeats */
+  .st-ill .calc-d { opacity: 0; animation: lhCalcW0 12s steps(1, end) infinite both; } /* calc-words-v1 */
+  @keyframes lhCalcW0 { 0% { opacity: 0; } 3.33% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcW1 { 0% { opacity: 0; } 5.83% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcW2 { 0% { opacity: 0; } 8.33% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcW3 { 0% { opacity: 0; } 10.83% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcW4 { 0% { opacity: 0; } 13.33% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcW5 { 0% { opacity: 0; } 15.83% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcW6 { 0% { opacity: 0; } 18.33% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcW7 { 0% { opacity: 0; } 20.83% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lhCalcD0 { 0% { opacity: 0; } 58.33% { opacity: 1; } 93.33%, 100% { opacity: 0; } }
+  @keyframes lhCalcD1 { 0% { opacity: 0; } 61.67% { opacity: 1; } 93.33%, 100% { opacity: 0; } }
+  @keyframes lhCalcD2 { 0% { opacity: 0; } 65% { opacity: 1; } 93.33%, 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .st-ill .calc-d { animation: none; opacity: 1; } }
   #sheet-cta .st-ill .guy-arm { transform-box: fill-box; transform-origin: 100% 0; animation: guyWave 3.2s ease-in-out infinite; }
   @keyframes guyWave { 0%, 60%, 100% { transform: rotate(0deg); } 75% { transform: rotate(10deg); } }
   @media (prefers-reduced-motion: reduce) { #sheet-cta .st-ill .guy-arm { animation: none; } }
@@ -287,7 +301,7 @@
     const parts = [["Mortgage", pay, "var(--seg1)"], ["Property tax", taxYr / 12, "var(--seg2)"], ["Strata fee", strata, "var(--seg3)"]].filter((x) => x[1] > 0);
     const total = parts.reduce((t, x) => t + x[1], 0);
     const $ = (sel) => block.querySelector(sel);
-    $("#st-monthly").textContent = money(total);
+    $("#st-monthly").textContent = money(total); calcCount(block, total);
     $("#st-monthly-sub").textContent = `${rate.toFixed(2).replace(/0$/, "")}% over ${years} years${prem ? " · incl. CMHC insurance" : ""}`;
     $("#st-bar").innerHTML = parts.map(([l, v, c]) => `<span style="flex:${v};background:${c}" title="${esc(l)}"></span>`).join("");
     $("#st-legend").innerHTML = parts.map(([l, v, c]) => `<li><i style="background:${c}"></i>${esc(l)}<b>${money(v)}</b></li>`).join("");
@@ -382,7 +396,7 @@
   const GUY_DX = { "cta-town": 12, "cta-land": 12 };
   SUBJECT["cta-sign"] = '<path class="i" d="M48 52V18M48 20h30"/><path class="i" d="M56 20v6M70 20v6"/><rect class="a" x="52" y="26" width="24" height="13" rx="2"/><text x="64" y="35.5" text-anchor="middle" font-size="7" font-weight="800" style="stroke:none;fill:#fff;font-family:system-ui,sans-serif">OPEN</text><circle class="a" cx="42" cy="47" r="5"/><circle class="a" cx="82" cy="47" r="4"/>';
   SUBJECT["cost-coins"] = '<path class="a" d="M38 52v-6h18v6zM38 46v-6h18v6zM38 40v-6h18v6zM62 52v-6h18v6zM62 46v-6h18v6z"/><path class="w" d="M63 40V32l8-7 8 7v8z"/><path class="a" d="M61 33l10-9 10 9"/><rect class="i" x="69" y="34" width="4" height="6"/>';
-  SUBJECT["cost-calc"] = '<rect class="w" x="48" y="20" width="24" height="32" rx="3"/><rect class="a" x="52" y="24" width="16" height="7" rx="1"/><path class="i" d="M54 36h2M59 36h2M64 36h2M54 41h2M59 41h2M64 41h2M54 46h2M59 46h2"/><rect class="a" x="63" y="44" width="4" height="5" rx="1"/>';
+  SUBJECT["cost-calc"] = '<rect class="w" x="48" y="20" width="24" height="32" rx="3"/><rect class="a" x="52" y="24" width="16" height="7" rx="1"/><text x="53.3" y="29.9" textLength="13.4" lengthAdjust="spacingAndGlyphs" style="stroke:none;fill:#22323d;font:700 3.8px ui-monospace,Consolas,monospace"><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:0.6s">5</tspan><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:0.95s">5</tspan><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:1.3s">3</tspan><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:1.65s">7</tspan><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:2s">8</tspan><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:2.35s">0</tspan><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:2.7s">0</tspan><tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-delay:3.05s">8</tspan></text><path class="i" d="M54 36h2M59 36h2M64 36h2M54 41h2M59 41h2M64 41h2M54 46h2M59 46h2"/><rect class="a" x="63" y="44" width="4" height="5" rx="1"/>';
   SUBJECT["cta-condo"] = '<rect class="w" x="44" y="10" width="32" height="42"/><path class="a" d="M42 10h36v4H42z"/><rect class="i" x="49" y="18" width="6" height="5"/><rect class="i" x="57" y="18" width="6" height="5"/><rect class="i" x="65" y="18" width="6" height="5"/><rect class="i" x="49" y="27" width="6" height="5"/><rect class="a" x="57" y="27" width="6" height="5"/><rect class="i" x="65" y="27" width="6" height="5"/><rect class="i" x="49" y="36" width="6" height="5"/><rect class="i" x="65" y="36" width="6" height="5"/><rect class="a" x="56" y="43" width="8" height="9"/><path class="a" d="M53 52h14l5 5H48z"/>';
   SUBJECT["cta-town"] = '<path class="w" d="M32 50V32l10-9 10 9v18zM52 50V32l10-9 10 9v18zM72 50V32l10-9 10 9v18z"/><path class="a" d="M30 33l12-11 10 9 10-9 10 9 10-9 12 11"/><rect class="i" x="39" y="41" width="6" height="9"/><rect class="a" x="59" y="41" width="6" height="9"/><rect class="i" x="79" y="41" width="6" height="9"/><rect class="i" x="38" y="31" width="8" height="5"/><rect class="i" x="58" y="31" width="8" height="5"/><rect class="i" x="78" y="31" width="8" height="5"/>';
   SUBJECT["cta-cabin"] = '<path class="w" d="M42 50V32h36v18z"/><path class="a" d="M36 34l24-20 24 20z"/><path class="i" d="M42 37h36M42 42h36M42 47h36"/><rect class="a" x="55" y="38" width="10" height="12"/><path class="i" d="M71 20v-6h4v9"/><circle class="w" cx="73" cy="10" r="2"/>';
@@ -400,7 +414,29 @@
     if (/cabin|chalet|acreage|recreational|log|rural/.test(t)) return "cta-cabin";
     return "cta-door"; // cta-guy-v3: always the house with the host at the door (the OPEN sign is retired)
   };
-  const costSubject = (key) => ["cost-coins", "cost-calc"][hashOf(key + "c") % 2];
+  // calc-words-v1: the Costs calculator types a classic upside-down word (picked per listing), clears, then types $$$
+  const CALC_WORDS = ["0.7734", "5318008", "372215", "32008"]; // hELLO, BOOBIES, SIZZLE, BOOZE
+  const calcSpans = (s, kind) => [...s].map((ch, i) => `<tspan class="calc-d" style="stroke:none;stroke-width:0;fill:#22323d;animation-name:lhCalc${kind}${i}">${ch}</tspan>`).join("");
+  const CALC_FONT = "stroke:none;fill:#22323d;font:700 3.8px ui-monospace,Consolas,monospace";
+  CALC_WORDS.forEach((w, n) => {
+    SUBJECT["cost-calc-" + n] = SUBJECT["cost-calc"].replace(/<text[\s\S]*<\/text>/, () =>
+      `<text x="66.6" y="29.9" text-anchor="end" textLength="${(w.length * 1.675).toFixed(2)}" lengthAdjust="spacingAndGlyphs" style="${CALC_FONT}">${calcSpans(w, "W")}</text>` +
+      `<text x="60" y="29.9" text-anchor="middle" style="${CALC_FONT}">${calcSpans("$$$", "D")}</text>`);
+  });
+  // calc-count-v1: the calculator counts up to the monthly estimate (all sites); re-counts when the buyer changes the inputs
+  SUBJECT["cost-calc-live"] = SUBJECT["cost-calc"].replace(/<text[\s\S]*<\/text>/, () => `<text class="calc-live" x="66.6" y="29.9" text-anchor="end" style="stroke:none;fill:#22323d;font:700 3.6px ui-monospace,Consolas,monospace">0</text>`);
+  const costSubject = () => "cost-calc-live";
+  const calcRuns = new WeakMap();
+  const calcCount = (block, total) => {
+    const out = block?.querySelector?.(".calc-live"); if (!out) return;
+    const target = Math.round(Number(total) || 0);
+    if (calcRuns.get(out) === target) return; calcRuns.set(out, target);
+    const fmt = (n) => n.toLocaleString("en-CA");
+    if (!target || matchMedia("(prefers-reduced-motion: reduce)").matches) { out.textContent = fmt(target); return; }
+    const from = parseInt(String(out.textContent).replace(/[^\d]/g, ""), 10) || 0, t0 = performance.now(), dur = 1400;
+    const step = (now) => { if (calcRuns.get(out) !== target) return; const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3); out.textContent = fmt(Math.round(from + (target - from) * e)); if (p < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  };
   const PIN = '<path class="a" d="M60 14c-7 0-12 5-12 12 0 9 12 22 12 22s12-13 12-22c0-7-5-12-12-12z"/><circle class="w" cx="60" cy="26" r="4"/>';
   // Scenery from the town and the listing's area: mountain towns get peaks, rivers and forest; coastal cities get skyline and harbour.
   // Each card takes a different mix so the grid doesn't repeat. Subject sits centre (x 78-122) on the ground.

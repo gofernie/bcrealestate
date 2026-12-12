@@ -6876,7 +6876,7 @@ function syncDesktopPhotoOverlay() {
 
   desktopPhotoThumbs
     .querySelector("button:nth-child(" + (activePhotoIndex + 1) + ")")
-    ?.scrollIntoView({ block: "nearest", inline: "center" });
+    ; /* photo-arrows-steady-v1: scroll only the thumb rail, never the dialog */ (() => { const rail = desktopPhotoThumbs; const th = rail.children[activePhotoIndex]; if (th) rail.scrollLeft += th.getBoundingClientRect().left - rail.getBoundingClientRect().left - (rail.clientWidth - th.offsetWidth) / 2; if (rail.parentElement) { rail.parentElement.scrollLeft = 0; rail.parentElement.scrollTop = 0; } })();
 }
 
 function openDesktopPhotoOverlay() {
@@ -6894,7 +6894,7 @@ function openDesktopPhotoOverlay() {
 
     const dialog = document.createElement("div");
     dialog.style.cssText =
-      "position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;" +
+      "position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);" +
       "width:min(1500px,calc(100vw - 64px));height:min(920px,calc(100dvh - 44px));" +
       "overflow:hidden;border:1px solid rgba(255,255,255,.16);border-radius:18px;" +
       "background:#06090c;box-shadow:0 28px 80px rgba(0,0,0,.52);";

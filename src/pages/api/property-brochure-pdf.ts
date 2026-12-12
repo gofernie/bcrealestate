@@ -30,7 +30,7 @@ const first = (row: Record<string, any> | null, names: string[], fallback = "") 
 
 const safeUrl = (value: unknown) => {
   try {
-    const url = new URL(clean(value));
+    const raw = clean(value); const url = new URL(raw.startsWith("/") && (globalThis as any).__brochureOrigin ? (globalThis as any).__brochureOrigin + raw : raw); // brochure-branding-v1: relative paths work
     return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
   } catch {
     return "";
@@ -54,7 +54,8 @@ const embedRaster = async (pdf: PDFDocument, url: string) => {
   if (contentType.includes("png") || /\.png(?:\?|$)/i.test(url)) {
     return pdf.embedPng(bytes);
   }
-  return pdf.embedJpg(bytes);
+  if (contentType.includes("jpeg") || contentType.includes("jpg") || /\.jpe?g(?:\?|$)/i.test(url)) return pdf.embedJpg(bytes);
+  return pdf.embedPng(await sharp(bytes).png().toBuffer()); // brochure-branding-v1: WebP/AVIF/SVG/GIF headshots and logos
 };
 
 const fit = (width: number, height: number, maxWidth: number, maxHeight: number) => {
@@ -200,6 +201,7 @@ const formatRoomDimension = (value: unknown) => {
 };
 
 export const POST: APIRoute = async ({ request }) => {
+  (globalThis as any).__brochureOrigin = new URL(request.url).origin;
   try {
     const body = await request.json();
     const floorplans = uniqueUrls(body?.floorplans).slice(0, 4);
@@ -593,14 +595,15 @@ export const POST: APIRoute = async ({ request }) => {
         width: size.width,
         height: size.height,
       });
-      page.drawRectangle({ x: 0, y: 0, width: 612, height: 300, color: rgb(0.02, 0.07, 0.1), opacity: 0.78 });
+      const addressLines = wrapLines(address, bold, 31, 510).slice(0, 3); // cover-overlay-fit-v1: panel sized to the text
+      const coverTop = 96 + (addressLines.length - 1) * 37 + 40;
+      page.drawRectangle({ x: 0, y: 0, width: 612, height: coverTop + 26, color: rgb(0.02, 0.07, 0.1), opacity: 0.78 });
       page.drawRectangle({ x: 0, y: 0, width: 10, height: 792, color: accent });
-      page.drawText(printable(siteName).toUpperCase(), { x: 44, y: 254, size: 9, font: bold, color: white });
-      const addressLines = wrapLines(address, bold, 31, 510).slice(0, 3);
-      addressLines.forEach((line, index) => page.drawText(line, { x: 44, y: 210 - index * 37, size: 31, font: bold, color: white }));
-      page.drawText(price, { x: 44, y: 78, size: 23, font: bold, color: white });
+      page.drawText(printable(siteName).toUpperCase(), { x: 44, y: coverTop, size: 9, font: bold, color: white });
+      addressLines.forEach((line, index) => page.drawText(line, { x: 44, y: 96 + (addressLines.length - 1 - index) * 37, size: 31, font: bold, color: white }));
+      page.drawText(price, { x: 44, y: 54, size: 23, font: bold, color: white });
       const details = [beds && `${beds} bed`, baths && `${baths} bath`, sqft && `${sqft} sq ft`, mls && `MLS ${mls}`].filter(Boolean).join("  |  ");
-      page.drawText(details, { x: 44, y: 52, size: 10.5, font: regular, color: white });
+      page.drawText(details, { x: 44, y: 30, size: 10.5, font: regular, color: white });
     }
 
     // 2. Overview
@@ -1161,48 +1164,33 @@ export const POST: APIRoute = async ({ request }) => {
       page.drawText("YOUR NEXT MOVE", { x: 48, y: 706, size: 10, font: bold, color: accentLight });
       page.drawText("Experience this property", { x: 48, y: 650, size: 30, font: bold, color: white });
       page.drawText("in person.", { x: 48, y: 614, size: 30, font: bold, color: white });
-      // Contained agent contact panel.
-      page.drawRectangle({
-        x: 36,
-        y: 332,
-        width: 540,
-        height: 218,
-        borderColor: accent,
-        borderWidth: 1,
-      });
+      // brochure-contact-pro-v1: filled panel, accent stripe, labelled contact rows, cutout breaking the top edge
+      page.drawRectangle({ x: 36, y: 332, width: 540, height: 218, color: rgb(0.085, 0.17, 0.235) });
+      page.drawRectangle({ x: 36, y: 546, width: 540, height: 4, color: accent });
 
-      const contactX = 60;
+      const contactX = 64;
 
       if (agentPhoto) {
-        const size = fit(agentPhoto.width, agentPhoto.height, 210, 190);
-        page.drawImage(agentPhoto, {
-          x: 342,
-          y: 342,
-          width: size.width,
-          height: size.height,
-        });
+        const size = fit(agentPhoto.width, agentPhoto.height, 220, 240);
+        const px = 556 - size.width;
+        page.drawImage(agentPhoto, { x: px, y: 332, width: size.width, height: size.height });
       } else if (logo) {
         const size = fit(logo.width, logo.height, 150, 100);
-        page.drawImage(logo, {
-          x: 382,
-          y: 402,
-          width: size.width,
-          height: size.height,
-        });
+        page.drawImage(logo, { x: 406, y: 392, width: size.width, height: size.height });
       }
 
-      page.drawText(agentName, { x: contactX, y: 493, size: 19, font: bold, color: white });
-      page.drawText(brokerage, { x: contactX, y: 468, size: 11, font: regular, color: white });
-      const contactLines = [phone, email, siteName].filter(Boolean);
-      contactLines.forEach((line, index) =>
-        page.drawText(printable(line), {
-          x: contactX,
-          y: 432 - index * 21,
-          size: 10,
-          font: regular,
-          color: white,
-        })
-      );
+      page.drawText("YOUR AGENT", { x: contactX, y: 514, size: 8.5, font: bold, color: accentLight });
+      page.drawText(agentName, { x: contactX, y: 484, size: 25, font: bold, color: white });
+      if (brokerage) page.drawText(printable(brokerage), { x: contactX, y: 463, size: 11, font: regular, color: rgb(0.78, 0.84, 0.86) });
+      page.drawLine({ start: { x: contactX, y: 447 }, end: { x: contactX + 36, y: 447 }, thickness: 2, color: accent });
+
+      const web = printable(first(siteRow, ["domain"], siteName)).replace(/^https?:\/\//, "").replace(/^www\./, "");
+      const rows = [["PHONE", phone], ["EMAIL", email], ["WEB", web]].filter(([, v]) => v);
+      rows.forEach(([label, value], index) => {
+        const y = 417 - index * 24;
+        page.drawText(label, { x: contactX, y: y + 1, size: 7.5, font: bold, color: accentLight });
+        page.drawText(printable(value), { x: contactX + 48, y, size: 11.5, font: regular, color: white });
+      });
 
       page.drawLine({
         start: { x: 36, y: 304 },
