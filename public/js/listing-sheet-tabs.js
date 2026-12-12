@@ -296,7 +296,7 @@
   const short = (n) => n >= 1e6 ? "$" + (n / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M" : "$" + Math.round(n / 1000) + "K";
   function calc(d) {
     if (!block.querySelector("#st-monthly")) return;
-    const price = d.price, taxYr = d.tax?.annual || 0, strata = d.strataFee || 0;
+    const price = d.price, taxRaw = d.tax?.annual || 0, taxYr = taxRaw > 0 && taxRaw <= price * 0.05 ? taxRaw : 0, strata = d.strataFee || 0; // tax-sanity-v1
     const pct = +state.down / 100, rate = Math.max(0, +state.rate || 0), years = +state.amort;
     const minDown = price <= 500000 ? price * 0.05 : price < 1500000 ? 25000 + (price - 500000) * 0.1 : price * 0.2;
     const down = Math.max(price * pct, minDown);

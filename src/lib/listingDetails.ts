@@ -14,8 +14,8 @@ export const findTax = (r: any): { annual: number; year: any } | null => {
     if (hit || !o || typeof o !== "object" || depth > 5) return;
     for (const [k, v] of Object.entries(o)) {
       if (hit) return;
-      if (/tax/i.test(k) && !/exempt|incl|gst|pst|transfer/i.test(k)) {
-        if (typeof v === "number" || (typeof v === "string" && /^\$?[\d,.]+$/.test(v.trim()))) { const n = toNum(v); if (n > 50) { hit = { annual: n, year: (o as any).taxYear || (o as any).assessmentYear || null }; return; } }
+      if (/tax/i.test(k) && !/exempt|incl|gst|pst|transfer|roll|id$|number|num$|no$|folio|pid|account|assess/i.test(k)) { // tax-sanity-v1: never a roll or ID number
+        if (typeof v === "number" || (typeof v === "string" && /^\$?[\d,.]+$/.test(v.trim()))) { const n = toNum(v); if (n > 50 && n < 200000) { hit = { annual: n, year: (o as any).taxYear || (o as any).assessmentYear || null }; return; } }
         if (v && typeof v === "object" && toNum((v as any).annualAmount) > 0) { hit = { annual: toNum((v as any).annualAmount), year: (v as any).assessmentYear || null }; return; }
       }
       if (v && typeof v === "object") walk(v, depth + 1);
