@@ -363,6 +363,33 @@ const __navBuildingList: { name: string; slug: string }[] = await (async () => {
   } catch { return []; }
 })();
 const __navBuildings = __navBuildingList.length;
+/* nav-type-counts-v1: active listing counts beside each type and building in the dropdowns (fractional shares left out, like the type pages) */
+const __navActive: any[] = (__typesInDropdown || __navBuildingList.length) ? await (async () => {
+  try {
+    const cityName = String(city || "").trim().toLowerCase().replace(/-/g, " ");
+    if (!cityName) return [];
+    const { createClient } = await import("@supabase/supabase-js");
+    const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+    const { memo } = await import("../lib/memo");
+    const { data } = await memo("nav-type-counts-v3:" + cityName, 10 * 60 * 1000, () => sb.from("listing_rows").select("normalized_type, property_type, address, description").ilike("normalized_city", cityName).eq("status", "A").limit(5000));
+    // same rules as the type pages' stat cards (stats-no-fractional-v1, land-pages-v1), so the numbers agree
+    const FR = /fraction|quarter[- ]?(share|ownership|interest)|1\/4 share|shared ownership|co-?ownership|time ?share|interval ownership/i;
+    const landish = (r: any) => { if (String(r?.normalized_type || "") === "land") return true; const ad = typeof r?.address === "string" ? r.address : ""; const t = `${ad} ${r?.property_type || ""} ${r?.description || ""}`.toLowerCase(); return /^\s*(lot|lt)\b/i.test(ad) || /\b(vacant land|bare land|building lot|residential lot|development lot|land only|lot for sale)\b/i.test(t) || /\b(vacant|bare|building|residential|serviced)\s+lot\b/i.test(t); };
+    return (data || []).filter((r: any) => !FR.test(String(r.description || ""))).map((r: any) => { const t = String(r.normalized_type || "").toLowerCase(); const land = ["land", "house", "multi-family", "condo"].includes(t) && landish(r); return { t: land ? "land" : t, a: String(r.address || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() }; });
+  } catch { return []; }
+})() : [];
+const __typeKeyByHref: Record<string, string> = Object.fromEntries(Object.entries(typeLinkMap).map(([k, v]) => [v.href, k]));
+const __typeCount = (item: NavItem) => { const k = __typeKeyByHref[item.href]; return k ? __navActive.filter((r) => r.t === k).length : 0; };
+const __navBuildingAddr: Record<string, { num: string; word: string }> = {};
+if (__navBuildingList.length) {
+  try {
+    const { createClient } = await import("@supabase/supabase-js");
+    const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+    const { data } = await sb.from("buildings").select("slug, street_number, street_word").in("slug", __navBuildingList.map((b) => b.slug)).eq("city", slugify(city));
+    for (const r of data || []) __navBuildingAddr[r.slug] = { num: String(r.street_number || "").toLowerCase(), word: String(r.street_word || "").toLowerCase() };
+  } catch {}
+}
+const __buildingCount = (slug: string) => { const ad = __navBuildingAddr[slug]; if (!ad) return 0; return __navActive.filter((r) => { const t = r.a.split(" "), i = t.indexOf(ad.num); return i !== -1 && t.slice(i + 1, i + 3).includes(ad.word); }).length; };
 const navHref = (item: NavItem) => {
   const greaterVictoriaTypes: Record<string, string> = {
     Homes: "house",
@@ -523,7 +550,7 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
   </button>
   <div class="site-nav__area-links" id="site-nav-type-links">
     {typeLinks.map((item) => (
-      <a class:list={{ active: isActive(navHref(item)) }} href={navHref(item)}><span class="site-nav__area-label">{item.label}</span></a>
+      <a href={navHref(item)}><span class="site-nav__area-label">{item.label}</span><span class:list={{ "site-nav__area-count": true, "is-zero": !__typeCount(item) }}>{__typeCount(item)} listings</span></a>
     ))}
   </div>
 </div>
@@ -542,7 +569,7 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
   </button>
   <div class="site-nav__area-links" id="site-nav-building-links">
     {__navBuildingList.map((bd) => (
-      <a class:list={{ active: Astro.url.pathname.replace(/\/+$/, "") === `/${slugify(city)}/buildings/${bd.slug}` }} href={`/${slugify(city)}/buildings/${bd.slug}${__navQs}`}><span class="site-nav__area-label">{bd.name}</span></a>
+      <a href={`/${slugify(city)}/buildings/${bd.slug}${__navQs}`}><span class="site-nav__area-label">{bd.name}</span><span class:list={{ "site-nav__area-count": true, "is-zero": !__buildingCount(bd.slug) }}>{__buildingCount(bd.slug) ? `${__buildingCount(bd.slug)} for sale` : "none for sale"}</span></a>
     ))}
     <a class="site-nav__all-areas" href={`/${slugify(city)}/buildings${__navQs}`}>View all {cityLabel} buildings →</a>
   </div>
@@ -721,6 +748,17 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
 
 <script is:inline>
   /* dynamic-area-menu-handler-v4: Areas and Types dropdowns (nav-types-dd-v1) */
+  /* nav-one-open-v1: one dropdown open at a time. Runs first (capture), because the Areas button has its own phone handler that stops other listeners */
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest && e.target.closest(".site-nav__areas-toggle"); if (!t) return;
+    var mine = t.closest(".site-nav__areas");
+    document.querySelectorAll(".site-nav__areas").forEach(function (o) {
+      if (o === mine) return;
+      o.classList.remove("is-open", "sn-areas-open");
+      var b = o.querySelector(".site-nav__areas-toggle"); b && b.setAttribute("aria-expanded", "false");
+    });
+  }, true);
+  (function () { var links = document.getElementById("site-nav-links"); if (!links) return; new MutationObserver(function () { if (!links.classList.contains("open")) links.querySelectorAll(".site-nav__types, .site-nav__buildings").forEach(function (o) { o.classList.remove("is-open", "sn-areas-open"); }); }).observe(links, { attributes: true, attributeFilter: ["class"] }); })();
   document.querySelectorAll(".site-nav__areas").forEach(function (nav) {
     var toggle = nav.querySelector(".site-nav__areas-toggle");
     var menu = nav.querySelector(".site-nav__area-links");
@@ -729,8 +767,10 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
       event.stopPropagation();
       if (!menu) return;
       var willOpen = !nav.classList.contains("is-open");
-      document.querySelectorAll(".site-nav__areas.is-open").forEach(function (o) { if (o !== nav) { o.classList.remove("is-open"); var t = o.querySelector(".site-nav__areas-toggle"); t && t.setAttribute("aria-expanded", "false"); } });
+      // nav-types-dd-v2: the phone menu shows a dropdown only with sn-areas-open (mobile-menu-v5), so set both classes
+      document.querySelectorAll(".site-nav__areas.is-open, .site-nav__areas.sn-areas-open").forEach(function (o) { if (o !== nav) { o.classList.remove("is-open", "sn-areas-open"); var t = o.querySelector(".site-nav__areas-toggle"); t && t.setAttribute("aria-expanded", "false"); } });
       nav.classList.toggle("is-open", willOpen);
+      nav.classList.toggle("sn-areas-open", willOpen);
       toggle.setAttribute("aria-expanded", String(willOpen));
     });
   });
@@ -1262,7 +1302,10 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
   .site-nav__area-links .site-nav__area-count.is-zero {
     opacity: .42 !important;
   }  }
-  /* area-count-whisper */
+  /* area-count-whisper (+ nav-type-counts-v1: Types and Buildings menus) */
+  #site-nav-type-links .site-nav__area-count, #site-nav-building-links .site-nav__area-count { color: var(--muted) !important; font-size: .68rem !important; font-weight: 500 !important; letter-spacing: .01em; opacity: .68 !important; }
+  #site-nav-type-links .site-nav__area-count.is-zero, #site-nav-building-links .site-nav__area-count.is-zero { opacity: .42 !important; }
+  #site-nav-type-links a.active .site-nav__area-count, #site-nav-building-links a.active .site-nav__area-count { color: #fff !important; opacity: .82 !important; }
   #site-nav-area-links .site-nav__area-count {
     color: var(--muted) !important;
     font-size: .68rem !important;
@@ -1805,6 +1848,7 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
   dd.addEventListener("mouseleave",hide);
 })();</script>
 <style is:global>/* nav-bp-1100-v1: full nav down to 1101px; tighter spacing between 1101 and 1300 so it still fits beside a logo and area switch */@media (min-width: 1101px) and (max-width: 1300px){html body .site-nav #site-nav-links.site-nav__links:not(.open) > a, html body .site-nav #site-nav-links.site-nav__links:not(.open) > .site-nav__areas > a, html body .site-nav #site-nav-links.site-nav__links:not(.open) > .site-nav__areas > button{padding-left:9px !important;padding-right:9px !important;font-size:.92rem !important}}</style>
+<style is:global>/* nav-types-dd-v2: Types and Buildings menus are one column on phones, like Areas */@media (max-width: 860px){html body #site-nav-type-links#site-nav-type-links, html body #site-nav-building-links#site-nav-building-links{grid-template-columns:1fr !important;column-gap:0 !important}}</style>
 <style is:global>/* areas-one-col-v1 */@media (max-width: 860px){html body #site-nav-area-links#site-nav-area-links{grid-template-columns:1fr !important;column-gap:0 !important}html body .site-nav .site-nav__links.open .site-nav__area-links:not([hidden]),html body #site-nav-links.open .site-nav__areas.is-open .site-nav__area-links{grid-template-columns:1fr !important;column-gap:0 !important}}</style>
 <script is:inline>
 /* areas-one-col-js-v1 */

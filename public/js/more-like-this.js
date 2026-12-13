@@ -21,10 +21,10 @@
   #sheet-mlt .mlt-sub { margin: 0; color: #65717c; font-size: .9rem; }
   #sheet-mlt .mlt-all { color: var(--accent, #2f6f73); font-weight: 750; font-size: .9rem; text-decoration: none; white-space: nowrap; }
   #sheet-mlt .mlt-all:hover { text-decoration: underline; }
-  #sheet-mlt .mlt-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 12px; margin: 14px 0; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: thin; padding-bottom: 4px; }
+  #sheet-mlt .mlt-row { display: grid; grid-auto-flow: column; grid-auto-columns: max(170px, calc((100% - 36px) / 4)); justify-content: start; /* mlt-fixed-cards-v1: same card size whether there is 1 home or 8 */ gap: 12px; margin: 14px 0; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: thin; padding-bottom: 4px; }
   #sheet-mlt .mlt-card { scroll-snap-align: start; display: block; padding: 0; border: 1px solid #e3e7e4; border-radius: 6px; overflow: hidden; background: #fff; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform .12s ease, border-color .12s ease; }
   #sheet-mlt .mlt-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent, #2f6f73) 40%, #fff); }
-  #sheet-mlt .mlt-img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #eef1ef; }
+  #sheet-mlt .mlt-img { display: block; width: 100%; height: auto; max-height: none; aspect-ratio: 4 / 3; object-fit: cover; background: #eef1ef; }
   #sheet-mlt .mlt-body { display: block; padding: 8px 10px 10px; }
   #sheet-mlt .mlt-price { display: block; font-weight: 800; font-size: .98rem; }
   #sheet-mlt .mlt-meta, #sheet-mlt .mlt-addr { display: block; color: #65717c; font-size: .8rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
