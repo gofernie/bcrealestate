@@ -46,16 +46,19 @@ const cardImg = (l: any) => { const f = Array.isArray(l?.images) ? l.images[0] :
 
 // Sales history (aggregates only)
 let sales: any[] = [];
+let fracSales: any[] = [];
 if (b.cmaPrefix) {
   const { data, error } = await supabase.from("cma_sales")
     .select("address, street_number, unit_number, beds, fin_sqft_total, price_sold, date_sold, days_on_market, public_remarks")
     .ilike("sub_area", `${b.cmaPrefix} %`).ilike("address", `%${b.streetWord}%`)
     .order("date_sold", { ascending: false }).limit(1000);
   if (error) console.error(`[buildings] sales for ${b.name}:`, error.message);
-  sales = (data || []).filter((r: any) => String(r.street_number || "").trim() === b.streetNumber || inBuilding(r.address))
-    .filter((r: any) => !FRACTIONAL_RE.test(String(r.public_remarks || "")) && !(/[A-D]$/i.test(String(r.unit_number || "").trim()) && Number(r.price_sold) < 300000))
-    .map((r: any) => ({ p: Number(r.price_sold) || 0, d: new Date(String(r.date_sold) + (String(r.date_sold).length === 10 ? "T12:00:00" : "")), dom: r.days_on_market == null ? null : Number(r.days_on_market), sq: Number(r.fin_sqft_total) || 0, beds: r.beds == null ? null : Number(r.beds) }))
+  // buildings-frac-sales-v1: quarter-share sales are kept, but counted on their own
+  const all = (data || []).filter((r: any) => String(r.street_number || "").trim() === b.streetNumber || inBuilding(r.address))
+    .map((r: any) => ({ frac: FRACTIONAL_RE.test(String(r.public_remarks || "")) || (/[A-D]$/i.test(String(r.unit_number || "").trim()) && Number(r.price_sold) < 300000), p: Number(r.price_sold) || 0, d: new Date(String(r.date_sold) + (String(r.date_sold).length === 10 ? "T12:00:00" : "")), dom: r.days_on_market == null ? null : Number(r.days_on_market), sq: Number(r.fin_sqft_total) || 0, beds: r.beds == null ? null : Number(r.beds) }))
     .filter((s) => s.p > 0 && !isNaN(s.d.getTime()));
+  sales = all.filter((s) => !s.frac);
+  fracSales = all.filter((s) => s.frac);
 }
 const MIN = 3;
 const med = (a: number[]) => { if (a.length < MIN) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -73,6 +76,11 @@ const byType = ["Studio", "1 bedroom", "2 bedroom", "3 bedroom"].map((t) => {
 const thisYear = now.getFullYear();
 const years = Array.from({ length: 6 }, (_, i) => thisYear - 5 + i).map((y) => ({ y, n: sales.filter((s) => s.d.getFullYear() === y).length }));
 const maxYear = Math.max(1, ...years.map((y) => y.n));
+const f12 = fracSales.filter((s) => s.d >= ago(12)), f24 = fracSales.filter((s) => s.d >= ago(24));
+const fMed24 = med(f24.map((s) => s.p));
+const fDom = med(f24.filter((s) => s.dom != null).map((s) => s.dom as number));
+const fYears = Array.from({ length: 6 }, (_, i) => thisYear - 5 + i).map((y) => ({ y, n: fracSales.filter((s) => s.d.getFullYear() === y).length }));
+const fMaxYear = Math.max(1, ...fYears.map((y) => y.n));
 const latest = sales[0]?.d ? sales[0].d.toLocaleDateString("en-CA", { month: "long", year: "numeric" }) : "";
 
 const artKind = b.kind || "condo";
@@ -141,9 +149,20 @@ const facts = [
           </>
         ) : (
           <div class="bld-none">
-            <div><strong>Nothing listed at {b.name} right now.</strong><span> {s24.length >= 8 ? `Units here sell steadily (${s24.length} in the last two years).` : s24.length ? `Units here come up rarely (${s24.length} sold in the last two years).` : "Units here come up rarely."} Ask to hear about the next one before it hits the portals.</span></div>
+            <div><strong>Nothing listed at {b.name} right now.</strong><span> {s24.length >= 8 ? `Units here sell steadily (${s24.length} in the last two years).` : s24.length ? `Units here come up rarely (${s24.length} sold in the last two years).` : "Units here come up rarely."} Get a text when the next one lists.</span></div>
           </div>
         )}
+        <form class="bld-alert" data-bld-alert data-building={b.name} data-slug={b.slug} data-city={city} data-site={__bsite?.id || ""}>
+          <div class="bld-alert__text">
+            <b>{active.length ? `Want the next one at ${b.name}?` : `Be first to hear about the next unit at ${b.name}`}</b>
+            <small>{active.length ? "Get a text when another unit lists, before it's everywhere else." : "Get a text the day one lists, before it's everywhere else."}</small>
+          </div>
+          <div class="bld-alert__row">
+            <input type="tel" name="phone" inputmode="tel" autocomplete="tel" placeholder="Mobile number" aria-label="Mobile number" required />
+            <button type="submit" class="type-button type-button--primary">Text me</button>
+          </div>
+          <p class="bld-alert__msg">No calls. Reply STOP anytime.</p>
+        </form>
       </section>
 
       {b.myTake && (
@@ -156,7 +175,7 @@ const facts = [
       {sales.length > 0 && (
         <section class="bld-sec" id="bld-sales">
           <h2>Sales history</h2>
-          <p class="bld-mute">Closed sales at {b.name} from MLS® records{latest ? `, through ${latest}` : ""}, not counting quarter shares. Recent months may not be fully reported yet.</p>
+          <p class="bld-mute">Closed sales at {b.name} from MLS® records{latest ? `, through ${latest}` : ""}, not counting quarter shares{fracSales.length ? " (shown separately below)" : ""}. Recent months may not be fully reported yet.</p>
           <div class="bld-stats">
             <div><b>{s12.length}</b><small>Sold, last 12 months</small></div>
             <div><b>{s24.length}</b><small>Sold, last 24 months</small></div>
@@ -173,6 +192,19 @@ const facts = [
                 <tbody>{byType.map((r) => <tr><td>{r.t}</td><td>{r.n}</td><td>{money(r.p)}</td><td>{money(r.ppsf)}</td></tr>)}</tbody>
               </table>
             </>
+          )}
+          {fracSales.length > 0 && (
+            <div class="bld-frac">
+              <h3>Quarter-share sales</h3>
+              <p class="bld-mute bld-small" style="margin-top:0">Part-year ownership sells for a fraction of a full unit, so these are kept out of the figures above.</p>
+              <div class="bld-stats">
+                <div><b>{f12.length}</b><small>Sold, last 12 months</small></div>
+                <div><b>{f24.length}</b><small>Sold, last 24 months</small></div>
+                <div><b>{money(fMed24)}</b><small>Median sold price, 24 months</small></div>
+                <div><b>{fDom == null ? "–" : `${Math.round(fDom)} days`}</b><small>Median days on market, 24 months</small></div>
+              </div>
+              <div class="bld-years" style="margin-top:14px">{fYears.map((y) => <div class="bld-yr"><span>{y.y}</span><div class="bld-bar bld-bar--frac"><i style={`width:${Math.max(2, (y.n / fMaxYear) * 100)}%`}></i></div><span>{y.n}</span></div>)}</div>
+            </div>
           )}
           <p class="bld-mute bld-small">Medians show only where at least {MIN} sales closed in the period.</p>
         </section>
@@ -229,17 +261,51 @@ const facts = [
           </div>
 
           <button type="button" class="type-button type-button--primary bld-ask" data-bld-ask>Ask about {b.name}</button>
-          <p class="bld-mute bld-small bld-ask-note">Hear about the next unit before it hits the portals.</p>
+          <p class="bld-mute bld-small bld-ask-note">Chat now, or leave a question and I'll get back to you.</p>
         </div>
       </aside>
     </div>
   </main>
 
   <IntentModalController listings={[...active, ...activeFrac]} />
+  <script is:inline>/* buildings-alert-v1: "text me when a unit lists here" goes to the site's leads (source building_alert) */
+  document.addEventListener("submit", async function (e) {
+    var f = e.target; if (!f.matches || !f.matches("[data-bld-alert]")) return;
+    e.preventDefault();
+    var input = f.querySelector("input"), btn = f.querySelector("button"), msg = f.querySelector(".bld-alert__msg");
+    var d = input.value.replace(/\D/g, "");
+    if (!(d.length === 10 || (d.length === 11 && d[0] === "1"))) { msg.textContent = "Please enter a 10-digit mobile number."; msg.classList.add("err"); input.focus(); return; }
+    btn.disabled = true; btn.textContent = "Saving…"; msg.classList.remove("err");
+    try {
+      var r = await fetch("/api/intent-lead", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        phone: input.value.trim(), email: "", name: "", city: f.dataset.city, slug: "buildings/" + f.dataset.slug, site_id: f.dataset.site || undefined,
+        source: "building_alert", listing_url: location.href,
+        message: "Text me when a unit lists at " + f.dataset.building + "\nBuilding page: " + location.href }) });
+      if (!r.ok) throw new Error(String(r.status));
+      f.classList.add("done");
+      f.querySelector("b").textContent = "You're on the list for " + f.dataset.building;
+      f.querySelector("small").textContent = "You'll get a text when a unit lists.";
+      msg.textContent = "";
+    } catch (err) {
+      btn.disabled = false; btn.textContent = "Text me";
+      msg.textContent = "That didn't go through. Please try again."; msg.classList.add("err");
+    }
+  });
+  </script>
   <script is:inline>/* buildings-ask-v1: open the site chat if it's there, else the agent contact form at the foot of the page */
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-bld-ask]"); if (!b) return;
-    try { if (typeof window.__lfcAsk === "function" && window.__lfcAsk()) return; } catch (err) {}
+    // buildings-ask-chat-v1: open the site chat with the question started; the contact form is only the fallback
+    try {
+      if (window.__lfc && typeof window.__lfc.toggle === "function") {
+        var name = (document.querySelector(".bld-hero h1") || {}).firstChild;
+        var bname = name && name.textContent ? name.textContent.trim() : "this building";
+        var panelOpen = document.activeElement && document.activeElement.closest && document.activeElement.closest("[class*=chat]");
+        if (!panelOpen) window.__lfc.toggle();
+        setTimeout(function () { var el = document.activeElement; if (el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && !el.value) { el.value = "Hi, I have a question about " + bname + ": "; el.dispatchEvent(new Event("input", { bubbles: true })); } }, 80);
+        return;
+      }
+    } catch (err) {}
     var c = document.querySelector("[data-agent-brand-contact]");
     if (c) { c.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(function () { c.click(); }, 350); }
   });
@@ -318,6 +384,17 @@ const facts = [
   /* buildings-card-broker-v1: a global rule nudges the brokerage line 24px down, under the card edge; keep it inside */
   .bld-grid :global(.card-brokerage){transform:none!important;margin-top:auto!important;padding-top:10px!important}
   .bld-grid :global(.card:hover){transform:translateY(-4px);box-shadow:0 16px 48px rgba(28,25,23,.1)}
+  .bld-alert{display:flex;align-items:center;gap:14px 18px;flex-wrap:wrap;margin-top:14px;padding:16px 18px;border-radius:8px;background:color-mix(in srgb,var(--accent) 8%,#f6f5f1);border:1px solid color-mix(in srgb,var(--accent) 14%,#fff)}
+  .bld-alert__text{flex:1 1 260px}
+  .bld-alert__text b{display:block;font-size:1rem}
+  .bld-alert__text small{display:block;color:#4a5864;font-size:.86rem;margin-top:2px}
+  .bld-alert__row{display:flex;gap:8px;flex:0 1 auto}
+  .bld-alert__row input{height:44px;min-width:0;width:210px;padding:0 12px;border:1px solid #cfd6d3;border-radius:3px;font:16px "DM Sans",system-ui,sans-serif;background:#fff}
+  .bld-alert__row button{border:0;cursor:pointer;font-family:inherit}
+  .bld-alert__msg{flex-basis:100%;margin:0;font-size:.8rem;color:#65717c}
+  .bld-alert__msg.err{color:#b3261e}
+  .bld-alert.done .bld-alert__row,.bld-alert.done .bld-alert__msg{display:none}
+  @media (max-width:640px){.bld-alert__row{flex-direction:column;width:100%}.bld-alert__row input{width:100%}}
   .bld-none{border:1px solid rgba(18,58,90,.08);border-left:4px solid var(--accent);border-radius:12px;padding:20px 22px;background:#fff}
   .bld-stats,.bld-loc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid rgba(18,58,90,.08);border-radius:12px;background:#fff}
   .bld-loc{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -329,6 +406,8 @@ const facts = [
   .bld-yr{display:grid;grid-template-columns:52px minmax(0,1fr) 36px;gap:10px;align-items:center;font-size:.9rem}
   .bld-yr span:last-child{text-align:right;font-weight:800}
   .bld-bar{height:12px;background:color-mix(in srgb,var(--accent) 8%,white);border-radius:3px;overflow:hidden}
+  .bld-frac{margin-top:30px;padding-top:22px;border-top:1px solid #e3e3e3}
+  .bld-bar--frac i{background:color-mix(in srgb,var(--accent) 55%,#fff)!important}
   .bld-bar i{display:block;height:100%;background:var(--accent)}
   .bld-table{width:100%;max-width:760px;border-collapse:collapse;font-size:.92rem;background:#fff;border:1px solid rgba(18,58,90,.08);border-radius:12px;overflow:hidden}
   .bld-table th{text-align:left;color:var(--muted);font-weight:700;font-size:.74rem;padding:10px 14px;border-bottom:1px solid rgba(18,58,90,.08)}
