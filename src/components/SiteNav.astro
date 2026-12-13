@@ -346,6 +346,23 @@ const finalNavLinks: NavItem[] =
       )
     : combinedNavLinks;
 
+/* nav-types-dd-v1: the property types live in a "Types" dropdown (styled like Areas); Buildings gets its own top link */
+const __typeHrefs = new Set(typeLinks.map((t) => t.href));
+const __typesInDropdown = !isNanaimoMobilesSite && typeLinks.length > 1;
+const __restNavLinks: NavItem[] = __typesInDropdown ? finalNavLinks.filter((item) => !__typeHrefs.has(item.href)) : finalNavLinks;
+const __navBuildingList: { name: string; slug: string }[] = await (async () => {
+  if (isNanaimoMobilesSite) return [];
+  try {
+    const { createClient } = await import("@supabase/supabase-js");
+    const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+    const { siteForRequest } = await import("../lib/buildings");
+    const bs: any = await siteForRequest(sb, Astro.url, slugify(city)); /* buildings-site-v1: only this site's buildings */
+    if (!bs?.id) return [];
+    const { data, error } = await sb.from("buildings").select("name, slug").eq("site_id", bs.id).eq("city", slugify(city)).eq("status", "published").order("name");
+    return error ? [] : (data || []);
+  } catch { return []; }
+})();
+const __navBuildings = __navBuildingList.length;
 const navHref = (item: NavItem) => {
   const greaterVictoriaTypes: Record<string, string> = {
     Homes: "house",
@@ -497,11 +514,40 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
   </div>
 </div>
 
-   {finalNavLinks.map((item) => (
+{__typesInDropdown && (
+<div class="site-nav__areas site-nav__types">
+  <a class="site-nav__areas-desktop" class:list={{ active: typeLinks.some((t) => isActive(navHref(t))) }} href={navHref(typeLinks[0])}>Types</a>
+  <button class="site-nav__areas-toggle" type="button" aria-expanded="false" aria-controls="site-nav-type-links">
+    <span>Types</span>
+    <span class="site-nav__areas-chevron" aria-hidden="true">&#8964;</span>
+  </button>
+  <div class="site-nav__area-links" id="site-nav-type-links">
+    {typeLinks.map((item) => (
+      <a class:list={{ active: isActive(navHref(item)) }} href={navHref(item)}><span class="site-nav__area-label">{item.label}</span></a>
+    ))}
+  </div>
+</div>
+)}
+   {__restNavLinks.map((item) => (
   <a class:list={{ active: isActive(navHref(item)) }} href={navHref(item)}>
     {item.label}
   </a>
 ))}
+{__navBuildings > 0 && (
+<div class="site-nav__areas site-nav__buildings">
+  <a class="site-nav__areas-desktop" class:list={{ active: Astro.url.pathname.startsWith(`/${slugify(city)}/buildings`) }} href={`/${slugify(city)}/buildings${__navQs}`}>Buildings</a>
+  <button class="site-nav__areas-toggle" type="button" aria-expanded="false" aria-controls="site-nav-building-links">
+    <span>Buildings</span>
+    <span class="site-nav__areas-chevron" aria-hidden="true">&#8964;</span>
+  </button>
+  <div class="site-nav__area-links" id="site-nav-building-links">
+    {__navBuildingList.map((bd) => (
+      <a class:list={{ active: Astro.url.pathname.replace(/\/+$/, "") === `/${slugify(city)}/buildings/${bd.slug}` }} href={`/${slugify(city)}/buildings/${bd.slug}${__navQs}`}><span class="site-nav__area-label">{bd.name}</span></a>
+    ))}
+    <a class="site-nav__all-areas" href={`/${slugify(city)}/buildings${__navQs}`}>View all {cityLabel} buildings →</a>
+  </div>
+</div>
+)}
 {isNanaimoMobilesSite && nanaimoMobileUtilityLinks.map((item) => (
   <a
     class:list={{ active: isActive(item.href) }}
@@ -674,37 +720,20 @@ const __nimg = (u: any, w: number) => { const s = String(u || ""); if (!/^https?
 
 
 <script is:inline>
-  /* dynamic-area-menu-handler-v3 */
-  const areaNav =
-    document.querySelector(".site-nav__areas");
-  const areaMenuToggle =
-    document.querySelector(
-      ".site-nav__areas-toggle"
-    );
-
-  const areaMenu =
-    document.getElementById(
-      "site-nav-area-links"
-    );
-
-  areaMenuToggle?.addEventListener(
-    "click",
-    (event) => {
+  /* dynamic-area-menu-handler-v4: Areas and Types dropdowns (nav-types-dd-v1) */
+  document.querySelectorAll(".site-nav__areas").forEach(function (nav) {
+    var toggle = nav.querySelector(".site-nav__areas-toggle");
+    var menu = nav.querySelector(".site-nav__area-links");
+    toggle && toggle.addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();
-
-      if (!areaNav || !areaMenu) return;
-
-      const willOpen = !areaNav.classList.contains("is-open");
-
-      areaNav.classList.toggle("is-open", willOpen);
-
-      areaMenuToggle.setAttribute(
-        "aria-expanded",
-        String(willOpen)
-      );
-    }
-  );
+      if (!menu) return;
+      var willOpen = !nav.classList.contains("is-open");
+      document.querySelectorAll(".site-nav__areas.is-open").forEach(function (o) { if (o !== nav) { o.classList.remove("is-open"); var t = o.querySelector(".site-nav__areas-toggle"); t && t.setAttribute("aria-expanded", "false"); } });
+      nav.classList.toggle("is-open", willOpen);
+      toggle.setAttribute("aria-expanded", String(willOpen));
+    });
+  });
 </script>
 <style>
   .site-nav {

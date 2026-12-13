@@ -1,0 +1,326 @@
+---
+// buildings-admin-v1: list and build strata building pages (/{city}/buildings/{slug}). Platform admin only.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { createClient } from "@supabase/supabase-js";
+import { rowToBuilding } from "../../lib/buildings";
+export const prerender = false;
+
+const acc: any = (Astro.locals as any).adminAccess || {};
+const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+// buildings-site-v1: buildings belong to the site picked in the admin switcher, and only show on that site
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const q = Astro.url.searchParams;
+let siteId = [q.get("site_id"), q.get("site"), acc.currentSiteId].map((v) => String(v || "")).find((v) => uuidRe.test(v)) || "";
+if (acc.siteIds && !acc.isPlatformAdmin && !acc.siteIds.includes(siteId)) siteId = acc.siteIds[0] || "";
+const { data: siteRow } = siteId ? await db.from("sites").select("id, site_name, domain, city, primary_city").eq("id", siteId).maybeSingle() : ({ data: null } as any);
+const allowed = !!siteRow;
+const { data: rows, error } = allowed ? await db.from("buildings").select("*").eq("site_id", siteId).order("city").order("name") : ({ data: [], error: null } as any);
+const missingTable = !!error && /does not exist|schema cache|site_id/i.test(error.message || "");
+const list = (rows || []).map(rowToBuilding);
+const editId = q.get("id") || "";
+const isNew = q.has("new");
+const editing = editId ? list.find((b) => b.id === editId) || null : null;
+const showEditor = allowed && !missingTable && (isNew || !!editing);
+const siteDomain = String(siteRow?.domain || "").replace(/^www\./, "");
+const siteCity = String(siteRow?.primary_city || siteRow?.city || "").toLowerCase().trim().replace(/\s+/g, "-");
+const sq = `site_id=${encodeURIComponent(siteId)}`;
+const viewHref = (b: any) => (import.meta.env.DEV ? `/${b.city}/buildings/${b.slug}?siteDomain=${encodeURIComponent(siteDomain)}${b.status === "published" ? "" : "&preview=1"}` : `https://${siteDomain}/${b.city}/buildings/${b.slug}${b.status === "published" ? "" : "?preview=1"}`);
+const QUESTIONS = [
+  "What do you tell buyers about this building? (what it's like to own or stay here)",
+  "Who does it suit best, and why?",
+  "Anything buyers should watch for? (levies, rental rules, noise, parking, which side to buy on)",
+];
+const boot = JSON.stringify({ building: editing, questions: QUESTIONS, siteId, siteCity, previewBase: import.meta.env.DEV ? `?siteDomain=${encodeURIComponent(siteDomain)}` : "", previewHost: import.meta.env.DEV ? "" : `https://${siteDomain}` }).replace(/</g, "\\u003c");
+const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric" }) : "");
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Buildings · Locus Admin</title>
+  <style>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 80px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; } h2 { font-size: 1.1rem; margin: 30px 0 10px; } h3 { font-size: .95rem; margin: 0 0 8px; }
+    .sub { color: #5d6868; margin: 0 0 18px; max-width: 760px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef1f0; vertical-align: middle; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #5d6868; background: #fbfbfa; }
+    .muted { color: #8a9393; font-size: 13px; } .empty, .card { background: #fff; border-radius: 12px; padding: 18px; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; }
+    .pill.published { background: #e3f2e8; color: #2f7a46; } .pill.draft { background: #f3efe4; color: #8a6d1f; }
+    button, .btn { font: 600 13px "DM Sans", system-ui, sans-serif; border: 1px solid #1a3a5c; background: #1a3a5c; color: #fff; padding: 8px 13px; border-radius: 3px; cursor: pointer; text-decoration: none; display: inline-block; }
+    button.ghost, .btn.ghost { background: #fff; color: #1a3a5c; } button.warn { background: #fff; color: #a33; border-color: #d9b3b3; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .grid .wide { grid-column: span 2; } .grid .full { grid-column: 1 / -1; }
+    label { display: block; font-size: 12px; font-weight: 700; color: #3d4a4a; margin-bottom: 4px; }
+    input, select, textarea { font: 14px "DM Sans", system-ui, sans-serif; padding: 9px 10px; border: 1px solid #d6dcda; border-radius: 6px; width: 100%; box-sizing: border-box; background: #fff; }
+    textarea { min-height: 84px; resize: vertical; } .hint { font-size: 12px; color: #6b7777; margin-top: 4px; }
+    .step { background: #fff; border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
+    .step > h3 span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #1a3a5c; color: #fff; font-size: 12px; margin-right: 8px; }
+    .facts { display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; margin: 10px 0 0; } .facts b { font-size: 18px; margin-right: 4px; }
+    .warnbox { background: #fff6e5; border: 1px solid #f0d9a8; color: #7a5a12; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 10px; }
+    .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; max-height: 520px; overflow: auto; }
+    .photos button { padding: 0; background: #fff; border: 3px solid transparent; border-radius: 6px; overflow: hidden; color: #333; text-align: left; font-weight: 500; }
+    .photos button.on { border-color: #1a3a5c; } .photos img { display: block; width: 100%; height: 100px; object-fit: cover; }
+    .photos small { display: block; padding: 4px 6px; font-size: 11px; line-height: 1.3; }
+    .bar { position: sticky; bottom: 0; background: #f6f5f1; padding: 14px 0; margin-top: 16px; border-top: 1px solid #e3e6e4; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .msg { font-size: 13px; } .msg.ok { color: #2f7a46; } .msg.err { color: #a33; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .grid .wide { grid-column: auto; } }
+  </style>
+  <style is:global>
+    /* buildings-admin-v1b: these are drawn by script (innerHTML), so they need unscoped rules */
+    .bld-adm .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; max-height: 520px; overflow: auto; }
+    .bld-adm .photos button { display: block; width: 100%; padding: 0; background: #fff; border: 3px solid transparent; border-radius: 6px; overflow: hidden; color: #333; text-align: left; font: 500 11px "DM Sans", system-ui, sans-serif; cursor: pointer; }
+    .bld-adm .photos button.on { border-color: #1a3a5c; }
+    .bld-adm .photos img { display: block; width: 100%; height: 100px; max-width: none; object-fit: cover; }
+    .bld-adm .photos small { display: block; padding: 4px 6px; font-size: 11px; line-height: 1.3; }
+    .bld-adm .facts { display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; margin: 10px 0 0; } .bld-adm .facts b { font-size: 18px; margin-right: 4px; }
+    .bld-adm .warnbox { background: #fff6e5; border: 1px solid #f0d9a8; color: #7a5a12; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 10px; }
+    .bld-adm .muted { color: #8a9393; font-size: 13px; }
+    .bld-adm #qs label { display: block; font-size: 12px; font-weight: 700; color: #3d4a4a; margin-bottom: 4px; }
+    .bld-adm #qs textarea { font: 14px "DM Sans", system-ui, sans-serif; padding: 9px 10px; border: 1px solid #d6dcda; border-radius: 6px; width: 100%; box-sizing: border-box; min-height: 84px; resize: vertical; }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <main class="wrap bld-adm">
+    <h1>Buildings</h1>
+    <p class="sub">One page per condo or townhouse complex, at <code>/city/buildings/name</code>. Type an address and the facts, sales and photos come from your MLS records. Your answers to three questions make each page your own. Drafts stay hidden from the public and Google until you publish.</p>
+
+    {!allowed && <div class="empty">Pick a site in the switcher above. Buildings belong to one site and only show there.</div>}
+    {allowed && <p class="muted" style="margin:-8px 0 16px">Showing buildings for <b>{siteRow.site_name || siteDomain}</b> ({siteDomain}). They appear in that site's nav under Buildings.</p>}
+
+    {missingTable && (
+      <div class="warnbox">The <code>buildings</code> table needs updating in Supabase. Run the migrations <code>20261213000000_buildings.sql</code> and <code>20261213010000_buildings_site.sql</code>, then reload.</div>
+    )}
+
+    {allowed && !missingTable && !showEditor && (
+      <>
+        <div class="row" style="margin-bottom:12px"><a class="btn" href={`/admin/buildings?new=1&${sq}`}>+ Add a building</a><span class="msg" id="list-msg"></span></div>
+        {list.length ? (
+          <table><thead><tr><th>Building</th><th>Address</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>
+            {list.map((b: any) => (
+              <tr>
+                <td><b>{b.name}</b><br /><span class="muted">/{b.city}/buildings/{b.slug}</span></td>
+                <td class="muted">{b.address}</td>
+                <td><span class={`pill ${b.status}`}>{b.status === "published" ? "Live" : "Draft"}</span>{!b.myTake && <div class="muted">No take yet</div>}</td>
+                <td class="muted">{when((rows || []).find((r: any) => r.id === b.id)?.updated_at)}</td>
+                <td><div class="row">
+                  <a class="btn ghost" href={`/admin/buildings?id=${b.id}&${sq}`}>Edit</a>
+                  <a class="btn ghost" href={viewHref(b)} target="_blank">View</a>
+                  <button class="ghost" data-act="status" data-id={b.id} data-status={b.status === "published" ? "draft" : "published"}>{b.status === "published" ? "Unpublish" : "Publish"}</button>
+                  <button class="warn" data-act="delete" data-id={b.id} data-name={b.name}>Delete</button>
+                </div></td>
+              </tr>
+            ))}
+          </tbody></table>
+        ) : <div class="empty">No buildings yet.</div>}
+      </>
+    )}
+
+    {showEditor && (
+      <>
+        <p><a href={`/admin/buildings?${sq}`}>← All buildings</a></p>
+        <h2 style="margin-top:4px">{editing ? `Edit ${editing.name}` : "Add a building"}</h2>
+
+        <section class="step">
+          <h3><span>1</span>Find it by address</h3>
+          <div class="row"><input id="lk-addr" placeholder="e.g. 4559 Timberline Crescent" style="max-width:420px" value={editing ? `${editing.streetNumber} ${editing.streetWord}` : ""} /><button id="lk-go">Look up</button><span class="msg" id="lk-msg"></span></div>
+          <div id="lk-facts"></div>
+        </section>
+
+        <section class="step">
+          <h3><span>2</span>The facts</h3>
+          <div class="grid">
+            <div><label>Building name</label><input data-f="name" /></div>
+            <div><label>Page URL name</label><input data-f="slug" /><div class="hint" id="url-hint"></div></div>
+            <div><label>City (site key)</label><input data-f="city" placeholder="fernie" /></div>
+            <div class="wide"><label>Address shown on the page</label><input data-f="address" /></div>
+            <div><label>City name shown</label><input data-f="cityLabel" placeholder="Fernie" /></div>
+            <div><label>Civic number</label><input data-f="streetNumber" /></div>
+            <div><label>Street word (for matching)</label><input data-f="streetWord" /><div class="hint">First word of the street, e.g. timberline, mcdonald, 2nd</div></div>
+            <div><label>Sold-data area prefix</label><input data-f="cmaPrefix" placeholder="Fe" /></div>
+            <div><label>Type</label><select data-f="kind"><option value="condo">Condo</option><option value="townhouse">Townhouse</option></select></div>
+            <div><label>Units</label><input data-f="units" inputmode="numeric" /></div>
+            <div><label>Number of buildings</label><input data-f="buildings" inputmode="numeric" /></div>
+            <div class="wide"><label>Building or lodge names</label><input data-f="buildingNames" placeholder="Aspen, Pine, Juniper" /></div>
+            <div><label>Storeys</label><input data-f="storeys" inputmode="numeric" /></div>
+            <div><label>Year built</label><input data-f="yearBuilt" inputmode="numeric" /></div>
+            <div><label>Unit sizes</label><input data-f="sizeRange" placeholder="400–1,297 sq ft" /></div>
+          </div>
+        </section>
+
+        <section class="step">
+          <h3><span>3</span>Exterior photo</h3>
+          <p class="muted" style="margin:0">Pick an outside shot from a past listing. It's credited to that listing's brokerage. Or paste your own image link.</p>
+          <div class="photos" id="photos"><span class="muted">Look up the address to see past listing photos.</span></div>
+          <div class="grid" style="margin-top:12px">
+            <div class="wide"><label>Photo link</label><input data-f="photo" /></div>
+            <div><label>Credit</label><input data-f="photoCredit" /></div>
+          </div>
+        </section>
+
+        <section class="step">
+          <h3><span>4</span>Your take</h3>
+          <p class="muted" style="margin:0 0 10px">Rough notes are fine. This is what makes the page yours and not a copy of everyone else's.</p>
+          <div id="qs"></div>
+          <div class="row" style="margin-top:10px"><button id="ai-go">Write the page from my answers</button><span class="msg" id="ai-msg"></span></div>
+        </section>
+
+        <section class="step">
+          <h3><span>5</span>Page copy</h3>
+          <div class="grid">
+            <div class="full"><label>Intro (under the title)</label><textarea data-f="intro"></textarea></div>
+            <div class="full"><label>My take</label><textarea data-f="myTake" style="min-height:140px"></textarea></div>
+            <div><label>In the building (one per line)</label><textarea data-f="amenities"></textarea></div>
+            <div><label>Strata fee covers (one per line)</label><textarea data-f="feeCovers"></textarea></div>
+            <div><label>Fee note</label><textarea data-f="feeNote"></textarea></div>
+            <div><label>Rentals</label><select data-f="nightlyRentals"><option value="unknown">Not shown</option><option value="allowed">Nightly rentals allowed</option><option value="restricted">Allowed with restrictions</option><option value="not-allowed">No short-term rentals</option></select></div>
+            <div class="wide"><label>Rental note</label><textarea data-f="rentalNote"></textarea></div>
+            <div><label>Unit types (type | size, one per line)</label><textarea data-f="unitMix"></textarea></div>
+            <div><label>Location (value | label, one per line)</label><textarea data-f="location"></textarea></div>
+          </div>
+        </section>
+
+        <div class="bar">
+          <button id="save-draft" class="ghost">Save draft</button>
+          <button id="save-pub">Save and publish</button>
+          <a class="btn ghost" id="preview" href="#" target="_blank" style="display:none">Preview</a>
+          <span class="msg" id="save-msg"></span>
+        </div>
+      </>
+    )}
+  </main>
+
+  <script is:inline type="application/json" id="bld-boot" set:html={boot}></script>
+  <script is:inline>
+  (function () {
+    var post = function (body) { return fetch("/admin/api/buildings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); };
+    var $ = function (s) { return document.querySelector(s); };
+    var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+    var setMsg = function (el, t, ok) { if (!el) return; el.textContent = t || ""; el.className = "msg " + (ok === false ? "err" : ok ? "ok" : ""); };
+
+    // list actions
+    document.addEventListener("click", function (e) {
+      var b = e.target.closest && e.target.closest("button[data-act]"); if (!b) return;
+      var act = b.dataset.act, m = $("#list-msg");
+      if (act === "delete" && !confirmDelete(b)) return;
+      b.disabled = true;
+      post({ action: act, id: b.dataset.id, status: b.dataset.status, siteId: (JSON.parse((document.getElementById("bld-boot") || {}).textContent || "{}").siteId) }).then(function (o) { if (o.ok) location.reload(); else { b.disabled = false; setMsg(m, o.error || "Failed", false); } });
+    });
+    function confirmDelete(b) { if (b.dataset.armed) return true; b.dataset.armed = "1"; b.textContent = "Click again to delete"; setTimeout(function () { delete b.dataset.armed; b.textContent = "Delete"; }, 4000); return false; }
+
+    var boot = JSON.parse(($("#bld-boot") || {}).textContent || "{}");
+    if (!$("#lk-go")) return;
+    var Q = boot.questions || [];
+    var cur = boot.building || { kind: "condo", nightlyRentals: "unknown", status: "draft", answers: {}, city: boot.siteCity || "" };
+    cur.siteId = cur.siteId || boot.siteId;
+    var id = cur.id || "";
+
+    $("#qs").innerHTML = Q.map(function (q, i) { return '<div style="margin-bottom:10px"><label>' + esc(q) + '</label><textarea data-q="q' + (i + 1) + '"></textarea></div>'; }).join("");
+    var lines = function (a) { return (a || []).join("\n"); };
+    var pairsTo = function (a, k1, k2) { return (a || []).map(function (x) { return (x[k1] || "") + " | " + (x[k2] || ""); }).join("\n"); };
+    var toPairs = function (t, k1, k2) { return String(t || "").split("\n").map(function (l) { var p = l.split("|"); var o = {}; o[k1] = (p[0] || "").trim(); o[k2] = (p.slice(1).join("|") || "").trim(); return o; }).filter(function (o) { return o[k1]; }); };
+
+    function fill(b) {
+      document.querySelectorAll("[data-f]").forEach(function (el) {
+        var k = el.dataset.f, v = b[k];
+        if (v == null) return;
+        if (k === "unitMix") v = pairsTo(v, "type", "size");
+        else if (k === "location") v = pairsTo(v, "value", "label");
+        else if (k === "amenities" || k === "feeCovers") v = lines(v);
+        else if (k === "buildingNames") v = (v || []).join(", ");
+        el.value = v;
+      });
+      var a = b.answers || {};
+      document.querySelectorAll("[data-q]").forEach(function (el) { if (a[el.dataset.q] != null) el.value = a[el.dataset.q]; });
+      urlHint();
+    }
+    function read() {
+      var b = Object.assign({}, cur);
+      document.querySelectorAll("[data-f]").forEach(function (el) {
+        var k = el.dataset.f, v = el.value;
+        if (k === "unitMix") v = toPairs(v, "type", "size");
+        else if (k === "location") v = toPairs(v, "value", "label");
+        else if (k === "amenities" || k === "feeCovers") v = String(v).split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
+        else if (k === "buildingNames") v = String(v).split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+        b[k] = v;
+      });
+      b.answers = {}; document.querySelectorAll("[data-q]").forEach(function (el) { b.answers[el.dataset.q] = el.value.trim(); });
+      return b;
+    }
+    function urlHint() { var b = read(); var h = $("#url-hint"); if (h) h.textContent = b.city && b.slug ? "/" + b.city + "/buildings/" + b.slug : ""; var p = $("#preview"); if (p && id) { p.style.display = ""; var pb = boot.previewBase || ""; p.href = (boot.previewHost || "") + "/" + b.city + "/buildings/" + b.slug + (pb ? pb + "&preview=1" : "?preview=1"); } }
+    document.addEventListener("input", function (e) { if (e.target.matches && e.target.matches("[data-f=slug],[data-f=city]")) urlHint(); });
+    fill(cur);
+
+    function showPhotos(photos) {
+      var box = $("#photos");
+      if (!photos || !photos.length) { box.innerHTML = '<span class="muted">No past listing photos found for this address.</span>'; return; }
+      box.innerHTML = photos.map(function (p, i) { return '<button type="button" data-ph="' + i + '"><img loading="lazy" src="' + esc(p.src) + '" alt=""><small>' + esc((p.unit ? "#" + p.unit + " · " : "") + (p.brokerage || "brokerage unknown")) + (p.status === "A" ? " · active" : "") + "</small></button>"; }).join("");
+      box.onclick = function (e) {
+        var b = e.target.closest("button[data-ph]"); if (!b) return;
+        var p = photos[+b.dataset.ph], f = read();
+        box.querySelectorAll("button").forEach(function (x) { x.classList.toggle("on", x === b); });
+        $("[data-f=photo]").value = p.src;
+        $("[data-f=photoCredit]").value = "Photo: " + (p.unit ? p.unit + "-" : "") + (f.address || "").split(",")[0] + (p.brokerage ? " · Courtesy of " + p.brokerage : " · MLS® listing photo");
+      };
+    }
+
+    $("#lk-go").onclick = function () {
+      var btn = this, m = $("#lk-msg"); btn.disabled = true; setMsg(m, "Looking up…");
+      post({ action: "lookup", address: $("#lk-addr").value }).then(function (o) {
+        btn.disabled = false;
+        if (!o.ok || o.error) return setMsg(m, o.error || "Lookup failed", false);
+        setMsg(m, "");
+        var f = o.facts || {}, s = o.suggest || {};
+        var bedTxt = Object.keys(f.beds || {}).map(function (k) { return k + " ×" + f.beds[k]; }).join(", ");
+        $("#lk-facts").innerHTML = '<div class="facts"><span><b>' + f.sales + "</b>sales on record</span><span><b>" + f.salesLast5y + "</b>in the last 5 years</span><span><b>" + f.listings + "</b>listings in the feed (" + f.active + " active)</span><span><b>" + f.unitsSeen + "</b>different units seen</span></div>" +
+          '<p class="muted" style="margin:8px 0 0">' + [f.years && f.years.length ? "Built " + (f.years[0] === f.years[1] ? f.years[0] : f.years[0] + "–" + f.years[1]) : "", bedTxt, f.feeRange ? "Strata fees " + f.feeRange : "", f.complexNames && f.complexNames.length ? "MLS complex names: " + f.complexNames.join(", ") : ""].filter(Boolean).map(esc).join(" · ") + "</p>" +
+          (f.salesLast5y < 5 ? '<div class="warnbox">Only ' + f.salesLast5y + " sales in five years. There may not be enough data for a useful page.</div>" : "");
+        // fill empty fields only, so edits aren't overwritten
+        Object.keys(s).forEach(function (k) { var el = document.querySelector('[data-f="' + k + '"]'); if (el && !String(el.value).trim() && s[k] != null && s[k] !== "") el.value = s[k]; });
+        urlHint();
+        showPhotos(o.photos);
+      }).catch(function (e) { btn.disabled = false; setMsg(m, String(e), false); });
+    };
+    if (cur.id) $("#lk-go").click();
+
+    $("#ai-go").onclick = function () {
+      var btn = this, m = $("#ai-msg"), b = read();
+      if (!b.streetNumber || !b.streetWord) return setMsg(m, "Look up the address first.", false);
+      if (!Object.values(b.answers).some(Boolean)) return setMsg(m, "Answer at least one question first.", false);
+      btn.disabled = true; setMsg(m, "Writing… (about 20 seconds)");
+      post({ action: "write", building: b, answers: b.answers, questions: Q }).then(function (o) {
+        btn.disabled = false;
+        if (!o.ok) return setMsg(m, o.error || "Failed", false);
+        var x = o.fields || {};
+        fill({ intro: x.intro, myTake: x.my_take, amenities: x.amenities, feeCovers: x.fee_covers, feeNote: x.fee_note, nightlyRentals: x.nightly_rentals, rentalNote: x.rental_note, unitMix: x.unit_mix, location: x.location, answers: b.answers });
+        setMsg(m, "Done. Edit anything below, then save.", true);
+      }).catch(function (e) { btn.disabled = false; setMsg(m, String(e), false); });
+    };
+
+    function save(status) {
+      var m = $("#save-msg"), b = read(); b.status = status;
+      document.querySelectorAll(".bar button").forEach(function (x) { x.disabled = true; });
+      setMsg(m, "Saving…");
+      post({ action: "save", id: id, building: b }).then(function (o) {
+        document.querySelectorAll(".bar button").forEach(function (x) { x.disabled = false; });
+        if (!o.ok) return setMsg(m, o.error || "Failed", false);
+        cur = o.building; id = cur.id;
+        if (!/[?&]id=/.test(location.search)) history.replaceState(null, "", "/admin/buildings?id=" + id + "&site_id=" + encodeURIComponent(boot.siteId));
+        urlHint();
+        setMsg(m, status === "published" ? "Saved and live." : "Draft saved. Only you can see it, with Preview.", true);
+      });
+    }
+    $("#save-draft").onclick = function () { save("draft"); };
+    $("#save-pub").onclick = function () {
+      var b = read();
+      if (!String(b.myTake || "").trim() && !window.__bldNoTakeOk) { window.__bldNoTakeOk = true; return setMsg($("#save-msg"), "There's no 'My take' yet, so this page has no personal copy. Click again to publish anyway.", false); }
+      save("published");
+    };
+  })();
+  </script>
+</body>
+</html>
