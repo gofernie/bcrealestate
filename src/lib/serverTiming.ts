@@ -43,7 +43,7 @@ export function patchFetchTiming() {
 }
 patchFetchTiming();
 
-export function timingHeader(rec: Rec): string {
+export function timingHeader(rec: Rec, all = false): string {
   const total = performance.now() - rec.t0;
   const items = rec.items;
   const sum = items.reduce((a, b) => a + b.dur, 0);
@@ -51,7 +51,7 @@ export function timingHeader(rec: Rec): string {
   const spans = items.map((i) => [i.start, i.start + i.dur]).sort((a, b) => a[0] - b[0]);
   let wait = 0, end = -1;
   for (const [a, b] of spans) { if (b <= end) continue; wait += b - Math.max(a, end); end = b; }
-  const top = [...items].sort((a, b) => b.dur - a.dur).slice(0, 12);
+  const top = all ? [...items].sort((a, b) => a.start - b.start).slice(0, 80) : [...items].sort((a, b) => b.dur - a.dur).slice(0, 12); // ?timing=all: every request, in the order they started
   const parts = [
     `total;dur=${total.toFixed(0)};desc="whole page build"`,
     `wait;dur=${wait.toFixed(0)};desc="time waiting on data (${items.length} requests, ${sum.toFixed(0)}ms if one after another)"`,

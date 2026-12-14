@@ -374,7 +374,7 @@ const handleRequest = defineMiddleware(async (context, next) => {
   return res;
 });
 
-export const onRequest = defineMiddleware((context, next) => timingStore.run({ t0: performance.now(), items: [] }, () => onRequestTimed(context, next))); // server-timing-v1
+export const onRequest = defineMiddleware((context, next) => timingStore.getStore() ? onRequestTimed(context, next) : timingStore.run({ t0: performance.now(), items: [] }, () => onRequestTimed(context, next))); // server-timing-v1 (v2: a rewrite re-enters middleware; keep one timer for the whole request)
 
 const onRequestTimed = async (context: any, next: any) => {
   try {
@@ -382,7 +382,7 @@ const onRequestTimed = async (context: any, next: any) => {
     if (res && res.status >= 500 && isPublicPage(context) && (res.headers?.get("content-type") || "").includes("text/html")) return busyPage();
     // style-hoist-v1: public HTML pages get their body <style> blocks moved into <head> (no flash of old styles)
     if (res && res.status === 200 && context.request.method === "GET" && !context.url.pathname.startsWith("/admin") && (res.headers?.get("content-type") || "").includes("text/html")) {
-      try { const h = new Headers(res.headers); h.delete("content-length"); const body = hoistBodyStyles(await res.text()); const rec = timingStore.getStore(); if (rec) { h.set("Server-Timing", timingHeader(rec)); timingLog(context.url.pathname, rec); } res = new Response(body, { status: res.status, statusText: res.statusText, headers: h }); } catch {}
+      try { const h = new Headers(res.headers); h.delete("content-length"); const body = hoistBodyStyles(await res.text()); const rec = timingStore.getStore(); if (rec && !h.has("Server-Timing")) { h.set("Server-Timing", timingHeader(rec, context.url.searchParams.has("timing"))); timingLog(context.url.pathname, rec); } res = new Response(body, { status: res.status, statusText: res.statusText, headers: h }); } catch {}
     }
     return res;
   } catch (e) {
