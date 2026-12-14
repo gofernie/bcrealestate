@@ -185,13 +185,13 @@ const areaLinks: NavItem[] = navAreasResolved.map((area: string) => ({
   href: `/${slugify(city)}/${slugify(area)}`,
 }));
 
-const areaListingCountLookup: Record<string, number> =
+let areaListingCountLookup: Record<string, number> =
   areaListingCounts &&
   typeof areaListingCounts === "object"
     ? (areaListingCounts as Record<string, number>)
     : {};
 
-const hasAreaListingCounts =
+let hasAreaListingCounts =
   Object.keys(areaListingCountLookup).length > 0;
 
 const normalizeNavCountArea = (value: string) =>
@@ -364,20 +364,22 @@ const __navBuildingList: { name: string; slug: string }[] = await (async () => {
 })();
 const __navBuildings = __navBuildingList.length;
 /* nav-type-counts-v1: active listing counts beside each type and building in the dropdowns (fractional shares left out, like the type pages) */
-const __navActive: any[] = (__typesInDropdown || __navBuildingList.length) ? await (async () => {
+const __navActive: any[] = (__typesInDropdown || __navBuildingList.length || !hasAreaListingCounts) ? await (async () => {
   try {
     const cityName = String(city || "").trim().toLowerCase().replace(/-/g, " ");
     if (!cityName) return [];
     const { createClient } = await import("@supabase/supabase-js");
     const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
     const { memo } = await import("../lib/memo");
-    const { data } = await memo("nav-type-counts-v3:" + cityName, 10 * 60 * 1000, () => sb.from("listing_rows").select("normalized_type, property_type, address, description").ilike("normalized_city", cityName).eq("status", "A").limit(5000));
+    const { data } = await memo("nav-type-counts-v4:" + cityName, 10 * 60 * 1000, () => sb.from("listing_rows").select("normalized_type, normalized_area, property_type, address, description").ilike("normalized_city", cityName).eq("status", "A").limit(5000));
     // same rules as the type pages' stat cards (stats-no-fractional-v1, land-pages-v1), so the numbers agree
     const FR = /fraction|quarter[- ]?(share|ownership|interest)|1\/4 share|shared ownership|co-?ownership|time ?share|interval ownership/i;
     const landish = (r: any) => { if (String(r?.normalized_type || "") === "land") return true; const ad = typeof r?.address === "string" ? r.address : ""; const t = `${ad} ${r?.property_type || ""} ${r?.description || ""}`.toLowerCase(); return /^\s*(lot|lt)\b/i.test(ad) || /\b(vacant land|bare land|building lot|residential lot|development lot|land only|lot for sale)\b/i.test(t) || /\b(vacant|bare|building|residential|serviced)\s+lot\b/i.test(t); };
-    return (data || []).map((r: any) => { const t = String(r.normalized_type || "").toLowerCase(); const land = ["land", "house", "multi-family", "condo"].includes(t) && landish(r); return { t: land ? "land" : t, f: FR.test(String(r.description || "")), a: String(r.address || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() }; });
+    return (data || []).map((r: any) => { const t = String(r.normalized_type || "").toLowerCase(); const land = ["land", "house", "multi-family", "condo"].includes(t) && landish(r); return { t: land ? "land" : t, f: FR.test(String(r.description || "")), a: String(r.address || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), ar: String(r.normalized_area || "").replace(/-/g, " ").replace(/\s+/g, " ").trim().toLowerCase() }; });
   } catch { return []; }
 })() : [];
+// nav-area-counts-fallback-v1: pages that don't pass area counts (Guides, About, Market Intel...) get them from the same active rows
+if (!hasAreaListingCounts && __navActive.length) { const m: Record<string, number> = {}; for (const r of __navActive) if (r.ar) m[r.ar] = (m[r.ar] || 0) + 1; areaListingCountLookup = m; hasAreaListingCounts = Object.keys(m).length > 0; }
 const __typeKeyByHref: Record<string, string> = Object.fromEntries(Object.entries(typeLinkMap).map(([k, v]) => [v.href, k]));
 const __typeCount = (item: NavItem) => { const k = __typeKeyByHref[item.href]; return k ? __navActive.filter((r) => !r.f && r.t === k).length : 0; };
 const __navBuildingAddr: Record<string, { num: string; word: string }> = {};
