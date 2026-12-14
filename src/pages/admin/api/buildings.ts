@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getAdminUser } from "../../../lib/guideAccess";
 import { logAi } from "../../../lib/aiLog";
 import { lookupBuilding, buildingToRow, rowToBuilding, inferBuildingFacts } from "../../../lib/buildings";
+import { purgeCityCache } from "../../../lib/cachePurge";
 export const prerender = false;
 
 const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as any).process?.env?.[k] || "").trim();
@@ -101,12 +102,14 @@ Return ONLY JSON:
       const q = b.id ? db.from("buildings").update(row).eq("id", b.id).select("*").maybeSingle() : db.from("buildings").insert(row).select("*").maybeSingle();
       const { data, error } = await q;
       if (error) return json({ ok: false, error: /duplicate|unique/i.test(error.message) ? `This site already has a building at /${row.city}/buildings/${row.slug}` : error.message }, 400);
+      await purgeCityCache(db, data.city, data.site_id); // building-purge-v1: saved edits show on the live page right away
       return json({ ok: true, building: rowToBuilding(data) });
     }
 
     if (b.action === "status") {
       const status = b.status === "published" ? "published" : "draft";
-      const { error } = await db.from("buildings").update({ status, updated_at: new Date().toISOString() }).eq("id", b.id);
+      const { data: st, error } = await db.from("buildings").update({ status, updated_at: new Date().toISOString() }).eq("id", b.id).select("city,site_id").maybeSingle();
+      if (!error && st) await purgeCityCache(db, st.city, st.site_id);
       return error ? json({ ok: false, error: error.message }, 400) : json({ ok: true, status });
     }
 
