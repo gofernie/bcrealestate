@@ -192,6 +192,33 @@ if (!validCityError && !validCityRow) {
 }
 
 const site = await getSite(siteHostname, city);
+
+/* slug-prefetch-v1: these lookups only need the city, slug and site, so they all start here at once instead of one after another
+   further down. Each is still awaited where it was (with the same result and the same errors). */
+const __bg = <T,>(p: Promise<T>): Promise<T> => { p.catch(() => {}); return p; };
+const __pf_nav = __bg(getNavIntentPages(supabase, city));
+const __pf_guideAreas: Promise<any> = __bg(Promise.resolve(supabase.from("area_boundaries").select("area_slug").in("city", cityDatabaseKeys)));
+const __pf_areaIntents: Promise<any> = __bg(Promise.resolve((() => { let q = supabase.from("intent_pages").select("area, slug, hero_heading").eq("city", city).eq("is_published", true).not("area", "is", null); if (site?.id) q = q.eq("site_id", site.id); return q.order("area", { ascending: true }); })()));
+const __pf_lastRefresh: Promise<any> = __bg(Promise.resolve(supabase
+  .from("listing_refresh_runs")
+  .select("completed_at")
+  .in("city", [...new Set([city, ...cityDatabaseKeys].map((k) => String(k).replace(/-/g, " ").toLowerCase()))])
+  .eq("status", "completed")
+  .order("completed_at", { ascending: false })
+  .limit(1)
+  .maybeSingle()));
+const __pf_hybridGuide: Promise<any> = __bg((async () => {
+  const { createClient: __guideClient } = await import("@supabase/supabase-js");
+  const __gdb = __guideClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+  const __host = (Astro.request.headers.get("x-forwarded-host") || Astro.request.headers.get("host") || "").split(",")[0].trim().split(":")[0];
+  const __local = __host === "localhost" || __host === "127.0.0.1" || __host.endsWith(".localhost");
+  return await __gdb
+    .from("guide_pages")
+    .select("site_id,title,eyebrow,neighbourhood_copy,status,interscroller_img,interscroller_alt,interscroller_title,interscroller_sub,interscroller_href,interscroller_cta,interscroller_img_mobile")
+    .eq("city", String(Astro.params.city || "").toLowerCase().trim())
+    .eq("slug", String(Astro.params.slug || "").toLowerCase().trim())
+    .in("status", __local ? ["live", "draft"] : ["live"]);
+})());
 const sharedListingId =
   String(
     Astro.url.searchParams.get("listing_id") || Astro.url.searchParams.get("mls") || ""
@@ -1426,10 +1453,10 @@ const propertyTypes = [...new Set(
     .filter((item) => item && item !== "unknown" && item !== "sale")
 )].sort((a, b) => a.localeCompare(b));
 
-const navIntentPages = await getNavIntentPages(supabase, city);
+const navIntentPages = await __pf_nav;
 const showGuideCopy = () => (pageKind === "area" ? String(page?.seo_long || "").trim() : String(page?.seo_intro || page?.seo_body || page?.seo_long || "").trim()).length > 0;
 // area-links-v1: link area names in the type-page guide copy to their area pages
-const { data: guideAreaRows } = await supabase.from("area_boundaries").select("area_slug").in("city", cityDatabaseKeys);
+const { data: guideAreaRows } = await __pf_guideAreas;
 const guideAreaLinks = [...new Set((guideAreaRows || []).map((r: any) => String(r.area_slug || "").trim()).filter(Boolean))]
   .map((s) => ({ href: "/" + city + "/" + s + (["house", "condo", "townhouse", "mobile", "land"].includes(String(page?.property_type || "")) ? "?type=" + page.property_type + "#listing-results-anchor" : ""), label: s.replace(/^(se|sw|pq|na|ob)-/i, "").replace(/-(neighbourhood|neighborhood|area)$/i, "").replace(/-/g, " ") }))
   .filter((a) => a.label.length > 2 && ![city, ...cityDatabaseKeys].map((k) => String(k).replace(/-/g, " ").toLowerCase()).includes(a.label.toLowerCase()))
@@ -1464,8 +1491,7 @@ if (site?.id) {
   areaIntentQuery = areaIntentQuery.eq("site_id", site.id);
 }
 
-const { data: areaIntentPages = [] } = await areaIntentQuery
-  .order("area", { ascending: true });
+const { data: areaIntentPages = [] } = await __pf_areaIntents;
 logPhaseTiming("census amenities nav and area context");
 
 const pagePolygonGeojson = (() => {
@@ -2869,14 +2895,7 @@ const glanceBeds = glanceMid((listings || []).map((l: any) => Number(l.beds || 0
 const glanceSqft = glanceMid((listings || []).map((l: any) => Number(l.sqft || 0)));
 const glanceTypical: string | null = glanceBeds || glanceSqft ? [glanceBeds ? glanceBeds + " bd" : "", glanceSqft ? Math.round(glanceSqft).toLocaleString() + " sq ft" : ""].filter(Boolean).join(" \u00b7 ") : null;
 const glanceTypicalLabel: string = (listings || []).length === 1 ? "The home for sale now" : "Typical home for sale";
-const { data: lastRefreshRun } = await supabase
-  .from("listing_refresh_runs")
-  .select("completed_at")
-  .in("city", [...new Set([city, ...cityDatabaseKeys].map((k) => String(k).replace(/-/g, " ").toLowerCase()))])
-  .eq("status", "completed")
-  .order("completed_at", { ascending: false })
-  .limit(1)
-  .maybeSingle();
+const { data: lastRefreshRun } = await __pf_lastRefresh;
 const typePageUpdatedLabel = lastRefreshRun?.completed_at
   ? "Updated " + new Date(lastRefreshRun.completed_at).toLocaleDateString("en-CA", { month: "short", day: "numeric", timeZone: "America/Vancouver" })
   : "Updated daily";/* EDUCATION_FIRST_DISCOVERY_FACTS_V1 */
@@ -3781,13 +3800,7 @@ try {
   const __gdb = __guideClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
   const __host = (Astro.request.headers.get("x-forwarded-host") || Astro.request.headers.get("host") || "").split(",")[0].trim().split(":")[0];
   const __local = __host === "localhost" || __host === "127.0.0.1" || __host.endsWith(".localhost");
-  const { data: __rows } = await __gdb
-    .from("guide_pages")
-    .select("site_id,title,eyebrow,neighbourhood_copy,status,interscroller_img,interscroller_alt,interscroller_title,interscroller_sub,interscroller_href,interscroller_cta,interscroller_img_mobile")
-    .eq("city", String(Astro.params.city || "").toLowerCase().trim())
-    .eq("slug", String(Astro.params.slug || "").toLowerCase().trim())
-    .in("status", __local ? ["live", "draft"] : ["live"])
-    ;
+  const { data: __rows } = await __pf_hybridGuide;
   const __g = (__rows || []).find((r) => site?.id && r.site_id === site.id) || (__rows || []).find((r) => !r.site_id) || null;
   if (__g && String(__g.neighbourhood_copy || "").trim()) {
     hybridGuide = __g;

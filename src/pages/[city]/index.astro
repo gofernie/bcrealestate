@@ -51,6 +51,44 @@ const cityDatabaseKeys = Array.from(
 const supabase = createClient(
   import.meta.env.PUBLIC_SUPABASE_URL,
   import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { global: { fetch: cachedFetch } });
+/* home-prefetch-v1: these queries only need the city (or the site domain), so they all start here at once instead of one after another further down. Each is still awaited where it was. */
+const __pf_waterfront: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
+  .from("listing_rows")
+  .select("waterfront_type")
+  .eq("status", "A")
+  .in("normalized_city", cityDatabaseKeys)
+  .eq("waterfront", true)).catch((error: any) => ({ data: null, error })) : null;
+const __pf_view: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
+  .from("listing_rows")
+  .select("view_type")
+  .eq("status", "A")
+  .in("normalized_city", cityDatabaseKeys)
+  .not("view_type", "is", null)).catch((error: any) => ({ data: null, error })) : null;
+const __pf_cityValid: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
+  .from("listing_rows")
+  .select("normalized_city")
+  .in("normalized_city", cityDatabaseKeys)
+  .limit(1)
+  .maybeSingle()).catch((error: any) => ({ data: null, error })) : null;
+const __pf_relatedInv: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
+  .from("listing_rows")
+  .select("normalized_type, property_type, normalized_area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, image_url, description")
+  .in("normalized_city", cityDatabaseKeys)
+  .eq("status", "A")).catch((error: any) => ({ data: null, error })) : null;
+const __pf_mapBounds: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
+    .from("area_boundaries")
+    .select("area_slug, area_name, polygon_geojson")
+    .in("city", cityDatabaseKeys)).catch((error: any) => ({ data: null, error })) : null;
+const __pf_areaRows: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
+    .from("listing_rows")
+    .select("lat,lng,normalized_type")
+    .eq("status", "A")
+    .in("normalized_city", cityDatabaseKeys)
+    .not("lat", "is", null)
+    .not("lng", "is", null)
+    .limit(5000)).catch((error: any) => ({ data: null, error })) : null;
+const __pf_heroFacts: any = (true) ? Promise.resolve(supabase.from("listing_rows").select("price, beds, baths, normalized_type, normalized_area, mls_number, address, property_type, description, lat, lng").eq("status", "A").in("normalized_city", cityDatabaseKeys).neq("property_type", "Lease").range(0, 4999)).catch((error: any) => ({ data: null, error })) : null;
+const __pf_heroBounds: any = (true) ? Promise.resolve(supabase.from("area_boundaries").select("area_slug, polygon_geojson").eq("city", String(Astro.params.city || "").toLowerCase())).catch((error: any) => ({ data: null, error })) : null;
 
 const isSaanichDistrictMarket = ["saanich-east", "saanich-west"].includes(routeCity);
 
@@ -155,12 +193,7 @@ const {
   error: waterfrontInventoryError,
 } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings.filter((row: any) => row.waterfront === true), error: null }
-  : await supabase
-  .from("listing_rows")
-  .select("waterfront_type")
-  .eq("status", "A")
-  .in("normalized_city", cityDatabaseKeys)
-  .eq("waterfront", true);
+  : await __pf_waterfront;
 
 if (waterfrontInventoryError) {
   console.error(
@@ -220,12 +253,7 @@ const {
   error: viewInventoryError,
 } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings.filter((row: any) => row.view_type), error: null }
-  : await supabase
-  .from("listing_rows")
-  .select("view_type")
-  .eq("status", "A")
-  .in("normalized_city", cityDatabaseKeys)
-  .not("view_type", "is", null);
+  : await __pf_view;
 
 if (viewInventoryError) {
   console.error(
@@ -303,6 +331,11 @@ const effectiveSiteDomain =
   isLocal || isNetlifyProjectDomain
     ? requestedLocalDomain
     : domain;
+const __pf_siteRows: any = (true) ? Promise.resolve(supabase
+  .from("sites")
+  .select("*")
+  .eq("domain", effectiveSiteDomain)).catch((error: any) => ({ data: null, error })) : null; // home-prefetch-v1
+
 
 /* city-route-validation-v2 */
 
@@ -355,12 +388,7 @@ const {
   error: cityValidationError,
 } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings[0] || null, error: null }
-  : await supabase
-  .from("listing_rows")
-  .select("normalized_city")
-  .in("normalized_city", cityDatabaseKeys)
-  .limit(1)
-  .maybeSingle();
+  : await __pf_cityValid;
 
 if (cityValidationError) {
   console.error(
@@ -385,10 +413,7 @@ const siteCityKeys = isGreaterVictoriaMarket
 const {
   data: siteRows,
   error: exactSiteError,
-} = await supabase
-  .from("sites")
-  .select("*")
-  .eq("domain", effectiveSiteDomain);
+} = await __pf_siteRows;
 
 const normalizeSiteCity = (value: unknown) =>
   String(value || "")
@@ -1107,11 +1132,7 @@ const { data: intentPageRows } = await intentPagesQuery;
 
 const { data: relatedIntentCardInventory = [] } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings }
-  : await supabase
-  .from("listing_rows")
-  .select("normalized_type, property_type, normalized_area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, image_url, description")
-  .in("normalized_city", cityDatabaseKeys)
-  .eq("status", "A");
+  : await __pf_relatedInv;
 
 function shortenIntentTitle(title: string) {
   title = String(title || "").split("|").map((x) => x.trim()).filter(Boolean).join(" "); // pipe-title-v1: "|" is a line-break hint in the hero, never part of a card title
@@ -1415,10 +1436,7 @@ let homeAreaNeighbours: Record<string, any> = {};
 try {
    const { data: boundaries = [] } = isGreaterVictoriaMarket
     ? { data: greaterVictoriaHomepageBoundaries(greaterVictoriaData) }
-    : await supabase
-    .from("area_boundaries")
-    .select("area_slug, area_name, polygon_geojson")
-    .in("city", cityDatabaseKeys);
+    : await __pf_mapBounds;
 
   homeMapAreaBoundaries = (boundaries || [])
     .map((boundary: any) => ({
@@ -1466,14 +1484,7 @@ const getMobileHomePark = (listing: any) => {
 const { data: areaListingRows = [], error: areaListingRowsError } =
   isGreaterVictoriaMarket
     ? { data: greaterVictoriaData.listings, error: null }
-    : await supabase
-    .from("listing_rows")
-    .select("lat,lng,normalized_type")
-    .eq("status", "A")
-    .in("normalized_city", cityDatabaseKeys)
-    .not("lat", "is", null)
-    .not("lng", "is", null)
-    .limit(5000);
+    : await __pf_areaRows;
 
 if (areaListingRowsError) {
   console.error(
@@ -2524,10 +2535,10 @@ const perfFeaturedSrcSet = featuredImage ? perfSrcSet(featuredImage, [480, 800, 
 /* hero-facts-v1 */
 let heroFacts: any[] = []; let heroSlugs: string[] = [];
 try {
-  const { data: hf } = await supabase.from("listing_rows").select("price, beds, baths, normalized_type, normalized_area, mls_number, address, property_type, description, lat, lng").eq("status", "A").in("normalized_city", cityDatabaseKeys).neq("property_type", "Lease").range(0, 4999); /* hero-facts-v2 */
+  const { data: hf } = await __pf_heroFacts; /* hero-facts-v2 */
   /* hero-facts-v3: same rules as /api/home-listings */
   const heroCity = String(Astro.params.city || "").toLowerCase();
-  const { data: hb } = await supabase.from("area_boundaries").select("area_slug, polygon_geojson").eq("city", heroCity);
+  const { data: hb } = await __pf_heroBounds;
   const pip = (x: number, y: number, ring: any[]) => { let inside = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const xi = +ring[i][0], yi = +ring[i][1], xj = +ring[j][0], yj = +ring[j][1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside; } return inside; };
   const polys = (g: any): any[] => { if (!g) return []; if (typeof g === "string") { try { g = JSON.parse(g); } catch { return []; } } if (g.type === "Feature") return polys(g.geometry); if (g.type === "FeatureCollection") return (g.features || []).flatMap((f: any) => polys(f.geometry || f)); if (g.type === "Polygon") return [g.coordinates]; if (g.type === "MultiPolygon") return g.coordinates; return []; };
   const shapes = (hb || []).map((b: any) => ({ slug: String(b.area_slug || "").toLowerCase(), polys: polys(b.polygon_geojson) })).filter((s: any) => s.slug && s.polys.length);
