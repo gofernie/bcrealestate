@@ -1,0 +1,147 @@
+---
+// content-library-v1: one place to see everything made for social - market-note pages, square ads and videos - for the site in the switcher.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { createClient } from "@supabase/supabase-js";
+export const prerender = false;
+
+const acc: any = (Astro.locals as any).adminAccess || {};
+const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const q = Astro.url.searchParams;
+let siteId = [q.get("site_id"), q.get("site"), acc.currentSiteId].map((v) => String(v || "")).find((v) => uuidRe.test(v)) || "";
+if (acc.siteIds && !acc.isPlatformAdmin && !acc.siteIds.includes(siteId)) siteId = acc.siteIds[0] || "";
+const { data: siteRow } = siteId ? await db.from("sites").select("id, site_name, domain").eq("id", siteId).maybeSingle() : ({ data: null } as any);
+const domain = String(siteRow?.domain || "").replace(/^www\./, "");
+
+const firstImg = (md: string) => (String(md || "").match(/!\[[^\]]*\]\((https?:[^)\s]+)\)/) || [])[1] || "";
+const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" }) : "");
+const view = (city: string, slug: string) => (import.meta.env.DEV || !domain ? `/${city}/guides/${slug}${domain ? `?siteDomain=${encodeURIComponent(domain)}` : ""}` : `https://${domain}/${city}/guides/${slug}`);
+
+type Item = { kind: "page" | "square" | "video"; id: string; title: string; img: string; at: string; status: string; note?: string; links: { label: string; href: string; ext?: boolean }[]; caption?: string; tag?: string };
+const items: Item[] = [];
+let postsMissing = false;
+
+if (siteRow) {
+  const [gp, sp, sv] = await Promise.all([
+    db.from("guide_pages").select("id, city, slug, title, status, updated_at, created_at, eyebrow, hero_image_url, neighbourhood_copy").eq("site_id", siteId).order("updated_at", { ascending: false }).limit(200),
+    db.from("social_posts").select("*").eq("site_id", siteId).order("created_at", { ascending: false }).limit(200),
+    db.from("social_videos").select("id, name, config, updated_at").eq("site_id", siteId).order("updated_at", { ascending: false }).limit(100),
+  ]);
+  for (const g of gp.data || []) {
+    const note = /market note/i.test(String(g.eyebrow || ""));
+    items.push({ kind: "page", id: g.id, title: g.title, img: firstImg(g.neighbourhood_copy) || g.hero_image_url || "", at: g.updated_at || g.created_at, status: g.status === "live" || g.status === "published" ? "live" : String(g.status || "draft"), tag: note ? "Market note" : "Guide",
+      links: [{ label: "Preview", href: view(g.city, g.slug), ext: true }, { label: "Edit", href: `/admin/guide-pages/${g.id}/edit` }, { label: "Make square", href: `/admin/social?site_id=${siteId}&pick=guide:${g.id}&mode=post` }, { label: "Make video", href: `/admin/social?site_id=${siteId}&pick=guide:${g.id}&mode=video` }] });
+  }
+  if (sp.error) postsMissing = /social_posts/.test(sp.error.message || "");
+  for (const p of sp.data || []) {
+    items.push({ kind: "square", id: p.id, title: p.title || "Square ad", img: p.image_url, at: p.created_at, status: p.status || "draft", caption: p.caption || "", tag: p.kind === "story" ? "Story" : "Square",
+      links: [{ label: "Download", href: p.image_url, ext: true }, ...(p.source_url ? [{ label: "Source", href: p.source_url, ext: true }] : [])] });
+  }
+  for (const v of sv.data || []) {
+    const c: any = v.config || {};
+    items.push({ kind: "video", id: v.id, title: v.name || "Video", img: c?.photo?.src || "", at: v.updated_at, status: "saved", tag: "Video", links: [{ label: "Open in builder", href: `/admin/social?site_id=${siteId}&mode=video&video=${v.id}` }] });
+  }
+}
+items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+const counts = { all: items.length, page: items.filter((i) => i.kind === "page").length, square: items.filter((i) => i.kind === "square").length, video: items.filter((i) => i.kind === "video").length };
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Content · Locus Admin</title>
+  <style>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 24px 20px 80px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; }
+    .sub { color: #5d6868; margin: 0 0 18px; max-width: 760px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 18px; }
+    .chip { border: 1px solid #d9d5cc; background: #fff; padding: 7px 14px; font: 600 .88rem "DM Sans", sans-serif; cursor: pointer; color: #1f2a2a; }
+    .chip.on { background: #1f2a2a; border-color: #1f2a2a; color: #fff; }
+    .chip small { opacity: .65; margin-left: 4px; font-weight: 500; }
+    .bar input { margin-left: auto; padding: 8px 12px; border: 1px solid #d9d5cc; font: inherit; min-width: 220px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+    .card { background: #fff; border: 1px solid #e4e1da; display: flex; flex-direction: column; }
+    .thumb { aspect-ratio: 1 / 1; background: #eceae4 center/contain no-repeat; border-bottom: 1px solid #eee; position: relative; }
+    .thumb.page { aspect-ratio: 4 / 3; background-size: cover; }
+    .thumb .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #8a918d; font-size: .85rem; }
+    .badge { position: absolute; left: 10px; top: 10px; background: #1f2a2a; color: #fff; font: 700 .66rem/1 "DM Sans", sans-serif; letter-spacing: .08em; text-transform: uppercase; padding: 5px 7px; }
+    .badge.square { background: #8a5a2b; } .badge.video { background: #2f5a7a; }
+    .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .title { font-weight: 700; font-size: .95rem; line-height: 1.3; }
+    .meta { font-size: .78rem; color: #6b746f; display: flex; gap: 8px; align-items: center; }
+    .st { padding: 2px 6px; border: 1px solid #d9d5cc; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; }
+    .st.live, .st.posted { border-color: #2e7d4f; color: #2e7d4f; }
+    .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; }
+    .acts a, .acts button { font: 600 .78rem "DM Sans", sans-serif; padding: 6px 9px; border: 1px solid #d9d5cc; background: #fff; color: #1f2a2a; text-decoration: none; cursor: pointer; }
+    .acts a:hover, .acts button:hover { border-color: #1f2a2a; }
+    .acts .del { color: #a33; }
+    .empty, .warn { background: #fff; border: 1px dashed #d9d5cc; padding: 22px; color: #5d6868; }
+    .warn { border-style: solid; border-color: #e0c46c; background: #fffaf0; margin-bottom: 16px; }
+    .warn pre { background: #fff; border: 1px solid #eee; padding: 10px; overflow: auto; font-size: .78rem; }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <main class="wrap">
+    <h1>Content</h1>
+    <p class="sub">Everything you've made for social on {siteRow?.site_name || domain || "this site"}: market-note pages and guides, saved square ads, and videos. Make new ones from any section of your Market Intel page with "✦ Make content".</p>
+    {!siteRow && <div class="empty">Pick a site in the switcher above.</div>}
+    {postsMissing && (
+      <div class="warn"><strong>One-time setup:</strong> square ads need a table. Run this in the Supabase SQL editor, then reload.
+        <pre>{`create table if not exists social_posts (
+  id uuid primary key default gen_random_uuid(),
+  site_id uuid not null references sites(id) on delete cascade,
+  kind text not null default 'square',
+  title text, caption text, image_url text not null, source_url text,
+  guide_page_id uuid, status text not null default 'draft', posted_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists social_posts_site_idx on social_posts (site_id, created_at desc);`}</pre></div>
+    )}
+    {siteRow && (
+      <>
+        <div class="bar">
+          {[["all", "All"], ["page", "Pages"], ["square", "Squares"], ["video", "Videos"]].map(([k, l], i) => <button class:list={["chip", { on: i === 0 }]} data-f={k}>{l}<small>{(counts as any)[k]}</small></button>)}
+          <input type="search" placeholder="Search titles" data-q />
+        </div>
+        {items.length === 0 ? <div class="empty">Nothing yet. Open your Market Intel page and click "✦ Make content" on any section.</div> : (
+          <div class="grid">
+            {items.map((it) => (
+              <article class="card" data-kind={it.kind} data-t={it.title.toLowerCase()} data-id={it.id}>
+                <div class:list={["thumb", { page: it.kind === "page" }]} style={it.img ? `background-image:url('${it.img.replace(/'/g, "%27")}')` : ""}>
+                  {!it.img && <span class="ph">No image</span>}
+                  <span class:list={["badge", it.kind]}>{it.tag}</span>
+                </div>
+                <div class="body">
+                  <div class="title">{it.title}</div>
+                  <div class="meta"><span class:list={["st", it.status]}>{it.status}</span><span>{when(it.at)}</span></div>
+                  <div class="acts">
+                    {it.links.map((l) => <a href={l.href} target={l.ext ? "_blank" : undefined} rel={l.ext ? "noopener" : undefined} download={l.label === "Download" ? "" : undefined}>{l.label}</a>)}
+                    {it.kind === "square" && it.caption && <button data-copy={it.caption}>Copy caption</button>}
+                    {it.kind === "square" && <button data-posted={it.status === "posted" ? "draft" : "posted"}>{it.status === "posted" ? "Mark not posted" : "Mark posted"}</button>}
+                    {it.kind === "square" && <button class="del" data-del>Delete</button>}
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </>
+    )}
+  </main>
+  <script is:inline define:vars={{ siteId }}>
+    const cards = [...document.querySelectorAll(".card")];
+    let f = "all", qv = "";
+    const apply = () => cards.forEach((c) => { c.hidden = !((f === "all" || c.dataset.kind === f) && (!qv || c.dataset.t.includes(qv))); });
+    document.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { document.querySelectorAll("[data-f]").forEach((x) => x.classList.remove("on")); b.classList.add("on"); f = b.dataset.f; apply(); }));
+    document.querySelector("[data-q]")?.addEventListener("input", (e) => { qv = e.target.value.trim().toLowerCase(); apply(); });
+    document.addEventListener("click", async (e) => {
+      const t = e.target.closest("button"); if (!t) return;
+      const card = t.closest(".card"); const id = card?.dataset.id;
+      if (t.dataset.copy) { try { await navigator.clipboard.writeText(t.dataset.copy); t.textContent = "Copied ✓"; } catch { t.textContent = "Copy failed"; } return; }
+      if (t.dataset.posted) { t.disabled = true; const r = await fetch("/api/admin/social-posts", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ site_id: siteId, id, status: t.dataset.posted }) }); if (r.ok) location.reload(); else { t.disabled = false; alert("Couldn't update"); } return; }
+      if (t.hasAttribute("data-del")) { if (!confirm("Delete this square ad? This can't be undone.")) return; const r = await fetch(`/api/admin/social-posts?site_id=${siteId}&id=${id}`, { method: "DELETE" }); if (r.ok) card.remove(); else alert("Couldn't delete"); }
+    });
+  </script>
+</body>
+</html>

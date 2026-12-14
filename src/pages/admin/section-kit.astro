@@ -96,7 +96,7 @@ const B = JSON.stringify({ name: brand.name || "", agentLine: brand.agentLine ||
         <div class="grid">
           <canvas class="canvas" data-ad width="1080" height="1080"></canvas>
           <div><label>Caption</label><textarea data-caption rows="8"></textarea>
-            <div class="row"><button class="btn" data-copy="caption">Copy caption</button><button class="btn ghost" data-dl>Download PNG</button></div></div>
+            <div class="row"><button class="btn" data-save-square>Save to Content</button><button class="btn ghost" data-copy="caption">Copy caption</button><button class="btn ghost" data-dl>Download PNG</button></div><p class="note" data-sq-msg>Saves the square and caption to your <a href={`/admin/content?site_id=${siteId}`} target="_blank">Content</a> dashboard.</p></div>
         </div>
       </section>
       <section class="tr-card" data-card="page">
@@ -162,16 +162,32 @@ const B = JSON.stringify({ name: brand.name || "", agentLine: brand.agentLine ||
       function drawAd() {
         const cv = $<HTMLCanvasElement>("[data-ad]"); if (!cv) return; const g = cv.getContext("2d")!; const W = 1080, H = 1080;
         g.fillStyle = "#f5f7f8"; g.fillRect(0, 0, W, H); g.fillStyle = B.accent; g.fillRect(0, 0, W, 14);
-        g.fillStyle = "#5d6b76"; g.font = '700 30px "DM Sans", sans-serif'; g.fillText(`${cityLabel.toUpperCase()} MARKET`, 60, 90);
-        g.fillStyle = "#17232c"; g.font = '800 54px "DM Sans", sans-serif'; g.fillText(S.title.slice(0, 32), 60, 160);
+        // sk-square-v1: tighter header, title shrinks to fit one line, snapshot gets the whole middle on a white card
+        g.fillStyle = "#5d6b76"; g.font = '700 26px "DM Sans", sans-serif'; g.fillText(`${cityLabel.toUpperCase()} MARKET`, 56, 76);
+        let fs = 52; g.font = `800 ${fs}px "DM Sans", sans-serif`; while (g.measureText(S.title).width > W - 112 && fs > 30) { fs -= 2; g.font = `800 ${fs}px "DM Sans", sans-serif`; }
+        g.fillStyle = "#17232c"; g.fillText(S.title, 56, 136);
+        const top = 168, bottom = H - 100 - 28, bx = 28, bw = W - 56, bh = bottom - top;
+        g.fillStyle = "#fff"; g.fillRect(bx, top, bw, bh);
         if (adImg.complete && adImg.naturalWidth) {
-          const bx = 40, by = 200, bw = W - 80, bh = H - 200 - 130, s = Math.min(bw / adImg.naturalWidth, bh / adImg.naturalHeight);
-          const w = adImg.naturalWidth * s, h = adImg.naturalHeight * s; g.fillStyle = "#fff"; g.fillRect(bx, by, bw, bh);
-          g.drawImage(adImg, bx + (bw - w) / 2, by + (bh - h) / 2, w, h);
+          const pad = 20, s = Math.min((bw - pad * 2) / adImg.naturalWidth, (bh - pad * 2) / adImg.naturalHeight);
+          const w = adImg.naturalWidth * s, h = adImg.naturalHeight * s;
+          g.drawImage(adImg, bx + (bw - w) / 2, top + (bh - h) / 2, w, h);
         }
         g.fillStyle = B.accent; g.fillRect(0, H - 100, W, 100); g.fillStyle = "#fff"; g.font = '700 32px "DM Sans", sans-serif'; g.fillText(B.name || B.domain, 60, H - 40);
         g.textAlign = "right"; g.font = '500 28px "DM Sans", sans-serif'; g.fillText(B.domain, W - 60, H - 40); g.textAlign = "left";
       }
+      // content-library-v1: keep the square (and its caption) in the Content dashboard
+      $("[data-save-square]")!.addEventListener("click", async (e) => {
+        const b = e.currentTarget as HTMLButtonElement, msg = $("[data-sq-msg]")!; b.disabled = true; msg.textContent = "Saving…";
+        try {
+          const blob: Blob = await new Promise((res, rej) => { try { $<HTMLCanvasElement>("[data-ad]")!.toBlob((x) => (x ? res(x) : rej(new Error("Couldn't read the image"))), "image/png"); } catch (er) { rej(er); } });
+          const fd = new FormData(); fd.append("file", new File([blob], "square.png", { type: "image/png" })); fd.append("site_id", B.siteId);
+          const up = await fetch("/api/admin/social-video-photo", { method: "POST", body: fd }); const uj = await up.json(); if (!up.ok || !uj.url) throw new Error(uj.error || "Upload failed");
+          const r = await fetch("/api/admin/social-posts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site_id: B.siteId, kind: "square", title: S.title, caption: ($<HTMLTextAreaElement>("[data-caption]")!.value || ""), image_url: uj.url, source_url: S.page }) });
+          const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || `Error ${r.status}`);
+          msg.innerHTML = `Saved ✓ <a href="/admin/content?site_id=${B.siteId}" target="_blank">Open Content</a>`; b.textContent = "Saved";
+        } catch (er: any) { msg.textContent = String(er?.message || er); b.disabled = false; }
+      });
       $("[data-dl]")!.addEventListener("click", () => { try { const a = document.createElement("a"); a.download = `${S.city}-market-square.png`; a.href = $<HTMLCanvasElement>("[data-ad]")!.toDataURL("image/png"); a.click(); } catch { alert("Download blocked by the image host. Screenshot the preview instead."); } });
       // tabs + copy
       document.querySelectorAll<HTMLElement>("[data-tab]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === a)); document.querySelectorAll<HTMLElement>("[data-card]").forEach((c) => c.classList.toggle("on", c.dataset.card === a.dataset.tab)); }));
@@ -209,13 +225,25 @@ const B = JSON.stringify({ name: brand.name || "", agentLine: brand.agentLine ||
       // page: build markdown on submit
       $("[data-page-form]")!.addEventListener("submit", () => {
         const v: any = V();
+        // sk-page-v2: a fuller page even without AI/voice - the section's own read + its key numbers as bullets; chart shown inline, uncropped
+        const lines = String(S.facts || "").split(/\n+/).map((x: string) => x.trim()).filter(Boolean).filter((x: string) => !/^(market read|make content|two years in view|what happened to prices|price distribution|property types)$/i.test(x) && x !== S.title);
+        const isVal = (x: string) => /^[+\-\u2212]?\s?\$?[\d.,]+\s?(%|[KkMm]\b|days?)?$/.test(x);
+        const nums: string[] = []; const prose: string[] = [];
+        for (let i = 0; i < lines.length; i++) {
+          const a = lines[i], b = lines[i + 1] || "";
+          if (!isVal(a) && a.length <= 40 && isVal(b)) { nums.push(`- **${a.replace(/\s*\/\s*/g, " per ").replace(/\b\w/, (c: string) => c.toUpperCase()).replace(/^(.)(.*)$/, (_m: string, f: string, r: string) => f + r.toLowerCase())}:** ${b.replace(/\s+/g, "")}`); i++; continue; }
+          if (a.length > 40 && /[.!?]$/.test(a) && !/^(bold lines|faint lines|each monthly|median asking|momentum describes|asking figures)/i.test(a) && prose.length < 3) prose.push(a);
+        }
+        const dateStr = new Date(S.at).toLocaleDateString("en-CA", { month: "long", day: "numeric", year: "numeric" });
         const md = [
-          v.obs ? `${end(v.obs)} Here's what the numbers show.` : `A look at ${S.title.toLowerCase()} in ${cityLabel}.`, "",
-          `![${S.title}](${S.img})`, "",
-          AI.lead ? `## What the numbers show\n\n${AI.lead}` : "", "",
+          v.obs ? `${end(v.obs)} Here's what the numbers show.` : `Here's where ${cityLabel} stands on ${S.title.toLowerCase()}, as of ${dateStr}.`, "",
+          `![chart: ${S.title}](${S.img})`, "",
+          `## What the numbers show`, "",
+          AI.lead || prose.join(" "), "",
+          nums.length ? nums.slice(0, 6).join("\n") : "", "",
           (v.why || v.example) ? `## What I'm seeing\n\n${[v.why, v.example].filter(Boolean).map(end).join("\n\n")}` : "", "",
-          v.advice ? `## My advice\n\n${end(v.advice)}` : "", "",
-          `> Snapshot from ${new Date(S.at).toLocaleDateString("en-CA", { month: "long", day: "numeric", year: "numeric" })}. Statistical estimates from MLS® data, not an appraisal.`, "",
+          v.advice ? `## My advice\n\n${end(v.advice)}` : `## Want the numbers for your home or street?\n\nMarket-wide figures only go so far. I'm happy to pull the sales and listings that matter for your property or the area you're looking at.`, "",
+          `Snapshot from ${dateStr}. Statistical estimates from MLS® data, not an appraisal.`, "",
           `[See today's live ${cityLabel} market →](/${S.city}/market-intelligence)`,
         ].filter((x, i, a) => !(x === "" && a[i - 1] === "")).join("\n");
         $<HTMLInputElement>("[data-page-md]")!.value = md; $<HTMLInputElement>("[data-page-city]")!.value = S.city;
