@@ -21,6 +21,7 @@ async function pathsFromSitemap(base: string): Promise<string[]> {
           const parts = path.split("/").filter(Boolean);
           if (parts.length === 1 || (parts.length === 2 && parts[1] === "areas")) paths.add(path);
           else if (parts.length === 2) second.push(path);
+          else if (parts.length === 3 && /^(guides|buildings)$/.test(parts[1])) second.push(path); // sitemap-more-v1: guide and building pages too
         } catch {}
       }
     } else console.log(`cache warm: no sitemap for ${base} (${res.status})`);

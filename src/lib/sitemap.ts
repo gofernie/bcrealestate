@@ -60,6 +60,21 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
     const city = slugify(area.city), slug = slugify(area.area_slug || area.area_name);
     if (city && slug && cities.includes(city)) add(`${base}/${city}/${slug}`);
   }
+  // sitemap-more-v1: About, live guides and published buildings were missing, so Google and the cache warmer never saw them
+  if (host !== PRIMARY) add(`${base}/about`);
+  const [guidesResult, buildingsResult] = await Promise.all([
+    supabase.from("guide_pages").select("city,slug,updated_at").in("site_id", siteIds).eq("status", "live"),
+    supabase.from("buildings").select("city,slug,updated_at").in("site_id", siteIds).eq("status", "published"),
+  ]);
+  for (const [res, kind] of [[guidesResult, "guides"], [buildingsResult, "buildings"]] as const) {
+    if (res.error) { if (!/does not exist|schema cache/i.test(res.error.message || "")) console.error(`Sitemap ${kind} query failed:`, res.error); continue; }
+    for (const r of res.data || []) {
+      const city = slugify(r.city), slug = slugify(r.slug);
+      if (!city || !slug || !cities.includes(city)) continue;
+      add(`${base}/${city}/${kind}`);
+      add(`${base}/${city}/${kind}/${slug}`, r.updated_at ? String(r.updated_at).slice(0, 10) : undefined);
+    }
+  }
   return Array.from(out.values()).sort((a, b) => a.loc.localeCompare(b.loc));
 }
 
