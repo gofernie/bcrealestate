@@ -233,7 +233,8 @@ const mainHandler = defineMiddleware(async (context, next) => {
       const perVisitor = /^\/(api|login|logout|shortlists|listings|reset-password|buyers|account|unsubscribe|press)(\/|$)/.test(pathname);
       const type = response.headers.get("content-type") || "";
       if (context.request.method === "GET" && !perVisitor && response.status === 200 && type.includes("text/html") && !response.headers.has("set-cookie")) { /* cdn-cache-v2: tag pages that set their own cache headers too, so admin purges reach them */
-        if (!response.headers.has("cache-control")) response.headers.set("Cache-Control", "public, max-age=0, must-revalidate");
+        /* browser-cache-v1: browsers reuse a public page for 1 min, then show it instantly for up to 5 more while fetching a fresh copy in the background (admin pages excluded) */
+        if (!response.headers.has("cache-control")) response.headers.set("Cache-Control", /^\/admin(\/|$)/.test(pathname) ? "public, max-age=0, must-revalidate" : "public, max-age=60, stale-while-revalidate=300");
         if (!response.headers.has("netlify-cdn-cache-control")) response.headers.set("Netlify-CDN-Cache-Control", "public, durable, s-maxage=43200, stale-while-revalidate=604800");
         const hostTag = "host-" + tagSafe(context.url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, ""));
         const seg = segs[0] ? `${hostTag}-${tagSafe(segs[0])}` : "";
