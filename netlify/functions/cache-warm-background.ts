@@ -3,7 +3,7 @@
 const HOSTS = ["https://bc.realestate", "https://parksville.homes", "https://chriscrump.com", "https://fernie.homes", "https://nanaimomobiles.com"];
 const PRIORITY: Record<string, string[]> = { "https://bc.realestate": ["/greater-victoria", "/greater-victoria/areas"] };
 const MAX_PAGES = 1200; // per domain: city pages + every type/area page (listing detail pages stay on-demand)
-const CONCURRENCY = 8;
+const CONCURRENCY = 2; // warm-parallel-v2: five sites warm at once now, so 2 each (10 total, close to the old 8) - 8 each overloaded the database
 const UA = { "user-agent": "cache-warmer" };
 
 async function pathsFromSitemap(base: string): Promise<string[]> {
