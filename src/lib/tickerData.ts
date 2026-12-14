@@ -3,21 +3,34 @@
 import { supabase } from "./supabase";
 import { monthStatus } from "./monthComplete";
 
-export async function loadTickerData(city: string) {
+import { memo } from "./memo";
+// ticker-memo-v1: the ticker's history only changes with the nightly market jobs, so keep each city's copy for 10 minutes per server
+export function loadTickerData(city: string) {
+  return memo("ticker-data:" + String(city || "").toLowerCase().trim(), 10 * 60 * 1000, () => loadTickerDataFresh(city));
+}
+
+async function loadTickerDataFresh(city: string) {
   const slug = String(city || "").toLowerCase().trim();
   const keys = Array.from(new Set([slug, slug.replace(/-/g, " ")]));
   const cityLabel = keys[keys.length - 1].replace(/\b\w/g, (ch) => ch.toUpperCase());
   const DAY = 86400000;
   const since = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
 
+  // ticker-parallel-v1: pages of 1,000 rows were fetched one after another (20+ round trips, ~3.5 s on Fernie).
+  // Now 5 pages at a time, kept in order; stops at the first short or empty page.
   async function fetchAll(build: (a: number, b: number) => any) {
     const out: any[] = [];
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await build(from, from + 999);
-      if (error) { console.error("MarketTicker query failed:", error); break; }
-      if (!data?.length) break;
-      out.push(...data);
-      if (data.length < 1000) break;
+    const BATCH = 5;
+    for (let base = 0; ; base += 1000 * BATCH) {
+      const pages = await Promise.all(Array.from({ length: BATCH }, (_, i) => build(base + i * 1000, base + i * 1000 + 999)));
+      let done = false;
+      for (const { data, error } of pages) {
+        if (error) { console.error("MarketTicker query failed:", error); done = true; break; }
+        if (!data?.length) { done = true; break; }
+        out.push(...data);
+        if (data.length < 1000) { done = true; break; }
+      }
+      if (done) break;
     }
     return out;
   }
@@ -58,17 +71,16 @@ export async function loadTickerData(city: string) {
     }
 
     const tickers = [...indexes.map((i) => i.ticker), ...peers.map((p) => p.ticker)];
-    const results = await Promise.all([
+    const own = indexes.map((i: any) => i.ticker);
+    // ticker-parallel-v1: recent and older history load at the same time (older used to wait for recent)
+    const [r0, r1, oldTicks, oldMonths] = await Promise.all([
       fetchAll((a, b) => supabase.from("market_ticks")
         .select("ticker, day, ask_index, actives, new_listings, price_cuts, median_dom, off_market_7d, backfilled")
         .in("ticker", tickers).gte("day", since(3800)).order("day").order("ticker").range(a, b)),
       fetchAll((a, b) => supabase.from("market_months")
         .select("ticker, month, sold_index, sold_count, sale_to_list, sold_dom, thin, method")
         .in("ticker", tickers).gte("month", since(3800)).order("month").order("ticker").range(a, b)),
-    ]);
-    // ticker-allrange-v1: older history (before ~10 years) for this city's own tickers only, for the 20Y/All views
-    const own = indexes.map((i: any) => i.ticker);
-    const [oldTicks, oldMonths] = await Promise.all([
+      // ticker-allrange-v1: older history (before ~10 years) for this city's own tickers only, for the 20Y/All views
       fetchAll((a, b) => supabase.from("market_ticks")
         .select("ticker, day, ask_index, actives, new_listings, price_cuts, median_dom, off_market_7d, backfilled")
         .in("ticker", own).gte("day", since(16000)).lt("day", since(3800)).order("day").order("ticker").range(a, b)),
@@ -76,8 +88,8 @@ export async function loadTickerData(city: string) {
         .select("ticker, month, sold_index, sold_count, sale_to_list, sold_dom, thin, method")
         .in("ticker", own).gte("month", since(16000)).lt("month", since(3800)).order("month").order("ticker").range(a, b)),
     ]);
-    ticks = [...oldTicks, ...results[0]];
-    months = [...oldMonths, ...results[1]];
+    ticks = [...oldTicks, ...r0];
+    months = [...oldMonths, ...r1];
   }
 
   const series: Record<string, any[]> = {};
