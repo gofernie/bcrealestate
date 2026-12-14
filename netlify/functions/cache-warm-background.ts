@@ -26,7 +26,7 @@ async function pathsFromSitemap(base: string): Promise<string[]> {
     } else console.log(`cache warm: no sitemap for ${base} (${res.status})`);
   } catch (e) { console.log(`cache warm: sitemap failed for ${base}`, String(e)); }
   // city pages first, then the main type pages (homes/condos/townhomes...), then the rest of the type + area pages
-  const core = /\/(homes|condos|townhomes|houses|mobile-homes|lots-land|market-intelligence)$/;
+  const core = /\/(homes|condos|townhomes|houses|mobile-homes|land|lots-land|market-intelligence|guides|buildings|areas)$/; // warm-parallel-v1: guides, buildings, land too
   second.sort((a, b) => Number(!core.test(a)) - Number(!core.test(b)));
   for (const p of second) paths.add(p);
   return [...paths].slice(0, MAX_PAGES);
@@ -38,7 +38,7 @@ export const handler = async (event: any) => {
   const want = String(q.host || "").toLowerCase();
   const hosts = want ? HOSTS.filter((h) => h === "https://" + want) : HOSTS;
   const prefix = /^\/[a-z0-9-]+$/.test(String(q.prefix || "")) ? String(q.prefix) : "";
-  if (want) await new Promise((r) => setTimeout(r, 5000)); // let the purge reach the CDN first
+  if (want && !q.deploy) await new Promise((r) => setTimeout(r, 5000)); // let the purge reach the CDN first (admin saves only)
   const started = Date.now();
   const summary: string[] = [];
   for (const base of hosts) {
