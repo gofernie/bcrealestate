@@ -35,7 +35,7 @@ Rules:
 - Do not name schools, businesses, builders or brokerages. Do not invent statistics, trends or forecasts.
 - Do not describe who should live there or use demographic language.
 - Plain, local, practical tone. Canadian spelling. No hype words (stunning, nestled, dream, gem, paradise).
-- This copy is refreshed weekly while listings change daily: do not quote exact listing counts. Describe the mix in proportions (most, about half, a few) and give rounded price ranges and medians, e.g. $1.05M, $540K.
+- This copy is refreshed monthly while listings change daily: do not quote exact listing counts. Describe the mix in proportions (most, about half, a few) and give rounded price ranges and medians, e.g. $1.05M, $540K.
 - Use each number at most once across all fields. seo_long must add new detail, not restate seo_body.
 - Write for a person deciding where to look, not as a list of statistics.
 - If a fact is missing or null, leave it out silently; never mention missing data or what the data can't show.
