@@ -37,14 +37,26 @@ export const handler = async (event: any) => {
   // save-warm-v1: ?host=<domain>[&prefix=/city] warms one site after an admin save; no params = every domain (deploys)
   const q = event?.queryStringParameters || {};
   const want = String(q.host || "").toLowerCase();
-  const hosts = want ? HOSTS.filter((h) => h === "https://" + want) : HOSTS;
+  let hosts = want ? HOSTS.filter((h) => h === "https://" + want) : HOSTS;
+  // warm-agents-v1: ?agents=1 warms every other agent site (the *.bc.realestate demos and any custom domain not in HOSTS),
+  // one after another, gently (2 at a time) and only their top pages - home, About, types, areas, Market Intel, guides, buildings
+  let perHostMax = MAX_PAGES;
+  if (q.agents) {
+    try {
+      const r = await fetch(`${process.env.PUBLIC_SUPABASE_URL}/rest/v1/sites?select=domain&domain=not.is.null`, { headers: { apikey: String(process.env.SUPABASE_SERVICE_ROLE_KEY), authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}` } });
+      const rows: any[] = r.ok ? await r.json() : [];
+      const known = new Set(HOSTS);
+      hosts = [...new Set(rows.map((x) => String(x?.domain || "").trim().toLowerCase().replace(/^www\./, "")).filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)).map((d) => "https://" + d))].filter((h) => !known.has(h));
+    } catch (e) { console.log("cache warm: agent site list failed", String(e)); hosts = []; }
+    perHostMax = 45;
+  } else if (want && !hosts.length && /^[a-z0-9-]+\.bc\.realestate$/.test(want)) { hosts = ["https://" + want]; perHostMax = 45; } // a single agent subdomain (admin saves)
   const prefix = /^\/[a-z0-9-]+$/.test(String(q.prefix || "")) ? String(q.prefix) : "";
   if (want && !q.deploy) await new Promise((r) => setTimeout(r, 5000)); // let the purge reach the CDN first (admin saves only)
   const started = Date.now();
   const summary: string[] = [];
   for (const base of hosts) {
     const t0 = Date.now();
-    const paths = (await pathsFromSitemap(base)).filter((p) => !prefix || p === prefix || p.startsWith(prefix + "/"));
+    const paths = (await pathsFromSitemap(base)).filter((p) => !prefix || p === prefix || p.startsWith(prefix + "/")).slice(0, perHostMax);
     const bad: string[] = [];
     for (let i = 0; i < paths.length; i += CONCURRENCY) {
       const batch = paths.slice(i, i + CONCURRENCY);

@@ -45,7 +45,7 @@ export async function purgeCityCache(supabase: any, city: string, siteId?: strin
     const hosts = tags.filter((t) => t.startsWith("host-")).map((t) => t.slice(5));
     try {
       const { data } = await supabase.from("sites").select("domain");
-      const domains = (data || []).map((r: any) => String(r?.domain || "").trim().toLowerCase().replace(/^www\./, "")).filter((d: string) => d && !d.endsWith(".bc.realestate") && hosts.includes(tagSafe(d)));
+      const domains = (data || []).map((r: any) => String(r?.domain || "").trim().toLowerCase().replace(/^www\./, "")).filter((d: string) => d && hosts.includes(tagSafe(d)));
       if (tags.includes("city-" + tagSafe(city))) domains.push("bc.realestate");
       await Promise.allSettled([...new Set(domains)].map((d) => fetch(`${PROD_ORIGIN}/.netlify/functions/cache-warm-background?host=${encodeURIComponent(d)}${d === "bc.realestate" ? `&prefix=${encodeURIComponent("/" + tagSafe(city))}` : ""}`, { method: "POST" })));
     } catch (e) { console.error("purge warm failed", e); }

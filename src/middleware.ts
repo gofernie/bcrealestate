@@ -57,7 +57,7 @@ async function purgeAfterAdminSave(pathname: string, referer: string) {
       const host = tagSafe(domain);
       if (host) {
         if (data?.city) tags.push(`host-${host}-${tagSafe(data.city)}`);
-        if (!SHARED_HOSTS.has(domain) || !data?.city) tags.push(`host-${host}`); warmHost = domain.endsWith(".bc.realestate") ? "" : domain; warmPrefix = SHARED_HOSTS.has(domain) && data?.city ? "/" + String(data.city) : "";
+        if (!SHARED_HOSTS.has(domain) || !data?.city) tags.push(`host-${host}`); warmHost = domain; /* warm-agents-v1: agent subdomains re-warm after saves too */ warmPrefix = SHARED_HOSTS.has(domain) && data?.city ? "/" + String(data.city) : "";
       }
     }
     if (!tags.length) tags.push("all-pages");
@@ -234,7 +234,8 @@ const mainHandler = defineMiddleware(async (context, next) => {
       const type = response.headers.get("content-type") || "";
       if (context.request.method === "GET" && !perVisitor && response.status === 200 && type.includes("text/html") && !response.headers.has("set-cookie")) { /* cdn-cache-v2: tag pages that set their own cache headers too, so admin purges reach them */
         /* browser-cache-v1: browsers reuse a public page for 1 min, then show it instantly for up to 5 more while fetching a fresh copy in the background (admin pages excluded) */
-        if (!response.headers.has("cache-control")) response.headers.set("Cache-Control", /^\/admin(\/|$)/.test(pathname) ? "public, max-age=0, must-revalidate" : "public, max-age=60, stale-while-revalidate=300");
+        { const cc = response.headers.get("cache-control") || ""; const isAdmin = /^\/admin(\/|$)/.test(pathname); /* browser-cache-v2: pages that set the old "max-age=0" themselves (home, areas) get the browser reuse too */
+          if (!cc || (!isAdmin && /^public,\s*max-age=0,\s*must-revalidate$/i.test(cc.trim()))) response.headers.set("Cache-Control", isAdmin ? "public, max-age=0, must-revalidate" : "public, max-age=60, stale-while-revalidate=300"); }
         if (!response.headers.has("netlify-cdn-cache-control")) response.headers.set("Netlify-CDN-Cache-Control", "public, durable, s-maxage=43200, stale-while-revalidate=604800");
         const hostTag = "host-" + tagSafe(context.url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, ""));
         const seg = segs[0] ? `${hostTag}-${tagSafe(segs[0])}` : "";
