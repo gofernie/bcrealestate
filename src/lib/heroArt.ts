@@ -209,6 +209,7 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
       tree(510, G + 2, 1.1) + tree(1060, G + 2, 1.2);
   }
   // fernie-area-scenes-v1: a scene of its own for each Fernie neighbourhood (downtown keeps the heritage block above)
+  if (isFernie && kind === "condo" && !areaSlug) { const own = fernieAreaScene("condos", G, ink, tree); if (own) fg = own; }
   if (isFernie && areaSlug) { const own = fernieAreaScene(String(areaSlug).toLowerCase(), G, ink, tree); if (own) fg = own; if (own || /^downtown$/i.test(String(areaSlug))) kind = "area"; }
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}${far}${hills}${midTrees}${ground}<g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
 }
@@ -237,6 +238,20 @@ export function fernieAreaScene(slug: string, G: number, ink: string, tree: (x: 
     `<path d="M${x + w * 0.3} ${G} V${G - h * 0.42} H${x + w * 0.7} V${G}Z" fill="${WIN}" ${sw}/>` +
     `<line x1="${x + w / 2}" y1="${G}" x2="${x + w / 2}" y2="${G - h * 0.42}" stroke="${ink}" stroke-width="1.5"/>`;
   switch (slug) {
+    case "condos": { // fernie-condo-scene-v1: Buildings page - heritage brick block, timber-and-stone lodge condo, and a low walk-up with balconies
+      const grid = (x0: number, y0: number, cols: number, rows: number, dx: number, dy: number, w = 16, h = 20) => Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => win(x0 + c * dx, y0 + r * dy, w, h)).join("")).join("");
+      const rail = (x: number, y: number, w: number) => `<rect x="${x}" y="${y}" width="${w}" height="8" fill="${WOOD}" ${sw}/>`;
+      const brick = `<rect x="464" y="${G - 182}" width="142" height="12" fill="#86524a" ${st}/><rect x="470" y="${G - 170}" width="130" height="170" fill="${BRICK}" ${st}/>` +
+        grid(486, G - 156, 4, 4, 28, 34) + `<rect x="520" y="${G - 34}" width="30" height="34" fill="${DOOR}"/>`;
+      const lodge = `<rect x="630" y="${G - 34}" width="190" height="34" fill="${STONE}" ${st}/><rect x="630" y="${G - 150}" width="190" height="116" fill="${WOOD}" ${st}/>` +
+        `<path d="M618 ${G - 150} L725 ${G - 222} L832 ${G - 150}Z" fill="${SLATE}" ${st}/><path d="M700 ${G - 205} L725 ${G - 222} L750 ${G - 205}Z" fill="#fff" opacity=".9"/>` +
+        `<path d="M700 ${G - 150} L725 ${G - 186} L750 ${G - 150}Z" fill="${WIN}" ${sw}/>` +
+        grid(646, G - 138, 5, 3, 34, 36, 18, 22) + [G - 112, G - 76].map((y) => rail(640, y, 170)).join("") +
+        `<rect x="712" y="${G - 34}" width="26" height="34" fill="${DOOR}"/>`;
+      const walkup = `<rect x="844" y="${G - 122}" width="172" height="10" fill="${CHAR}" ${st}/><rect x="850" y="${G - 112}" width="160" height="112" fill="${BLUEGREY}" ${st}/>` +
+        grid(864, G - 100, 4, 3, 38, 34, 22, 20) + [G - 76, G - 42].map((y) => rail(858, y, 144)).join("");
+      return brick + lodge + walkup + tree(450, G + 2, 1.1) + tree(836, G + 2, 0.9) + tree(1036, G + 2, 1.2) + tree(1070, G + 2, 0.9);
+    }
     case "fernie-alpine-resort": { // chalets at the base, a day lodge and a chairlift climbing the hill
       const lift = `<line x1="820" y1="${G - 20}" x2="1060" y2="${G - 210}" stroke="${ink}" stroke-width="2"/>` +
         [[860, G - 52], [940, G - 115], [1020, G - 178]].map(([x, y]) => `<line x1="${x}" y1="${G}" x2="${x}" y2="${y}" stroke="${ink}" stroke-width="3"/><line x1="${x - 8}" y1="${y}" x2="${x + 8}" y2="${y}" stroke="${ink}" stroke-width="3"/>`).join("") +
