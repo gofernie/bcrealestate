@@ -37,7 +37,7 @@ async function sitesFor(supabase: any, host: string) {
 export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   const supabase = db();
   const base = `https://${host}`;
-  const { cities, siteIds } = await sitesFor(supabase, host);
+  const { cities, siteIds, mine } = await sitesFor(supabase, host);
   const out = new Map<string, Entry>();
   const add = (loc: string, lastmod?: string) => { if (!out.has(loc)) out.set(loc, { loc, lastmod }); };
   add(`${base}/`);
@@ -48,7 +48,9 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   if (pagesResult.error) console.error("Sitemap intent pages query failed:", pagesResult.error);
   if (areasResult.error) console.error("Sitemap areas query failed:", areasResult.error);
   const corePages = ["", "areas", "searches", "homes", "condos", "townhomes", "mobile-homes", "land"];
-  for (const city of cities) for (const page of corePages) add(page ? `${base}/${city}/${page}` : `${base}/${city}/`);
+  // sitemap-root-v1: on agent sites the main city lives at "/", and /{city}/ just redirects there, so leave it out
+  const homeCity = host !== PRIMARY ? slugify(mine[0]?.city) : "";
+  for (const city of cities) for (const page of corePages) if (page || city !== homeCity) add(page ? `${base}/${city}/${page}` : `${base}/${city}/`);
   /* market-intel-sitemap-v1 */ const today = new Date().toISOString().slice(0, 10);
   for (const city of cities) add(`${base}/${city}/market-intelligence`, today);
   if (host === PRIMARY) add(`${base}/greater-victoria/market-intelligence`, today);
