@@ -63,13 +63,14 @@ async function purgeListingCache(city: string) {
   if (!c) return;
   try {
     const tags = [`city-${c}`];
+    const warmHosts: string[] = []; // listing-refresh-warm-v2
     const slug = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     const { data: siteRows } = await supabase.from("sites").select("domain, city, primary_city, secondary_markets");
     for (const s of siteRows || []) {
       const d = String(s.domain || "").trim().toLowerCase().replace(/^www\./, "");
       if (!d || d === "bc.realestate") continue;
       const markets = [s.primary_city, s.city, ...(Array.isArray(s.secondary_markets) ? s.secondary_markets : [])].map((m: any) => slug(typeof m === "object" && m ? (m.city || m.slug || m.name) : m));
-      if (markets.includes(c)) tags.push("host-" + slug(d));
+      if (markets.includes(c)) { tags.push("host-" + slug(d)); warmHosts.push(d); }
     }
     await purgeCache({ tags });
     console.log("listing cache purged", c);
@@ -77,6 +78,7 @@ async function purgeListingCache(city: string) {
     try {
       const wr = await fetch(`https://bc.realestate/.netlify/functions/cache-warm-background?host=bc.realestate&prefix=${encodeURIComponent("/" + c)}`, { method: "POST" });
       console.log("listing warm started", c, wr.status);
+      for (const h of warmHosts) { try { const hr = await fetch(`https://bc.realestate/.netlify/functions/cache-warm-background?host=${encodeURIComponent(h)}`, { method: "POST" }); console.log("listing warm started", h, hr.status); } catch (e) { console.error("listing warm failed", h, e); } } // listing-refresh-warm-v2: agent domains were purged whole but never re-warmed
     } catch (e) { console.error("listing warm failed", c, e); }
   } catch (e) {
     console.error("listing cache purge failed", c, e);
