@@ -1,3 +1,4 @@
+import { timingStore, timingHeader, timingLog } from "./lib/serverTiming"; // server-timing-v1: first, so the fetch timer is in place before any client exists
 import { defineMiddleware } from "astro:middleware";
 import { createClient } from "@supabase/supabase-js";
 import { purgeCache } from "@netlify/functions";
@@ -373,13 +374,15 @@ const handleRequest = defineMiddleware(async (context, next) => {
   return res;
 });
 
-export const onRequest = defineMiddleware(async (context, next) => {
+export const onRequest = defineMiddleware((context, next) => timingStore.run({ t0: performance.now(), items: [] }, () => onRequestTimed(context, next))); // server-timing-v1
+
+const onRequestTimed = async (context: any, next: any) => {
   try {
     let res: any = await handleRequest(context, next);
     if (res && res.status >= 500 && isPublicPage(context) && (res.headers?.get("content-type") || "").includes("text/html")) return busyPage();
     // style-hoist-v1: public HTML pages get their body <style> blocks moved into <head> (no flash of old styles)
     if (res && res.status === 200 && context.request.method === "GET" && !context.url.pathname.startsWith("/admin") && (res.headers?.get("content-type") || "").includes("text/html")) {
-      try { const h = new Headers(res.headers); h.delete("content-length"); res = new Response(hoistBodyStyles(await res.text()), { status: res.status, statusText: res.statusText, headers: h }); } catch {}
+      try { const h = new Headers(res.headers); h.delete("content-length"); const body = hoistBodyStyles(await res.text()); const rec = timingStore.getStore(); if (rec) { h.set("Server-Timing", timingHeader(rec)); timingLog(context.url.pathname, rec); } res = new Response(body, { status: res.status, statusText: res.statusText, headers: h }); } catch {}
     }
     return res;
   } catch (e) {
@@ -387,4 +390,4 @@ export const onRequest = defineMiddleware(async (context, next) => {
     if (isPublicPage(context)) return busyPage();
     throw e;
   }
-});
+};
