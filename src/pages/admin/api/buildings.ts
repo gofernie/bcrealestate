@@ -49,7 +49,7 @@ export const POST: APIRoute = async ({ request, locals, cookies }) => {
       const key = env("ANTHROPIC_API_KEY"); if (!key) return json({ ok: false, error: "No ANTHROPIC_API_KEY" }, 500);
       const me = await getAdminUser(cookies);
       const bl = b.building || {};
-      const lk = await lookupBuilding(db, `${bl.streetNumber} ${bl.streetWord}`);
+      const lk = await lookupBuilding(db, `${String(bl.streetNumber || "").split(/[\s,\/&]+/)[0]} ${bl.streetWord}`);
       const a = b.answers || {};
       const qs: string[] = b.questions || [];
       const prompt = `You write the copy for one strata building page on a BC real estate website.

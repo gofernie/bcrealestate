@@ -28,11 +28,12 @@ const accentColor = site?.accent_color || "#2f5a4a";
 const navIntentPages = await getNavIntentPages(supabase, city);
 
 const toks = (v: unknown) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
-const inBuilding = (addr: unknown) => { const t = toks(addr), i = t.indexOf(b.streetNumber); return i !== -1 && t.slice(i + 1, i + 3).includes(b.streetWord); };
+const bNums = String(b.streetNumber || "").split(/[\s,\/&]+/).map((n) => n.trim().toLowerCase()).filter(Boolean); // buildings-multinum-v1: "5350, 5356" = one complex on several civic numbers
+const inBuilding = (addr: unknown) => { const t = toks(addr); return bNums.some((n) => { const i = t.indexOf(n); return i !== -1 && t.slice(i + 1, i + 3).includes(b.streetWord); }); };
 
 // Active units in the building
 const { data: actRows, error: actErr } = await supabase.from("listing_rows").select("*")
-  .eq("status", "A").eq("normalized_city", city).ilike("address", `%${b.streetNumber}%${b.streetWord}%`)
+  .eq("status", "A").eq("normalized_city", city).or(bNums.map((n) => `address.ilike.*${n}*${b.streetWord}*`).join(","))
   .order("listed_at", { ascending: false });
 if (actErr) console.error(`[buildings] listings for ${b.name}:`, actErr.message);
 const inBld = (actRows || []).filter((l: any) => inBuilding(l.address || l?.raw?.address?.addressKey))
@@ -55,7 +56,7 @@ if (b.cmaPrefix) {
     .order("date_sold", { ascending: false }).limit(1000);
   if (error) console.error(`[buildings] sales for ${b.name}:`, error.message);
   // buildings-frac-sales-v1: quarter-share sales are kept, but counted on their own
-  const all = (data || []).filter((r: any) => String(r.street_number || "").trim() === b.streetNumber || inBuilding(r.address))
+  const all = (data || []).filter((r: any) => bNums.includes(String(r.street_number || "").trim().toLowerCase()) || inBuilding(r.address))
     .map((r: any) => ({ frac: FRACTIONAL_RE.test(String(r.public_remarks || "")) || (/[A-D]$/i.test(String(r.unit_number || "").trim()) && Number(r.price_sold) < 300000), p: Number(r.price_sold) || 0, d: new Date(String(r.date_sold) + (String(r.date_sold).length === 10 ? "T12:00:00" : "")), dom: r.days_on_market == null ? null : Number(r.days_on_market), sq: Number(r.fin_sqft_total) || 0, beds: r.beds == null ? null : Number(r.beds) }))
     .filter((s) => s.p > 0 && !isNaN(s.d.getTime()));
   sales = all.filter((s) => !s.frac);
