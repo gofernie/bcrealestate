@@ -53,7 +53,7 @@ async function loadTickerDataFresh(city: string) {
   if (comp) {
     const [{ data: kids }, { data: prof }] = await Promise.all([
       supabase.from("market_indexes")
-        .select("ticker, name, prop_type, area_slug, sort_order")
+        .select("ticker, name, prop_type, area_slug, sort_order, weight")
         .eq("parent_ticker", comp.ticker)
         .order("sort_order"),
       supabase.from("market_profiles").select("city, blurb, facts").in("city", keys).limit(1),
@@ -121,6 +121,15 @@ async function loadTickerDataFresh(city: string) {
       t: !!r.thin,
       p: false, /* set below by month-complete-v1 */ x: r.method === "median", /* cma-ticker-v4: matrix rows now use the same index formula as the feed */
     });
+  }
+  /* composite-coverage-v1: an all-types month built from only some property types (Fernie Oct 2026 = houses only) is not all types.
+     Keep it only if the types with real (non-thin) data carry 70%+ of the usual weight. Matrix-export months are left alone. */
+  if (comp && sold[comp.ticker]) {
+    const typeKids = indexes.filter((i: any) => i.prop_type && !i.area_slug && Number(i.weight) > 0);
+    const totalW = typeKids.reduce((a: number, i: any) => a + Number(i.weight), 0);
+    const meth = new Map(months.filter((r: any) => r.ticker === comp.ticker).map((r: any) => [String(r.month).slice(0, 10), r.method]));
+    const hasMatrix = [...meth.values()].includes("matrix"); // composite-coverage-v2: only where export history hands off to the feed (Fernie); Nelson/Tofino stay as they were
+    if (totalW > 0 && hasMatrix) sold[comp.ticker] = sold[comp.ticker].filter((x: any) => meth.get(x.d) === "matrix" || typeKids.reduce((a: number, i: any) => a + ((sold[i.ticker] || []).some((y: any) => y.d === x.d && !y.t) ? Number(i.weight) : 0), 0) / totalW >= 0.7);
   }
   /* month-complete-v1: last month is preliminary until most of its sales are in (same rule as the market read and press room) */
   for (const arr of Object.values(sold)) { const st = monthStatus(arr.filter((x: any) => !x.t).map((x: any) => ({ month: x.d, sales: Number(x.k || 0) }))); for (const x of arr as any[]) x.p = st.prelim && x.d === st.lastMonth; }
