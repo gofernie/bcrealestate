@@ -3,7 +3,7 @@
    variant "full" (homepage): the pages pinned with "Home #" in Admin > Sites > Pages, in that order (else the biggest), up to 8, rows of 4.
    variant "compact" (above the footer on other pages): one row of 4 from all live collections, mixed differently on each page,
    never the page you are on. */
-import { collectionPages, collectionInventory, collectionMatches, collectionMoney, collectionTitle, collectionPhotoUrl, collectionSized, collectionSrcset } from "../lib/collections";
+import { collectionPages, collectionAreas, collectionInventory, collectionMatches, collectionMoney, collectionTitle, collectionPhotoUrl, collectionSized, collectionSrcset } from "../lib/collections";
 
 interface Props { city: string; siteId?: string | null; max?: number; variant?: "full" | "compact" }
 const { city, siteId = null, variant = "full" } = Astro.props;
@@ -34,6 +34,14 @@ const pinned = all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.ran
    Area pages: the collections narrowed to homes in that area, linking with ?area=. Type pages: that type's collections first. */
 const ctx: any = (Astro.locals as any).__colCtx || null;
 const norm = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const isPlainType = (p: any) => {
+  const nums = ["price_min", "price_max", "beds_min", "baths_min", "min_sqft", "min_lot_sqft", "min_year", "min_kitchens", "min_parking"];
+  if (nums.some((k) => Number(p[k] || 0) > 0)) return false;
+  if (String(p.view_type || "").trim() || String(p.waterfront_type || "").trim()) return false;
+  if (Array.isArray(p.home_styles) && p.home_styles.length) return false;
+  if (Object.keys(p).some((k) => (/^requires_/.test(k) || k === "primary_on_main" || /beds_same_floor$/.test(k)) && p[k] === true)) return false;
+  return true;
+};
 const typesOf = (p: any) => String(p.property_type || "").split(",").map((x) => norm(x)).filter(Boolean);
 let ctxLabel = "";
 let pool: any[] = [];
@@ -43,6 +51,7 @@ if (compact && ctx && ctx.kind === "area" && ctx.areaName) {
   const areaUsed = new Set<string>();
   for (const c of all) {
     if (c.p.area || c.p.polygon_geojson) continue;
+    if (isPlainType(c.p)) continue; // collections-area-specific-v1: plain Homes / Condos / Townhomes just repeat the listings above
     const am = c.m.filter(inArea);
     if (!am.length) continue;
     const tally = new Map<string, number>();
@@ -56,14 +65,42 @@ if (compact && ctx && ctx.kind === "area" && ctx.areaName) {
   if (pool.length >= 3) ctxLabel = String(ctx.areaName).replace(/\b\w/g, (x: string) => x.toUpperCase()) + " collections";
   else pool = [];
 }
+let hideRow = false;
 if (compact && !pool.length && ctx && ctx.type) {
+  /* collections-type-v4: on a type page (condos, townhomes...) the row is only that type: its own collections first, then
+     that type by neighbourhood ("Condos in Old City"), each linking to the area page filtered with ?type= */
   const want = norm(ctx.type);
-  const same = all.filter((c: any) => typesOf(c.p).includes(want));
-  if (same.length) {
-    pool = [...shuffled(same), ...shuffled(all.filter((c: any) => !same.includes(c)))];
-    const TYPE_WORD: Record<string, string> = { house: "home", condo: "condo", townhouse: "townhome", mobile: "mobile home", land: "land" };
-    if (same.length >= 3 && TYPE_WORD[want]) ctxLabel = "More " + TYPE_WORD[want] + " collections";
+  const WORD: Record<string, string> = { house: "home", condo: "condo", townhouse: "townhome", mobile: "mobile home", land: "land" };
+  const PLURAL: Record<string, string> = { house: "Homes", condo: "Condos", townhouse: "Townhomes", mobile: "Mobile homes", land: "Land" };
+  const same = all.filter((c: any) => typesOf(c.p).length > 0 && typesOf(c.p).every((x: string) => x === want));
+  const isType = (l: any) => {
+    const lt = norm(l.normalized_type || l.property_type);
+    if (want === "condo") return ["condo", "condos", "apartment"].includes(lt);
+    if (want === "house") return ["house", "houses", "homes"].includes(lt);
+    if (want === "townhouse") return ["townhouse", "townhouses", "townhome", "townhomes"].includes(lt);
+    if (want === "mobile") return /mobile|manufactured/.test(lt);
+    if (want === "land") return ["land", "lot", "lots"].includes(lt);
+    return lt === want;
+  };
+  const areaCards: any[] = [];
+  if (PLURAL[want] && same.length < max) {
+    const areas = await collectionAreas(cityKey);
+    const typed = inventory.filter(isType);
+    const aUsed = new Set<string>(same.map((c: any) => c.photo).filter(Boolean));
+    for (const a of areas) {
+      const an = norm(a.area_name);
+      const m = typed.filter((l: any) => norm(l.normalized_area || l.area) === an);
+      if (m.length < 2) continue;
+      const prices = m.map((l: any) => Number(l.price || 0)).filter(Boolean);
+      const ph = m.map((l: any) => collectionPhotoUrl(l.image_url)).find((x: string) => x && !/placehold/i.test(x) && !aUsed.has(x)) || "";
+      if (ph) aUsed.add(ph);
+      areaCards.push({ p: {}, m, count: m.length, from: prices.length ? Math.min(...prices) : 0, title: PLURAL[want] + " in " + a.area_name, href: "/" + cityKey + "/" + a.area_slug + "?type=" + encodeURIComponent(String(ctx.type)), photo: ph, rank: 0 });
+    }
+    areaCards.sort((x: any, y: any) => y.count - x.count);
   }
+  const typedPool = [...shuffled(same), ...areaCards];
+  if (typedPool.length >= 2) { pool = typedPool; if (WORD[want]) ctxLabel = cityLabel + " " + WORD[want] + " collections"; }
+  else hideRow = true;
 }
 const picks = (compact ? (pool.length ? (ctxLabel && pool[0]?.where ? shuffled(pool) : pool) : shuffled(all)) : pinned.length ? pinned : [...all].sort((a: any, b: any) => b.count - a.count)).slice(0, max);
 const used = new Set(picks.map((c: any) => c.photo).filter(Boolean));
@@ -78,7 +115,7 @@ const titleId = compact ? "col-preview-more-title" : "col-preview-title";
 const seg = here.split("/").filter(Boolean);
 const showHere = !compact || (seg.length >= 2 && seg[0] === cityKey && seg[seg.length - 1] !== "collections");
 ---
-{showHere && picks.length >= (compact ? 3 : 2) && (<>
+{showHere && !hideRow && picks.length >= (compact ? (ctxLabel && !hideRow && ctx && ctx.type ? 2 : 3) : 2) && (<>
   <section class:list={["col-preview", { "col-preview--compact": compact }]} style={"--cp-cols:" + cols} aria-labelledby={titleId}>
     <header class="col-preview__head">
       <div>
@@ -104,6 +141,8 @@ const showHere = !compact || (seg.length >= 2 && seg[0] === cityKey && seg[seg.l
 </>)}
 <style is:global>
   html body section.col-preview { box-sizing: border-box; max-width: none; margin: 8px 0 43px; padding: 28px 28px 30px; border-radius: 6px; background-color: color-mix(in srgb, var(--accent, #2f6f73) 18%, #ebe8e1); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='400' viewBox='0 0 600 400'%3E%3Cg fill='none' stroke='%2314201c' stroke-opacity='.08' stroke-width='1.2'%3E%3Cpath d='M40 120c20-70 160-90 230-50s60 120-20 150-230 0-210-100z'/%3E%3Cpath d='M70 125c15-45 120-60 170-32s45 85-15 105-170 0-155-73z'/%3E%3Cpath d='M100 128c10-25 75-35 108-18s30 50-10 62-108 0-98-44z'/%3E%3Cpath d='M130 130c6-10 35-15 50-8s14 22-5 28-50 0-45-20z'/%3E%3Cpath d='M330 300c30-80 210-100 260-40s0 150-90 150-200-40-170-110z'/%3E%3Cpath d='M370 302c20-50 150-62 185-25s0 100-60 100-145-28-125-75z'/%3E%3Cpath d='M410 304c12-28 90-35 110-14s0 60-35 60-88-16-75-46z'/%3E%3Cpath d='M445 306c6-12 45-16 55-6s0 28-17 28-44-8-38-22z'/%3E%3Cpath d='M0 330c80-30 140 20 220 0s120-60 200-40'/%3E%3Cpath d='M0 360c80-30 150 25 240 5s110-50 180-30'/%3E%3Cpath d='M0 390c90-28 160 22 250 8s120-46 190-26'/%3E%3Cpath d='M180 0c20 40 80 60 140 40s100-10 140 30'/%3E%3Cpath d='M220 0c20 30 70 45 120 30s90-5 130 25'/%3E%3Cpath d='M262 0c16 22 58 32 96 22s72-2 104 20'/%3E%3C/g%3E%3C/svg%3E"); background-size: 600px 400px; border: 1px solid color-mix(in srgb, var(--accent, #2f6f73) 28%, #d9d5cc); }
+  /* collections-home-light-v1: the homepage cards are in colour, so their panel is lighter; the small rows keep the deeper tint */
+  html body section.col-preview:not(.col-preview--compact) { background-color: color-mix(in srgb, var(--accent, #2f6f73) 8%, #f6f4ef); border-color: color-mix(in srgb, var(--accent, #2f6f73) 14%, #e6e2da); }
   html body section.col-preview.col-preview--compact { position: relative; z-index: 2; width: min(1400px, calc(100% - 80px)); margin: 56px auto 0; padding: 28px 30px 30px; }
   html body section.col-preview.col-preview--compact .col-preview__head { margin-bottom: 18px; }
   /* collections-band-v1: listing pages paint every section with their grey band (!important); keep this panel its own tint */

@@ -7,7 +7,7 @@ const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUP
 const memo = new Map<string, { exp: number; rows: any[] }>();
 
 const BASE = "normalized_type, property_type, normalized_area, area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, has_suite, primary_on_main, year_built, image_url, mls_number";
-const EXTRA = "single_level, has_shop, has_detached_suite, has_garden_suite, has_updated_kitchen, has_heat_pump, has_ac, has_fireplace, parking_spaces, kitchen_count, home_style, three_plus_beds_same_floor";
+const EXTRA = "single_level, has_shop, has_detached_suite, has_garden_suite, has_updated_kitchen, has_heat_pump, has_ac, has_fireplace, parking_spaces, kitchen_count, home_style, three_plus_beds_same_floor, four_plus_beds_same_floor";
 
 /** Active listings for a city, remembered for 10 minutes per server instance. */
 export async function collectionInventory(city: string): Promise<any[]> {
@@ -48,6 +48,23 @@ export async function collectionPages(city: string, siteId?: string | null): Pro
   }
 }
 
+const areaMemo = new Map<string, { exp: number; rows: any[] }>();
+/** Neighbourhood pages for a city (slug + name), remembered for 30 minutes. collections-areas-v1 */
+export async function collectionAreas(city: string): Promise<any[]> {
+  const c = String(city || "").trim().toLowerCase();
+  if (!c) return [];
+  const hit = areaMemo.get(c);
+  if (hit && hit.exp > Date.now()) return hit.rows;
+  try {
+    const { data } = await sb.from("area_boundaries").select("area_slug, area_name").in("city", [c, c.replace(/-/g, " ")]);
+    const rows = (data || []).filter((r: any) => r && r.area_slug && r.area_name);
+    areaMemo.set(c, { exp: Date.now() + 30 * 60_000, rows });
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
 const norm = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const num = (v: unknown) => Number(v || 0) || 0;
 const typeIs = (l: any, want: string) => {
@@ -76,7 +93,7 @@ export function collectionMatches(p: any, inventory: any[]): any[] {
   else if (p.requires_waterfront === true) m = m.filter((l) => ["true", "yes", "y", "1"].includes(String(l.waterfront ?? "").trim().toLowerCase()));
   if (p.requires_suite === true) m = m.filter((l) => l.has_suite === true);
   if (p.primary_on_main === true) m = m.filter((l) => l.primary_on_main === true);
-  const flags: [string, string][] = [["requires_single_level", "single_level"], ["requires_shop", "has_shop"], ["requires_detached_suite", "has_detached_suite"], ["requires_garden_suite", "has_garden_suite"], ["requires_updated_kitchen", "has_updated_kitchen"], ["requires_heat_pump", "has_heat_pump"], ["requires_ac", "has_ac"], ["requires_fireplace", "has_fireplace"], ["three_plus_beds_same_floor", "three_plus_beds_same_floor"]];
+  const flags: [string, string][] = [["requires_single_level", "single_level"], ["requires_shop", "has_shop"], ["requires_detached_suite", "has_detached_suite"], ["requires_garden_suite", "has_garden_suite"], ["requires_updated_kitchen", "has_updated_kitchen"], ["requires_heat_pump", "has_heat_pump"], ["requires_ac", "has_ac"], ["requires_fireplace", "has_fireplace"], ["three_plus_beds_same_floor", "three_plus_beds_same_floor"], ["four_plus_beds_same_floor", "four_plus_beds_same_floor"]];
   for (const [pk, lk] of flags) if (p[pk] === true && has(m, lk)) m = m.filter((l) => l[lk] === true);
   if (p.requires_inhome_suite === true) m = m.filter((l) => l.has_suite === true && l.has_detached_suite !== true);
   if (num(p.min_kitchens) > 1 && has(m, "kitchen_count")) m = m.filter((l) => num(l.kitchen_count) >= num(p.min_kitchens));
