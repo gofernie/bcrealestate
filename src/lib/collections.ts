@@ -1,0 +1,116 @@
+// collections-lib-v1: shared helpers for collection cards (intent pages shown as photo cards with live counts).
+// Used by the homepage CollectionsPreview. Same matching rules as the intent pages and /collections.
+import { createClient } from "@supabase/supabase-js";
+import { polygonRings, insidePolygon } from "./intentCounts";
+
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const memo = new Map<string, { exp: number; rows: any[] }>();
+
+const BASE = "normalized_type, property_type, normalized_area, area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, has_suite, primary_on_main, year_built, image_url, mls_number";
+const EXTRA = "single_level, has_shop, has_detached_suite, has_garden_suite, has_updated_kitchen, has_heat_pump, has_ac, has_fireplace, parking_spaces, kitchen_count, home_style, three_plus_beds_same_floor";
+
+/** Active listings for a city, remembered for 10 minutes per server instance. */
+export async function collectionInventory(city: string): Promise<any[]> {
+  const c = String(city || "").trim().toLowerCase();
+  if (!c) return [];
+  const hit = memo.get(c);
+  if (hit && hit.exp > Date.now()) return hit.rows;
+  const keys = Array.from(new Set([c, c.replace(/-/g, " ")]));
+  const run = (cols: string) => sb.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").range(0, 9999);
+  try {
+    let r: any = await run(BASE + ", " + EXTRA);
+    if (r.error) r = await run(BASE);
+    const rows = r.data || [];
+    memo.set(c, { exp: Date.now() + 10 * 60_000, rows });
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+const pageMemo = new Map<string, { exp: number; rows: any[] }>();
+/** Published intent pages for a city (and site), remembered for 5 minutes per server instance. */
+export async function collectionPages(city: string, siteId?: string | null): Promise<any[]> {
+  const c = String(city || "").trim().toLowerCase();
+  if (!c) return [];
+  const k = c + "|" + (siteId || "");
+  const hit = pageMemo.get(k);
+  if (hit && hit.exp > Date.now()) return hit.rows;
+  try {
+    let q = sb.from("intent_pages").select("*").eq("city", c);
+    if (siteId) q = q.eq("site_id", siteId);
+    const { data } = await q;
+    const rows = (data || []).filter((p: any) => p && p.slug && p.is_published !== false);
+    pageMemo.set(k, { exp: Date.now() + 5 * 60_000, rows });
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+const norm = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const num = (v: unknown) => Number(v || 0) || 0;
+const typeIs = (l: any, want: string) => {
+  const a = norm(l.normalized_type || l.property_type);
+  if (want === "mobile") return /^(mobile|mobiles|mobile-homes?|manufactured(-homes?)?)$/.test(a);
+  if (want === "house") return ["house", "homes", "houses"].includes(a);
+  if (want === "townhouse") return ["townhouse", "townhouses", "townhome", "townhomes"].includes(a);
+  if (want === "land") return ["land", "lot", "lots"].includes(a);
+  return a === want;
+};
+const has = (list: any[], k: string) => list.some((l) => k in l);
+
+/** The listings an intent page shows. */
+export function collectionMatches(p: any, inventory: any[]): any[] {
+  let m = [...(inventory || [])];
+  const types = String(p.property_type || "").split(",").map(norm).filter(Boolean);
+  if (types.length) m = m.filter((l) => types.some((t) => typeIs(l, t)));
+  if (p.area) m = m.filter((l) => norm(l.normalized_area || l.area) === norm(p.area));
+  const rings = polygonRings(p.polygon_geojson);
+  if (rings.length) m = m.filter((l) => insidePolygon(l, rings));
+  const sig = (p.slug || "") + " " + (p.hero_heading || "") + " " + (p.seo_heading || "");
+  const view = String(p.view_type || "").trim().toLowerCase() || (/ocean\s+view/i.test(sig) ? "ocean" : "");
+  if (view) m = m.filter((l) => { const v = String(l.view_type || "").toLowerCase(); return view === "ocean" ? /\bocean\b/.test(v) : v.includes(view); });
+  const wf = String(p.waterfront_type || "").trim().toLowerCase() || (/lakefront/i.test(sig) ? "lakefront" : "");
+  if (wf) m = m.filter((l) => String(l.waterfront_type || "").trim().toLowerCase() === wf);
+  else if (p.requires_waterfront === true) m = m.filter((l) => ["true", "yes", "y", "1"].includes(String(l.waterfront ?? "").trim().toLowerCase()));
+  if (p.requires_suite === true) m = m.filter((l) => l.has_suite === true);
+  if (p.primary_on_main === true) m = m.filter((l) => l.primary_on_main === true);
+  const flags: [string, string][] = [["requires_single_level", "single_level"], ["requires_shop", "has_shop"], ["requires_detached_suite", "has_detached_suite"], ["requires_garden_suite", "has_garden_suite"], ["requires_updated_kitchen", "has_updated_kitchen"], ["requires_heat_pump", "has_heat_pump"], ["requires_ac", "has_ac"], ["requires_fireplace", "has_fireplace"], ["three_plus_beds_same_floor", "three_plus_beds_same_floor"]];
+  for (const [pk, lk] of flags) if (p[pk] === true && has(m, lk)) m = m.filter((l) => l[lk] === true);
+  if (p.requires_inhome_suite === true) m = m.filter((l) => l.has_suite === true && l.has_detached_suite !== true);
+  if (num(p.min_kitchens) > 1 && has(m, "kitchen_count")) m = m.filter((l) => num(l.kitchen_count) >= num(p.min_kitchens));
+  if (num(p.min_parking) > 0 && has(m, "parking_spaces")) m = m.filter((l) => num(l.parking_spaces) >= num(p.min_parking));
+  if (Array.isArray(p.home_styles) && p.home_styles.length && has(m, "home_style")) m = m.filter((l) => p.home_styles.includes(l.home_style));
+  const lot = (l: any) => num(l.lot_size_sqft) || num(l.lot_size_acres) * 43560;
+  if (num(p.price_min)) m = m.filter((l) => num(l.price) >= num(p.price_min));
+  if (num(p.price_max)) m = m.filter((l) => num(l.price) <= num(p.price_max));
+  if (num(p.beds_min)) m = m.filter((l) => num(l.beds) >= num(p.beds_min));
+  if (num(p.baths_min)) m = m.filter((l) => num(l.baths) >= num(p.baths_min));
+  if (num(p.min_sqft)) m = m.filter((l) => num(l.sqft) >= num(p.min_sqft));
+  if (num(p.min_lot_sqft)) m = m.filter((l) => lot(l) >= num(p.min_lot_sqft));
+  if (num(p.min_year)) m = m.filter((l) => num(l.year_built) >= num(p.min_year));
+  return m;
+}
+
+export const collectionMoney = (n: number) => (n >= 1000000 ? "$" + Number((n * 0.000001).toFixed(n >= 10000000 ? 0 : 2)) + "M" : "$" + Math.round(n * 0.001) + "K");
+
+export function collectionTitle(p: any, cityLabel: string): string {
+  const raw = String(p.card_title || p.nav_label || String(p.hero_heading || "").split("|")[0] || p.seo_heading || String(p.slug || "").replace(/-/g, " ")).replace(/\s+/g, " ").trim();
+  const esc = cityLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const t = raw.replace(new RegExp("^" + esc + "\\s+(?!&|and\\b)", "i"), "");
+  const out = t || raw;
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+export const collectionPhotoUrl = (u: unknown) => { const v = String(u || "").trim(); if (!v) return ""; if (/^https?:\/\//.test(v)) return v; return "https://cdn.repliers.io/" + v.replace(/^\/+/, ""); };
+
+/** A photo URL sized through Netlify's image CDN (only for hosts netlify.toml allows; not on the dev server). */
+export const collectionSized = (u: string, w: number, h: number) =>
+  !import.meta.env.DEV && /^https:\/\/(cdn\.repliers\.io|[a-z0-9-]+\.supabase\.co)\//.test(u) ? "/.netlify/images?url=" + encodeURIComponent(u) + "&w=" + w + "&h=" + h + "&fit=cover&fm=webp&q=64"
+    : /^https:\/\/cdn\.repliers\.io\//.test(u) && !/[?&]class=/.test(u) ? u + (u.indexOf("?") > -1 ? "&" : "?") + "class=medium" : u; // dev server: ask Repliers for a smaller copy
+
+/** collections-nomoire-v1: a srcset so each card gets a photo close to its real size. The browser shrinking a big photo
+ * itself is what makes railings and siding shimmer (moire). */
+export const collectionSrcset = (u: string, ratio = 2 / 3) =>
+  !import.meta.env.DEV && /^https:\/\/(cdn\.repliers\.io|[a-z0-9-]+\.supabase\.co)\//.test(u) ? [360, 520, 720, 960].map((w) => collectionSized(u, w, Math.round(w * ratio)) + " " + w + "w").join(", ") : undefined;

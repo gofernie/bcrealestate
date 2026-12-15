@@ -1,0 +1,316 @@
+---
+import { createClient } from "@supabase/supabase-js";
+import Layout from "../../layouts/Layout.astro";
+import SiteNav from "../../components/SiteNav.astro";
+import PageBanner from "../../components/PageBanner.astro";
+import { getSite } from "../../lib/getSite";
+import { getNavIntentPages } from "../../lib/getNavIntentPages";
+import { loadGreaterVictoriaData } from "../../lib/greaterVictoria";
+import { polygonRings, insidePolygon } from "../../lib/intentCounts";
+import { isAgentSite, portalUrl } from "../../lib/portalCanonical";
+
+export const prerender = false;
+/* collections-v1: every published intent page (curated search) for this city, as photo cards grouped by topic.
+   Replaces the old /[city]/searches list, which now redirects here. Counts and from-prices come from live listings. */
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+
+const city = String(Astro.params.city || "nanaimo").toLowerCase().trim();
+const host = Astro.url.hostname.replace(/\.localhost$/, ".bc.realestate").toLowerCase().replace(/^www\./, "");
+const siteRow: any = await getSite(host === "localhost" || host === "127.0.0.1" ? "bc.realestate" : host, city);
+const titleCase = (v: unknown) => String(v || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim();
+const cityLabel = titleCase(city);
+const site: any = siteRow ? { ...siteRow } : { city, site_name: `${cityLabel} Homes`, accent_color: "#2f6f73" };
+const accent = site?.accent_color || "#2f6f73";
+
+const [{ data: rows }, navIntentPages] = await Promise.all([
+  (() => { let q = supabase.from("intent_pages").select("*").eq("city", city); if (siteRow?.id) q = q.eq("site_id", siteRow.id); return q; })(),
+  getNavIntentPages(supabase, city),
+]);
+
+// Live listings for this city. The extra feature columns let ranchers, shops, suites etc. count properly;
+// if any of them is missing, fall back to the basic set so the page still works.
+const BASE = "normalized_type, property_type, normalized_area, area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, has_suite, primary_on_main, year_built, image_url, mls_number";
+const EXTRA = "single_level, has_shop, has_detached_suite, has_garden_suite, has_updated_kitchen, has_heat_pump, has_ac, has_fireplace, parking_spaces, kitchen_count, home_style, three_plus_beds_same_floor";
+let inventory: any[] = [];
+if (city === "greater-victoria") {
+  const gv: any = await loadGreaterVictoriaData();
+  inventory = gv?.listings || [];
+} else {
+  const keys = Array.from(new Set(
+    ["saanich-east", "saanich-west"].includes(city) ? [city, city.replace(/-/g, " "), "saanich"]
+      : city === "comox" ? ["comox", "courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"]
+      : [city, city.replace(/-/g, " ")]
+  ));
+  const fetchInv = (cols: string) => supabase.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").range(0, 9999);
+  let r: any = await fetchInv(`${BASE}, ${EXTRA}`);
+  if (r.error) r = await fetchInv(BASE);
+  inventory = r.data || [];
+}
+
+const norm = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const num = (v: unknown) => Number(v || 0) || 0;
+const typeIs = (l: any, want: string) => {
+  const a = norm(l.normalized_type || l.property_type);
+  if (want === "mobile") return /^(mobile|mobiles|mobile-homes?|manufactured(-homes?)?)$/.test(a);
+  if (want === "house") return ["house", "homes", "houses"].includes(a);
+  if (want === "townhouse") return ["townhouse", "townhouses", "townhome", "townhomes"].includes(a);
+  if (want === "land") return ["land", "lot", "lots"].includes(a);
+  return a === want;
+};
+const has = (list: any[], k: string) => list.some((l) => k in l);
+
+/** The listings an intent page shows (same rules as the page and its cards). */
+function matches(p: any): any[] {
+  let m = [...inventory];
+  const types = String(p.property_type || "").split(",").map(norm).filter(Boolean);
+  if (types.length) m = m.filter((l) => types.some((t) => typeIs(l, t)));
+  if (p.area) m = m.filter((l) => norm(l.normalized_area || l.area) === norm(p.area));
+  const rings = polygonRings(p.polygon_geojson);
+  if (rings.length) m = m.filter((l) => insidePolygon(l, rings));
+  const sig = `${p.slug || ""} ${p.hero_heading || ""} ${p.seo_heading || ""}`;
+  const view = String(p.view_type || "").trim().toLowerCase() || (/ocean\s+view/i.test(sig) ? "ocean" : "");
+  if (view) m = m.filter((l) => { const v = String(l.view_type || "").toLowerCase(); return view === "ocean" ? /\bocean\b/.test(v) : v.includes(view); });
+  const wf = String(p.waterfront_type || "").trim().toLowerCase() || (/lakefront/i.test(sig) ? "lakefront" : "");
+  if (wf) m = m.filter((l) => String(l.waterfront_type || "").trim().toLowerCase() === wf);
+  else if (p.requires_waterfront === true) m = m.filter((l) => ["true", "yes", "y", "1"].includes(String(l.waterfront ?? "").trim().toLowerCase()));
+  if (p.requires_suite === true) m = m.filter((l) => l.has_suite === true);
+  if (p.primary_on_main === true) m = m.filter((l) => l.primary_on_main === true);
+  const flags: [string, string][] = [["requires_single_level", "single_level"], ["requires_shop", "has_shop"], ["requires_detached_suite", "has_detached_suite"], ["requires_garden_suite", "has_garden_suite"], ["requires_updated_kitchen", "has_updated_kitchen"], ["requires_heat_pump", "has_heat_pump"], ["requires_ac", "has_ac"], ["requires_fireplace", "has_fireplace"], ["three_plus_beds_same_floor", "three_plus_beds_same_floor"]];
+  for (const [pk, lk] of flags) if (p[pk] === true && has(m, lk)) m = m.filter((l) => l[lk] === true);
+  if (p.requires_inhome_suite === true) m = m.filter((l) => l.has_suite === true && l.has_detached_suite !== true);
+  if (num(p.min_kitchens) > 1 && has(m, "kitchen_count")) m = m.filter((l) => num(l.kitchen_count) >= num(p.min_kitchens));
+  if (num(p.min_parking) > 0 && has(m, "parking_spaces")) m = m.filter((l) => num(l.parking_spaces) >= num(p.min_parking));
+  if (Array.isArray(p.home_styles) && p.home_styles.length && has(m, "home_style")) m = m.filter((l) => p.home_styles.includes(l.home_style));
+  const lot = (l: any) => num(l.lot_size_sqft) || num(l.lot_size_acres) * 43560;
+  if (num(p.price_min)) m = m.filter((l) => num(l.price) >= num(p.price_min));
+  if (num(p.price_max)) m = m.filter((l) => num(l.price) <= num(p.price_max));
+  if (num(p.beds_min)) m = m.filter((l) => num(l.beds) >= num(p.beds_min));
+  if (num(p.baths_min)) m = m.filter((l) => num(l.baths) >= num(p.baths_min));
+  if (num(p.min_sqft)) m = m.filter((l) => num(l.sqft) >= num(p.min_sqft));
+  if (num(p.min_lot_sqft)) m = m.filter((l) => lot(l) >= num(p.min_lot_sqft));
+  if (num(p.min_year)) m = m.filter((l) => num(l.year_built) >= num(p.min_year));
+  return m;
+}
+
+// Groups, in page order. A collection lands in the first group whose rule fits.
+const GROUPS: { id: string; title: string; blurb: string; test: (p: any, sig: string) => boolean }[] = [
+  { id: "styles", title: "Home styles", blurb: "Ranchers, main-floor living and homes with a particular look.", test: (p, s) => p.requires_single_level === true || p.primary_on_main === true || (Array.isArray(p.home_styles) && p.home_styles.length > 0) || /rancher|level|character|craftsman|style/i.test(s) },
+  { id: "water", title: "Water & views", blurb: "Oceanfront, lakefront and homes that look out over the water.", test: (p, s) => p.requires_waterfront === true || !!p.waterfront_type || !!p.view_type || /ocean|lake|water|view|beach/i.test(s) },
+  { id: "suites", title: "Suites & income", blurb: "Homes with a suite, garden suite or room for family to live together.", test: (p, s) => p.requires_suite === true || p.requires_detached_suite === true || p.requires_inhome_suite === true || p.requires_garden_suite === true || num(p.min_kitchens) > 1 || /suite|income|multi/i.test(s) },
+  { id: "land", title: "Land, acreage & shops", blurb: "Room to spread out: big lots, acreages and homes with a shop.", test: (p, s) => num(p.min_lot_sqft) >= 21780 || p.requires_shop === true || /acre|rural|\bshop|hobby|\bland\b|\blots?\b/i.test(s) },
+  { id: "family", title: "Space for a family", blurb: "More bedrooms, more square feet, and bedrooms on the same floor.", test: (p, s) => num(p.beds_min) >= 3 || num(p.min_sqft) > 0 || p.three_plus_beds_same_floor === true || /family|bedroom/i.test(s) },
+  { id: "newer", title: "Newer homes", blurb: "Recently built homes that need less work.", test: (p, s) => num(p.min_year) > 0 || /\bnew\b|newer|modern/i.test(s) },
+  { id: "price", title: "By price", blurb: "Starter homes to luxury, by budget.", test: (p) => num(p.price_min) > 0 || num(p.price_max) > 0 },
+  { id: "near", title: "Neighbourhood picks", blurb: "Collections that focus on one part of town.", test: (p) => !!p.area || polygonRings(p.polygon_geojson).length > 0 },
+  { id: "types", title: "By home type", blurb: "Every house, condo, townhome and more.", test: () => true },
+];
+
+const cityPrefix = new RegExp(`^${cityLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(?!&|and\\b)`, "i");
+const cleanTitle = (p: any) => {
+  const raw = String(p.card_title || p.nav_label || String(p.hero_heading || "").split("|")[0] || p.seo_heading || titleCase(p.slug)).replace(/\s+/g, " ").trim();
+  const t = raw.replace(cityPrefix, "");
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : raw;
+};
+const fixUrl = (u: unknown) => { const v = String(u || "").trim(); if (!v) return ""; if (/^https?:\/\//.test(v)) return v; if (v.startsWith("/")) return "https://cdn.repliers.io" + v; return "https://cdn.repliers.io/" + v; };
+const sized = (u: string, w: number, h: number) =>
+  !import.meta.env.DEV && /^https:\/\/(cdn\.repliers\.io|[a-z0-9-]+\.supabase\.co)\//.test(u) ? `/.netlify/images?url=${encodeURIComponent(u)}&w=${w}&h=${h}&fit=cover&fm=webp&q=64` : u;
+const money = (n: number) => (n >= 1000000 ? "$" + Number((n * 0.000001).toFixed(n >= 10000000 ? 0 : 2)) + "M" : "$" + Math.round(n * 0.001) + "K");
+const median = (a: number[]) => { const s = a.filter(Boolean).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+
+const usedPhotos = new Set<string>();
+const collections = (rows || [])
+  .filter((p: any) => p.slug && p.is_published !== false && String(p.city || "").toLowerCase() === city)
+  .map((p: any) => {
+    const m = matches(p);
+    const sig = `${p.slug || ""} ${p.hero_heading || ""} ${p.seo_heading || ""} ${p.card_title || ""} ${p.nav_label || ""}`;
+    const prices = m.map((l) => num(l.price)).filter(Boolean);
+    return {
+      p, m, sig,
+      title: cleanTitle(p),
+      href: `/${city}/${String(p.slug).replace(/^\/+/, "")}`,
+      count: m.length,
+      from: prices.length ? Math.min(...prices) : 0,
+      median: median(prices),
+      blurb: String(p.card_blurb || p.meta_description || p.intro_copy || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(),
+      sort: num(p.sort_order) || 999,
+      group: GROUPS.find((g) => g.test(p, sig))!.id,
+      photo: fixUrl(p.card_image_url || p.hero_image_url),
+    };
+  })
+  .sort((a: any, b: any) => a.sort - b.sort || b.count - a.count || a.title.localeCompare(b.title));
+
+// Own photo first; otherwise the first matching listing photo not already used on the page.
+for (const c of collections) if (c.photo) usedPhotos.add(c.photo);
+for (const c of collections) {
+  if (c.photo) continue;
+  const pick = c.m.map((l: any) => fixUrl(l.image_url)).find((u: string) => u && !/placehold/i.test(u) && !usedPhotos.has(u));
+  if (pick) { c.photo = pick; usedPhotos.add(pick); }
+}
+
+const live = collections.filter((c: any) => c.count > 0);
+const empty = collections.filter((c: any) => c.count === 0);
+const featured = [...live].filter((c: any) => c.group !== "types").sort((a: any, b: any) => a.sort - b.sort || b.count - a.count).slice(0, 3);
+const featuredSet = new Set(featured);
+const groups = GROUPS.map((g) => ({ ...g, items: live.filter((c: any) => c.group === g.id && !featuredSet.has(c)) })).filter((g) => g.items.length);
+const totalActive = inventory.length;
+const short = (t: string, n = 120) => (t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : t);
+
+const itemList = {
+  "@context": "https://schema.org",
+  "@type": "ItemList",
+  name: `${cityLabel} home collections`,
+  itemListElement: live.map((c: any, i: number) => ({ "@type": "ListItem", position: i + 1, name: c.title, url: new URL(c.href, Astro.url.origin).href })),
+};
+Astro.response.headers.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+---
+<Layout
+  canonical={isAgentSite(site) ? portalUrl(`/${city}/collections`) : undefined}
+  title={`${cityLabel} Home Collections: Ranchers, Oceanfront, Suites & More`}
+  description={`Browse ${cityLabel} homes for sale by collection: ${live.slice(0, 4).map((c: any) => c.title.toLowerCase()).join(", ")} and more. Updated as listings change.`}
+  accentColor={accent}
+  city={city}
+  site={site}
+>
+  <SiteNav city={city} site={site} areas={[]} types={["house", "condo", "townhouse", "mobile", "land"]} intentPages={navIntentPages} showAreaNav={false} areaListingCounts={{}} />
+
+  <PageBanner
+    kind="house"
+    peekKey="page:collections"
+    accent={site?.accent_color}
+    place={city}
+    site={site}
+    crumbs={[{ label: "Collections" }]}
+    eyebrow={`${cityLabel} collections`}
+    title="Find your kind of home"
+    intro={`Hand-picked searches, from ranchers to oceanfront. Each one updates as homes are listed and sold.`}
+    seed={cityLabel.length + 3}
+    stats={[
+      { value: live.length, label: "Collections", note: "With homes for sale" },
+      { value: totalActive.toLocaleString(), label: "Homes for sale", note: `Across ${cityLabel}` },
+      ...(featured[0] ? [{ value: featured[0].title, label: "Most popular", note: `${featured[0].count} for sale` }] : []),
+    ]}
+  />
+
+  <main class="col">
+    {groups.length > 1 && (
+      <nav class="col-jump" aria-label="Collection groups">
+        {featured.length > 0 && <a href="#popular">Popular</a>}
+        {groups.map((g) => <a href={`#${g.id}`}>{g.title}</a>)}
+      </nav>
+    )}
+
+    {featured.length > 0 && (
+      <section class="col-sec" id="popular">
+        <header class="col-sec__head"><h2>Popular right now</h2></header>
+        <div class="col-feature">
+          {featured.map((c: any, i: number) => (
+            <a class:list={["col-card", "col-card--big", { "col-card--lead": i === 0 }]} href={c.href}>
+              <div class="col-card__img">
+                {c.photo ? <img src={sized(c.photo, i === 0 ? 960 : 640, i === 0 ? 600 : 400)} alt="" loading={i === 0 ? "eager" : "lazy"} decoding="async" width="960" height="600" /> : <div class="col-card__ph" />}
+                <span class="col-card__count">{c.count.toLocaleString()} {c.count === 1 ? "home" : "homes"}</span>
+                <div class="col-card__over">
+                  <strong>{c.title}</strong>
+                  {c.from > 0 && <span>From {money(c.from)}{c.median && c.count > 2 ? ` · typical ${money(c.median)}` : ""}</span>}
+                </div>
+              </div>
+            </a>
+          ))}
+        </div>
+      </section>
+    )}
+
+    {groups.map((g) => (
+      <section class="col-sec" id={g.id}>
+        <header class="col-sec__head">
+          <h2>{g.title}</h2>
+          <p>{g.blurb}</p>
+        </header>
+        <div class="col-grid">
+          {g.items.map((c: any) => (
+            <a class="col-card" href={c.href}>
+              <div class="col-card__img">
+                {c.photo ? <img src={sized(c.photo, 640, 400)} alt="" loading="lazy" decoding="async" width="640" height="400" /> : <div class="col-card__ph" />}
+                <span class="col-card__count">{c.count.toLocaleString()} {c.count === 1 ? "home" : "homes"}</span>
+              </div>
+              <div class="col-card__body">
+                <strong>{c.title}</strong>
+                {c.from > 0 && <span class="col-card__price">From {money(c.from)}{c.median && c.count > 2 ? ` · typical ${money(c.median)}` : ""}</span>}
+                {c.blurb && <p>{short(c.blurb)}</p>}
+                <em>See the homes →</em>
+              </div>
+            </a>
+          ))}
+        </div>
+      </section>
+    ))}
+
+    {empty.length > 0 && (
+      <section class="col-sec col-sec--quiet">
+        <header class="col-sec__head"><h2>Nothing for sale right now</h2><p>These collections are empty at the moment. Save one and you'll hear as soon as a home comes up.</p></header>
+        <ul class="col-quiet">{empty.map((c: any) => <li><a href={c.href}>{c.title}</a></li>)}</ul>
+      </section>
+    )}
+
+    {collections.length === 0 && <p class="col-none">No collections yet. <a href={`/${city}`}>Browse every listing →</a></p>}
+
+    <p class="col-all"><a href={`/${city}#homepage-listings`}>Or browse every {cityLabel} listing →</a></p>
+  </main>
+  <script is:inline type="application/ld+json" set:html={JSON.stringify(itemList)} />
+</Layout>
+
+<style is:global>
+  html body main.col { box-sizing: border-box; max-width: 1240px; margin: 0 auto; padding: 18px 24px 90px; color: #14201c; }
+  html body main.col .col-jump { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 18px; margin: 0 0 8px; scrollbar-width: none; }
+  html body main.col .col-jump::-webkit-scrollbar { display: none; }
+  html body main.col .col-jump a { flex: 0 0 auto; padding: 8px 14px; border: 1px solid #dedad2; border-radius: 999px; background: #fff; color: #14201c; font: 600 .86rem/1 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; text-decoration: none; transition: border-color .15s, background .15s; }
+  html body main.col .col-jump a:hover { border-color: var(--accent, #2f6f73); background: color-mix(in srgb, var(--accent, #2f6f73) 7%, #fff); }
+  html body main.col .col-sec { margin: 38px 0 0; scroll-margin-top: 90px; }
+  html body main.col .col-sec__head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 24px; flex-wrap: wrap; margin: 0 0 16px; padding: 0 0 12px; border-bottom: 1px solid #e6e2da; }
+  html body main.col .col-sec__head h2 { margin: 0; font: 600 clamp(1.45rem, 2.4vw, 1.9rem)/1.1 Fraunces, Georgia, serif; letter-spacing: -.015em; color: #14201c; }
+  html body main.col .col-sec__head p { margin: 0; max-width: 520px; color: #5b6660; font-size: .95rem; }
+
+  html body main.col .col-feature { display: grid; grid-template-columns: 1.5fr 1fr; grid-template-rows: 1fr 1fr; gap: 16px; min-height: 440px; }
+  html body main.col .col-card--lead { grid-row: span 2; }
+  html body main.col .col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 18px; }
+
+  html body main.col .col-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; background: #fff; border: 1px solid #e6e2da; color: inherit; text-decoration: none; transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
+  html body main.col .col-card:hover { transform: translateY(-3px); box-shadow: 0 14px 34px rgba(20, 32, 28, .12); border-color: color-mix(in srgb, var(--accent, #2f6f73) 35%, #e6e2da); }
+  html body main.col .col-card__img { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: #ece8e0; }
+  html body main.col .col-card--big .col-card__img { aspect-ratio: auto; height: 100%; min-height: 210px; }
+  html body main.col .col-card__img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .6s ease; }
+
+  html body main.col .col-card__ph { position: absolute; inset: 0; background: linear-gradient(135deg, color-mix(in srgb, var(--accent, #2f6f73) 30%, #f3f0ea), color-mix(in srgb, var(--accent, #2f6f73) 8%, #f3f0ea)); }
+  html body main.col .col-card__count { position: absolute; top: 12px; left: 12px; z-index: 2; padding: 5px 10px; border-radius: 999px; background: rgba(255, 255, 255, .94); color: #14201c; font: 700 .74rem/1 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; letter-spacing: .02em; box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+  html body main.col .col-card__over { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 60px 20px 18px; background: linear-gradient(to top, rgba(0, 0, 0, .78), rgba(0, 0, 0, .35) 60%, rgba(0, 0, 0, 0)); color: #fff; }
+  html body main.col .col-card__over strong { display: block; font: 600 clamp(1.35rem, 2.2vw, 1.75rem)/1.1 Fraunces, Georgia, serif; letter-spacing: -.01em; }
+  html body main.col .col-card--lead .col-card__over strong { font-size: clamp(1.7rem, 3vw, 2.4rem); }
+  html body main.col .col-card__over span { display: block; margin-top: 8px; font: 600 .86rem/1.2 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; opacity: .92; }
+  html body main.col .col-card__body { display: flex; flex-direction: column; gap: 6px; flex: 1; padding: 16px 18px 18px; }
+  html body main.col .col-card__body strong { font: 600 1.22rem/1.2 Fraunces, Georgia, serif; letter-spacing: -.01em; color: #14201c; }
+  html body main.col .col-card__price { font: 700 .8rem/1.2 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; color: var(--accent, #2f6f73); }
+  html body main.col .col-card__body p { margin: 2px 0 0; color: #5b6660; font-size: .88rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  html body main.col .col-card__body em { margin-top: auto; padding-top: 8px; font: 700 .82rem/1 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; font-style: normal; color: #14201c; }
+  html body main.col .col-card:hover .col-card__body em { color: var(--accent, #2f6f73); }
+
+  html body main.col .col-sec--quiet .col-sec__head h2 { font-size: 1.2rem; }
+  html body main.col .col-quiet { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  html body main.col .col-quiet a { display: inline-block; padding: 7px 12px; border-radius: 8px; background: #f1eee8; color: #3d4844; font-size: .88rem; text-decoration: none; }
+  html body main.col .col-quiet a:hover { background: #e7e3da; }
+  html body main.col .col-all { margin: 44px 0 0; text-align: center; }
+  html body main.col .col-all a, html body main.col .col-none a { color: var(--accent, #2f6f73); font-weight: 700; text-decoration: none; }
+
+  @media (max-width: 900px) {
+    html body main.col { padding: 10px 16px 70px; }
+    html body main.col .col-feature { grid-template-columns: 1fr; grid-template-rows: none; min-height: 0; }
+    html body main.col .col-card--lead { grid-row: auto; }
+    html body main.col .col-card--big .col-card__img { aspect-ratio: 16 / 10; height: auto; }
+  }
+  @media (max-width: 640px) {
+    html body main.col .col-grid { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 80%; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; scroll-padding-left: 16px; scrollbar-width: none; }
+    html body main.col .col-grid::-webkit-scrollbar { display: none; }
+    html body main.col .col-grid .col-card { scroll-snap-align: start; }
+    html body main.col .col-sec__head { flex-direction: column; }
+  }
+  @media (prefers-reduced-motion: reduce) { html body main.col .col-card, html body main.col .col-card__img img { transition: none; } }
+</style>
