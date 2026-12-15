@@ -130,6 +130,7 @@ const CSS = `<style>
 .hero-peek a.hp-go{display:block;width:100%;height:100%;cursor:pointer}
 .hero-peek em{position:absolute;left:6px;bottom:5px;max-width:calc(100% - 12px);font:600 11px/1.25 system-ui,sans-serif;font-style:normal;color:#fff;background:rgba(0,0,0,.55);padding:3px 7px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .hero-peek span:has(small) em{bottom:24px}
+.hero-peek span:not(.is-ready) em,.hero-peek span:not(.is-ready) small,.hero-peek span:not(.is-ready) a.hp-go{visibility:hidden}
 .hero-peek small{position:absolute;right:6px;bottom:5px;font:500 10px/1.2 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px;pointer-events:auto}
 .hero-peek small a{color:#fff;text-decoration:none}
 @media (max-width:1100px){.hero-peek span:nth-child(n+5){display:none}}
@@ -147,7 +148,8 @@ var cdn=/^https:\\/\\/cdn\\.repliers\\.io\\//.test(raw);
 if(!local&&(cdn||/\\.supabase\\.co\\//.test(raw)))return "/.netlify/images?url="+encodeURIComponent(raw)+"&w="+w+"&h="+h+"&fit=cover&fm=webp&q=74";
 if(cdn)return raw+(raw.indexOf("?")>-1?"&":"?")+"class="+(w<=420?"small":"medium");return raw;}
 function load(){if(loaded)return;loaded=true;peek.querySelectorAll("img[data-src]").forEach(function(img){var r=img.parentNode.getBoundingClientRect();if(!r.width)return;
-var w=Math.min(1600,Math.ceil(r.width*dpr/40)*40),h=Math.min(1200,Math.ceil(r.height*dpr/40)*40);img.src=fit(img.getAttribute("data-src"),w,h);});}
+var w=Math.min(1600,Math.ceil(r.width*dpr/40)*40),h=Math.min(1200,Math.ceil(r.height*dpr/40)*40);
+var sp=img.closest("span");img.addEventListener("load",function(){if(img.naturalWidth&&sp)sp.classList.add("is-ready");},{once:true});img.src=fit(img.getAttribute("data-src"),w,h);});}
 function at(t,e){var r=t.getBoundingClientRect();t.style.setProperty("--x",(e.clientX-r.left)+"px");t.style.setProperty("--y",(e.clientY-r.top)+"px");}
 function shut(){if(!open)return;if(last)at(open,last);open.classList.remove("is-open");open=null;}
 hero.addEventListener("pointerenter",function(e){if(e.pointerType!=="touch")load();});
@@ -155,8 +157,13 @@ hero.addEventListener("pointermove",function(e){if(e.pointerType==="touch")retur
 if(e.clientY<r.top||e.clientY>r.bottom||e.clientX<r.left||e.clientX>r.right){shut();return;}
 var vis=tiles.filter(function(t){return getComputedStyle(t).display!=="none";});if(!vis.length)return;
 var t=vis[Math.min(vis.length-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*vis.length)))];if(t===open)return;
-shut();at(t,e);t.classList.add("is-open");open=t;});
+shut();at(t,e);open=t;var im=t.querySelector("img"),go=function(){if(open===t&&im&&im.naturalWidth){t.classList.add("is-ready");t.classList.add("is-open");}};
+if(im&&!(im.complete&&im.naturalWidth)){load();(im.decode?im.decode():Promise.reject()).then(go,function(){im.addEventListener("load",go,{once:true});});}else go();});
 hero.addEventListener("pointerleave",shut);
+/* hero-peek-preload-v1: on mouse devices, fetch the (small, tile-sized) photos quietly a few seconds after the page has loaded,
+   so the first hover is as smooth as the second. Phones never fetch them. */
+if(window.matchMedia&&matchMedia("(hover:hover) and (pointer:fine)").matches){var idle=function(){(window.requestIdleCallback||function(f){setTimeout(f,1)})(function(){if(!loaded){peek.querySelectorAll("img[data-src]").forEach(function(i){i.fetchPriority="low";});load();}});};
+if(document.readyState==="complete")setTimeout(idle,2500);else addEventListener("load",function(){setTimeout(idle,2500);},{once:true});}
 peek.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a.hp-go[data-mls]");if(!a)return;var m=a.getAttribute("data-mls");
 if(typeof window.__lhLoadModal!=="function")return;e.preventDefault();shut();
 window.__lhLoadModal().then(function(){if(typeof window.__openListingById==="function")window.__openListingById(m);else location.href=a.href;});});});})();
