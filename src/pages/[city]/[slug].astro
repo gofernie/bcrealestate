@@ -13065,15 +13065,20 @@ function __rawAddr5(v) {
       storeFastMarkers(payload.markers);
 
       if (!append) {
-        /* Replace the short SSR preview with the homepage API's exact first page. */
-        /* keep-ssr-cards-v1: if the SSR cards are the start of this page (same homes, same order), keep them and add only the rest, so the first photo (the LCP) is not swapped out */
-        const __ssrCards = grid ? [...grid.querySelectorAll("article.card[data-listing-id]")] : [];
+        /* keep-ssr-cards-v2: keep SSR cards up to the first place the API order differs (so the first photo, the LCP, is never swapped), then rebuild the rest in API order, reusing SSR cards where the API has the same home */
+        const __ssrCards = grid ? [...grid.querySelectorAll(":scope > article.card[data-listing-id]")] : [];
         const __apiIds = listings.map((l) => String(l.id || l.mls_number || l.mls || ""));
-        if (__ssrCards.length && __ssrCards.length <= __apiIds.length && __ssrCards.every((el, i) => el.dataset.listingId === __apiIds[i])) {
+        let __k = 0;
+        while (__k < __ssrCards.length && __k < __apiIds.length && __ssrCards[__k].dataset.listingId === __apiIds[__k]) __k++;
+        if (__k > 0) {
           window.__lcpCards = 99;
+          const __keepLast = __ssrCards[__k - 1];
+          const __byId = new Map(__ssrCards.slice(__k).map((el) => [el.dataset.listingId, el]));
+          while (__keepLast.nextSibling) __keepLast.nextSibling.remove();
           const keepFrag = document.createDocumentFragment();
-          listings.slice(__ssrCards.length).forEach((listing) => keepFrag.appendChild(buildShowMoreCard(listing)));
+          listings.slice(__k).forEach((listing, i) => keepFrag.appendChild(__byId.get(__apiIds[__k + i]) || buildShowMoreCard(listing)));
           grid.appendChild(keepFrag);
+          [...grid.querySelectorAll(":scope > article.card[data-sort-index]")].forEach((el, i) => { el.dataset.sortIndex = String(i); });
         } else {
           grid?.replaceChildren(
             ...listings.map((listing) => buildShowMoreCard(listing))

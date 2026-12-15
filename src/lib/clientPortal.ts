@@ -1,13 +1,17 @@
 // client-portal-v1: buyers sign in to an agent's site with an email link (no password) and see their saved homes,
 // saved searches and the shortlists the agent sent them. One account per site + email; nothing is shared between sites.
 import { createClient } from "@supabase/supabase-js";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
 export const sbPortal = () => createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
 export const COOKIE = "lh_client";
 export const NAME_COOKIE = "lh_cn"; // readable by the page script, only used to show "My homes" vs "Sign in" in the nav
 const SESSION_DAYS = 60;
 export const LINK_MINUTES = 30;
+// portal-code-v1: a 6-digit code goes in the sign-in email next to the link; stored only as a keyed hash
+export const citySlug = (v: any) => String(v || "").trim().toLowerCase().replace(/\s+/g, "-");
+export const newCode = () => String(randomInt(0, 1000000)).padStart(6, "0");
+export const hashCode = (siteId: string, email: string, code: string) => createHmac("sha256", secret()).update(`code:${siteId}:${email}:${code}`).digest("hex");
 
 // portal-harden-v1: the portal's own signing secret (PORTAL_SECRET in Netlify and .env). Until it is set, it falls back to the
 // service key so nothing breaks. Changing it signs every client out.
@@ -110,8 +114,11 @@ export async function portalSite(db: any, url: URL) {
   const pv = String(url.searchParams.get("siteDomain") || "").trim().toLowerCase().replace(/^www\./, "");
   let host = pv || url.hostname.toLowerCase().replace(/^www\./, "").replace(/\.localhost$/, ".bc.realestate");
   if (host === "localhost" || host === "127.0.0.1") host = "bc.realestate";
-  const { data } = await db.from("sites").select("*").eq("domain", host).limit(5);
-  return (data || [])[0] || null;
+  const { data } = await db.from("sites").select("*").eq("domain", host).limit(20);
+  const rows: any[] = data || [];
+  /* portal-city-v1: bc.realestate has one site per city, so use the ?city= the nav link passes (else Nanaimo) */
+  if (rows.length > 1) { const c = citySlug(url.searchParams.get("city")); return rows.find((r) => c && (citySlug(r.city) === c || citySlug(r.primary_city) === c)) || rows.find((r) => citySlug(r.city) === "nanaimo") || rows[0]; }
+  return rows[0] || null;
 }
 
 export const siteCities = (site: any) => {
@@ -257,7 +264,7 @@ export async function sendPortalNote(db: any, site: any, email: string, origin: 
   // on the dev server, send the client to the same site on localhost (agent.bc.realestate -> agent.localhost)
   const link = local
     ? (domain.endsWith(".bc.realestate") ? `http://${domain.replace(/\.bc\.realestate$/, ".localhost")}${local[1] || ""}` : `${origin}`) + `/portal/verify?t=${encodeURIComponent(token)}${domain.endsWith(".bc.realestate") ? "" : "&siteDomain=" + encodeURIComponent(domain)}`
-    : `https://${domain}/portal/verify?t=${encodeURIComponent(token)}`;
+    : `https://${domain}/portal/verify?t=${encodeURIComponent(token)}&city=${encodeURIComponent(citySlug(site.city))}`;
   const accent = /^#[0-9a-f]{6}$/i.test(String(site.accent_color || "")) ? site.accent_color : "#14201c";
   const e = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const { Resend } = await import("resend");

@@ -39,13 +39,18 @@ const facts = (h: any) => [h.beds ? `${h.beds} bd` : "", h.baths ? `${h.baths} b
       <section class="cp-signin">
         <p class="cp-eyebrow">Client portal</p>
         <h1>Your homes, all in one place</h1>
-        <p class="cp-lede">Homes you loved, your saved searches and the shortlists {agentFirst || agentName} sends you, on any device. Enter your email and we'll send you a sign-in link. No password needed.</p>
+        <p class="cp-lede">Homes you loved, your saved searches and the shortlists {agentFirst || agentName} sends you, on any device. Enter your email and we'll send you a 6-digit code. No password needed.</p>
         <form class="cp-form" data-signin>
           <input type="email" name="email" required placeholder="you@example.com" autocomplete="email" />
           <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" />
-          <button class="cp-btn">Email me a link</button>
+          <button class="cp-btn">Email me a code</button>
+        </form>
+        <form class="cp-form cp-code" data-code hidden>
+          <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" required />
+          <button class="cp-btn">Sign in</button>
         </form>
         <p class="cp-note" data-signin-note></p>
+        <p class="cp-note cp-alt" data-code-alt hidden><button type="button" class="cp-link" data-code-resend>Send a new code</button> · <button type="button" class="cp-link" data-code-change>Use a different email</button></p>
       </section>
     ) : (
       <>
@@ -187,22 +192,43 @@ const facts = (h: any) => [h.beds ? `${h.beds} bd` : "", h.baths ? `${h.baths} b
   <script is:inline define:vars={{ signedIn: !!me, email: me?.email || "", name: data?.name || "", city, siteId: site.id }}>
     (function () {
       function sid() { try { return localStorage.getItem("intent_session_id") || ""; } catch (e) { return ""; } }
-      function api(body) { return fetch("/api/portal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); }
+      function api(body) { return fetch("/api/portal" + location.search, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); }
       var f = document.querySelector("[data-signin]");
+      /* portal-code-v1: after "Email me a code", ask for the 6 digits right here (the link in the email still works too) */
+      var cf = document.querySelector("[data-code]"), alt = document.querySelector("[data-code-alt]"), codeEmail = "";
+      function showCode(em) {
+        codeEmail = em; f.hidden = true; cf.hidden = false; alt.hidden = false;
+        document.querySelector("[data-signin-note]").textContent = "We emailed a 6-digit code to " + em + ". Enter it here, or tap the link in that email.";
+        try { cf.code.value = ""; cf.code.focus(); } catch (e) {}
+      }
+      if (cf) {
+        cf.addEventListener("submit", function (e) {
+          e.preventDefault(); var note = document.querySelector("[data-signin-note]"), b = cf.querySelector("button");
+          b.disabled = true; note.textContent = "Checking…";
+          api({ action: "verify-code", email: codeEmail, code: cf.code.value, session_id: sid() }).then(function (j) {
+            if (j.ok) { location.reload(); return; }
+            b.disabled = false; note.textContent = j.error || "That didn't work. Try again.";
+          }).catch(function () { b.disabled = false; note.textContent = "Something went wrong. Try again."; });
+        });
+        cf.code.addEventListener("input", function () { var v = cf.code.value.replace(/\D/g, "").slice(0, 6); cf.code.value = v; if (v.length === 6) cf.querySelector("button").click(); });
+        document.querySelector("[data-code-resend]").addEventListener("click", function () { var note = document.querySelector("[data-signin-note]"); note.textContent = "Sending…"; api({ action: "request-link", email: codeEmail, session_id: sid() }).then(function (j) { note.textContent = j.ok ? "New code sent to " + codeEmail + "." : (j.error || "Couldn't send. Try again."); }); });
+        document.querySelector("[data-code-change]").addEventListener("click", function () { f.hidden = false; cf.hidden = true; alt.hidden = true; document.querySelector("[data-signin-note]").textContent = ""; f.email.focus(); });
+      }
       if (f) f.addEventListener("submit", function (e) {
         e.preventDefault(); var note = document.querySelector("[data-signin-note]"), b = f.querySelector("button");
         b.disabled = true; note.textContent = "Sending…";
         api({ action: "request-link", email: f.email.value, website: f.website.value, session_id: sid() }).then(function (j) {
           b.disabled = false;
-          note.textContent = j.ok ? "Check your email for a sign-in link. It works once and expires in 30 minutes." : (j.error || "Something went wrong.");
+          if (!j.ok) { note.textContent = j.error || "Something went wrong."; return; }
+          showCode(f.email.value.trim());
         }).catch(function () { b.disabled = false; note.textContent = "Something went wrong. Try again."; });
       });
       if (!signedIn) return;
       if (sid()) api({ action: "link-session", session_id: sid() }).catch(function () {});
       var so = document.querySelector("[data-signout]");
-      if (so) so.addEventListener("click", function () { api({ action: "sign-out" }).then(function () { location.href = "/portal"; }); });
+      if (so) so.addEventListener("click", function () { api({ action: "sign-out" }).then(function () { location.href = "/portal" + location.search; }); });
       var soa = document.querySelector("[data-signout-all]");
-      if (soa) soa.addEventListener("click", function () { if (!confirm("Sign out on every phone and computer?")) return; api({ action: "sign-out-all" }).then(function () { location.href = "/portal"; }); });
+      if (soa) soa.addEventListener("click", function () { if (!confirm("Sign out on every phone and computer?")) return; api({ action: "sign-out-all" }).then(function () { location.href = "/portal" + location.search; }); });
       document.querySelectorAll("[data-search]").forEach(function (row) {
         var id = row.getAttribute("data-search"), sel = row.querySelector("[data-op]"), del = row.querySelector("[data-delete]"), info = row.querySelector("small");
         sel.addEventListener("change", function () {
@@ -243,6 +269,8 @@ const facts = (h: any) => [h.beds ? `${h.beds} bd` : "", h.baths ? `${h.baths} b
     .cp-form { display: flex; gap: 10px; max-width: 480px; margin: 0 auto; }
     .cp-form input, .cp-msg textarea, .cp-msg input, .cp-row select { font: inherit; padding: 12px 14px; border: 1px solid #d9d6cf; border-radius: 10px; background: #fff; }
     .cp-form input { flex: 1; min-width: 0; }
+    .cp-form[hidden], .cp-alt[hidden] { display: none !important; }
+    .cp-code input { letter-spacing: .35em; font-size: 1.25rem; text-align: center; }
     .cp-btn { display: inline-block; border: 0; border-radius: 999px; padding: 12px 20px; font: 700 .95rem "DM Sans", sans-serif; background: var(--accent, #14201c); color: #fff; text-decoration: none; cursor: pointer; white-space: nowrap; }
     .cp-btn.ghost { background: #fff; color: var(--accent, #14201c); border: 1.5px solid currentColor; }
     .cp-btn.sm { padding: 7px 13px; font-size: .85rem; }
