@@ -231,7 +231,7 @@ const mainHandler = defineMiddleware(async (context, next) => {
     } catch {}
     // cdn-cache-v1: public HTML is the same for every visitor, so let Netlify's CDN serve it
     try {
-      const perVisitor = /^\/(api|login|logout|shortlists|listings|reset-password|buyers|account|unsubscribe|press)(\/|$)/.test(pathname);
+      const perVisitor = /^\/(api|login|logout|shortlists|listings|reset-password|buyers|account|unsubscribe|press|portal)(\/|$)/.test(pathname); /* client-portal-v1: never cache the buyer portal */
       const type = response.headers.get("content-type") || "";
       if (context.request.method === "GET" && !perVisitor && response.status === 200 && type.includes("text/html") && !response.headers.has("set-cookie")) { /* cdn-cache-v2: tag pages that set their own cache headers too, so admin purges reach them */
         /* browser-cache-v1: browsers reuse a public page for 1 min, then show it instantly for up to 5 more while fetching a fresh copy in the background (admin pages excluded) */

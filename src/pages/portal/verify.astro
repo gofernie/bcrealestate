@@ -1,0 +1,60 @@
+---
+// client-portal-v1: the link in the sign-in email lands here. The link is only used up when the buyer presses the button,
+// because some email programs open links on their own to scan them, which would otherwise spend the link.
+import Layout from "../../layouts/Layout.astro";
+import { sbPortal, portalSite, hashToken, setSessionCookies } from "../../lib/clientPortal";
+export const prerender = false;
+
+Astro.response.headers.set("Cache-Control", "private, no-store");
+const db = sbPortal();
+const site = await portalSite(db, Astro.url);
+const city = String(site?.city || "nanaimo").toLowerCase().replace(/\s+/g, "-");
+const t = String(Astro.url.searchParams.get("t") || (Astro.request.method === "POST" ? (await Astro.request.formData()).get("t") : "") || "");
+
+let err = "";
+let row: any = null;
+if (!site || !t) err = "This sign-in link isn't valid.";
+else {
+  const { data } = await db.from("client_login_tokens").select("*").eq("token_hash", hashToken(t)).maybeSingle();
+  row = data;
+  if (!row || row.site_id !== site.id) err = "This sign-in link isn't valid.";
+  else if (row.used_at) err = "This link has already been used.";
+  else if (new Date(row.expires_at).getTime() < Date.now()) err = "This link has expired.";
+}
+
+if (!err && Astro.request.method === "POST") {
+  const { data: used } = await db.from("client_login_tokens").update({ used_at: new Date().toISOString() }).eq("token_hash", row.token_hash).is("used_at", null).select("token_hash");
+  if (!used?.length) err = "This link has already been used.";
+  else {
+    if (row.session_id) await db.from("client_sessions").upsert({ site_id: site.id, email: row.email, session_id: row.session_id }, { onConflict: "site_id,email,session_id" });
+    const { data: lead } = await db.from("intent_leads").select("name").eq("site_id", site.id).ilike("email", row.email).neq("name", "").limit(1);
+    const first = String(lead?.[0]?.name || "").trim().split(/\s+/)[0] || String(row.email).split("@")[0];
+    setSessionCookies(Astro.cookies, Astro.url, site.id, row.email, first);
+    const sd = Astro.url.searchParams.get("siteDomain");
+    return Astro.redirect("/portal" + (sd ? "?siteDomain=" + encodeURIComponent(sd) : ""));
+  }
+}
+---
+<Layout title="Sign in" city={city} site={site} robots="noindex, nofollow">
+  <main class="pv">
+    {err ? (
+      <>
+        <h1>{err}</h1>
+        <p>Sign-in links work once and expire after 30 minutes. You can ask for a new one.</p>
+        <a class="pv-btn" href="/portal">Get a new link</a>
+      </>
+    ) : (
+      <>
+        <h1>Welcome back</h1>
+        <p>Signing in as <strong>{row?.email}</strong>.</p>
+        <form method="POST"><input type="hidden" name="t" value={t} /><button class="pv-btn">Continue to my homes</button></form>
+      </>
+    )}
+  </main>
+  <style>
+    .pv { max-width: 520px; margin: 80px auto; padding: 0 22px; text-align: center; font-family: "DM Sans", system-ui, sans-serif; }
+    .pv h1 { font-size: 1.9rem; margin: 0 0 10px; }
+    .pv p { color: #5b6660; margin: 0 0 22px; }
+    .pv-btn { display: inline-block; border: 0; border-radius: 999px; padding: 13px 22px; font: 700 1rem "DM Sans", system-ui, sans-serif; background: var(--accent, #14201c); color: #fff; text-decoration: none; cursor: pointer; }
+  </style>
+</Layout>

@@ -71,7 +71,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
     if (b.action === "clear") {
       const kind = String(b.kind || "");
       if (!CHECKLISTS[kind]) return json({ ok: false, error: "Bad checklist" }, 400);
-      const { error } = await sb.from("crm_checklist").delete().eq("site_id", siteId).eq("person_key", key).eq("kind", kind);
+      /* checklist-clear-v2: the page sends the step ids it shows (steps can sit under the contact's email or phone key) */
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).filter((v: string) => UUID.test(v)).slice(0, 200);
+      const { error } = ids.length
+        ? await sb.from("crm_checklist").delete().eq("site_id", siteId).eq("kind", kind).in("id", ids)
+        : await sb.from("crm_checklist").delete().eq("site_id", siteId).eq("person_key", key).eq("kind", kind);
       if (error) throw error;
       return json({ ok: true });
     }

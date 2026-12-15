@@ -1,0 +1,142 @@
+---
+// client-portal-v2: the site's trusted pros (lawyers, inspectors, lenders, trades). Every signed-in client sees this list
+// in their portal; the agent can also hand-pick one into a single client's portal from the CRM person page.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { sbPortal } from "../../lib/clientPortal";
+export const prerender = false;
+
+const db = sbPortal();
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+const allowed = await allowedSiteIds(db, me);
+const CATS = ["Lawyer / notary", "Home inspector", "Mortgage broker", "Insurance", "Movers", "Painter", "Electrician", "Plumber", "Contractor", "Roofer", "Landscaper", "Cleaner", "Appraiser", "Strata manager", "Septic / well", "Handyman"];
+const clip = (v: any, n: number) => String(v ?? "").trim().slice(0, n) || null;
+
+let siteId = String(Astro.url.searchParams.get("site_id") || "");
+let msg = String(Astro.url.searchParams.get("msg") || "");
+const editId = String(Astro.url.searchParams.get("edit") || "");
+
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  siteId = String(fd.get("site_id") || "");
+  if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/pros?msg=" + encodeURIComponent("You can only edit your own site"));
+  const action = String(fd.get("_action") || "save"), id = String(fd.get("id") || "");
+  if (action === "delete" && id) {
+    await db.from("trusted_pros").delete().eq("id", id).eq("site_id", siteId);
+    msg = "Removed.";
+  } else {
+    const row: any = {
+      site_id: siteId, category: clip(fd.get("category"), 60), name: clip(fd.get("name"), 120), company: clip(fd.get("company"), 120),
+      phone: clip(fd.get("phone"), 40), email: clip(fd.get("email"), 160), url: clip(fd.get("url"), 300), note: clip(fd.get("note"), 500),
+    };
+    if (row.url && !/^https?:\/\//i.test(row.url)) row.url = "https://" + row.url;
+    if (!row.category || !row.name) msg = "Add a category and a name.";
+    else {
+      const { error } = id ? await db.from("trusted_pros").update(row).eq("id", id).eq("site_id", siteId) : await db.from("trusted_pros").insert(row);
+      msg = error ? (/trusted_pros/.test(error.message) ? "Run the client portal migration first." : "Save failed: " + error.message) : id ? "Saved." : `Added ${row.name}.`;
+    }
+  }
+  return Astro.redirect(`/admin/pros?site_id=${encodeURIComponent(siteId)}&msg=${encodeURIComponent(msg)}`);
+}
+
+let sq = db.from("sites").select("id,site_name,domain,city").order("site_name");
+if (allowed) sq = sq.in("id", allowed);
+const { data: sites } = await sq;
+if (!siteId && (sites || []).length === 1) siteId = sites![0].id;
+const site = (sites || []).find((s: any) => s.id === siteId) || null;
+const { data: pros, error: tableErr } = site ? await db.from("trusted_pros").select("*").eq("site_id", site.id).order("category").order("name") : { data: [], error: null };
+const cats = [...new Set((pros || []).map((p: any) => p.category))];
+const editing = (pros || []).find((p: any) => p.id === editId) || null;
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Trusted pros · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style is:global>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 1100px; margin: 0 auto; padding: 28px 24px 70px; }
+      h1 { font-family: "Instrument Serif", serif; font-weight: 400; font-size: 2.4rem; margin: 0 0 4px; }
+      h2 { font-size: 1.05rem; margin: 0 0 12px; }
+      h3 { font-size: .74rem; letter-spacing: .1em; text-transform: uppercase; color: #7a837e; margin: 18px 0 8px; }
+      .sub { color: #5b6660; margin: 0 0 20px; max-width: 760px; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; margin: 0 0 18px; }
+      .card { background: #fff; border: 1px solid #e6e3dc; border-radius: 14px; padding: 20px 22px; margin: 0 0 18px; }
+      label { display: block; font-weight: 600; font-size: .85rem; margin: 0 0 5px; }
+      input, select, textarea { width: 100%; font: inherit; padding: 9px 11px; border: 1px solid #d9d6cf; border-radius: 10px; background: #fff; }
+      .g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0 0 12px; }
+      .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .92rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; text-decoration: none; display: inline-block; }
+      .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; }
+      .pro { display: flex; justify-content: space-between; gap: 14px; align-items: center; border-top: 1px solid #efece5; padding: 10px 0; }
+      .pro small { color: #6b7470; display: block; }
+      .pro .ac { display: flex; gap: 8px; align-items: center; }
+      .pro .ac a { color: #2f6f73; font-size: .88rem; }
+      .pro .ac button { border: 1px solid #e6c2bd; background: #fff; color: #b42318; border-radius: 8px; padding: 4px 9px; cursor: pointer; font: inherit; font-size: .85rem; }
+      @media (max-width: 800px) { .g { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="buyers" siteId={siteId} />
+      <main class="main">
+        <h1>Trusted pros</h1>
+        <p class="sub">The people you recommend: lawyers, inspectors, lenders, movers and trades. Every client signed in to your portal sees this list. You can also send one to a single client from their contact page (Client portal → Recommendation).</p>
+        {msg && <div class="msg">{msg}</div>}
+        {tableErr && <div class="msg">Run the client portal migration (<code>20261215030000_client_portal_items.sql</code>) in Supabase first.</div>}
+
+        {(sites || []).length > 1 && (
+          <form method="GET" class="card">
+            <label>Site</label>
+            <select name="site_id" onchange="this.form.submit()">
+              <option value="">Choose a site…</option>
+              {(sites || []).map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain})</option>)}
+            </select>
+          </form>
+        )}
+
+        {site && (
+          <form method="POST" class="card">
+            <h2>{editing ? `Edit ${editing.name}` : "Add a pro"}</h2>
+            <input type="hidden" name="site_id" value={site.id} />
+            {editing && <input type="hidden" name="id" value={editing.id} />}
+            <div class="g">
+              <div><label>Category</label><input name="category" list="cats" required value={editing?.category || ""} placeholder="e.g. Home inspector" /><datalist id="cats">{[...new Set([...cats, ...CATS])].map((c) => <option value={c} />)}</datalist></div>
+              <div><label>Name</label><input name="name" required value={editing?.name || ""} /></div>
+              <div><label>Company</label><input name="company" value={editing?.company || ""} /></div>
+              <div><label>Phone</label><input name="phone" type="tel" value={editing?.phone || ""} /></div>
+              <div><label>Email</label><input name="email" type="email" value={editing?.email || ""} /></div>
+              <div><label>Website</label><input name="url" value={editing?.url || ""} /></div>
+            </div>
+            <label>Your note <span style="font-weight:400;color:#7a837e;">(one line clients see, e.g. "Thorough, explains everything, books up 2 weeks out")</span></label>
+            <textarea name="note" rows="2">{editing?.note || ""}</textarea>
+            <div style="margin-top:12px;display:flex;gap:10px;"><button class="btn">{editing ? "Save" : "Add"}</button>{editing && <a class="btn ghost" href={`/admin/pros?site_id=${encodeURIComponent(site.id)}`}>Cancel</a>}</div>
+          </form>
+        )}
+
+        {site && (
+          <div class="card">
+            <h2>Your list <span style="font-weight:400;color:#7a837e;">· {(pros || []).length}</span></h2>
+            {!(pros || []).length && <p class="sub" style="margin:0;">No one yet. Add the people you send clients to.</p>}
+            {cats.map((c) => (
+              <>
+                <h3>{c}</h3>
+                {(pros || []).filter((p: any) => p.category === c).map((p: any) => (
+                  <div class="pro">
+                    <div><strong>{p.name}</strong>{p.company && <> · {p.company}</>}<small>{[p.phone, p.email, p.url].filter(Boolean).join(" · ")}</small>{p.note && <small style="color:#3f4844;">{p.note}</small>}</div>
+                    <div class="ac">
+                      <a href={`/admin/pros?site_id=${encodeURIComponent(site.id)}&edit=${p.id}`}>Edit</a>
+                      <form method="POST" onsubmit="return confirm('Remove from your list?')"><input type="hidden" name="site_id" value={site.id} /><input type="hidden" name="id" value={p.id} /><input type="hidden" name="_action" value="delete" /><button>Remove</button></form>
+                    </div>
+                  </div>
+                ))}
+              </>
+            ))}
+          </div>
+        )}
+      </main>
+    </div>
+  </body>
+</html>

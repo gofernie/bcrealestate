@@ -1,0 +1,252 @@
+---
+// client-portal-v2: CRM person page panel - what this client sees under "From <agent>" in their portal, and forms to add more.
+import { sbPortal, normEmail, isEmail, loadPortalItems, loadPros, prettyName } from "../../lib/clientPortal";
+interface Props { siteId: string; person: any }
+const { siteId, person } = Astro.props;
+const email = normEmail((person?.emails || [])[0] || "");
+const ok = isEmail(email);
+const db = sbPortal();
+let items: any[] = [], pros: any[] = [], setupMissing = false;
+if (ok) {
+  try {
+    const [it, pr] = await Promise.all([loadPortalItems(db, siteId, email), loadPros(db, siteId)]);
+    items = it; pros = pr;
+  } catch { setupMissing = true; }
+  const { error } = await db.from("portal_items").select("id, shared_at", { head: true, count: "exact" }).eq("site_id", siteId).limit(1);
+  if (error) setupMissing = true;
+}
+const first = String(person?.name || "").trim().split(/\s+/)[0] || "";
+const when = (d: any) => { try { return new Date(d).toLocaleDateString("en-CA", { month: "short", day: "numeric" }); } catch { return ""; } };
+const kb = (n: number) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+const proCats = [...new Set(pros.map((p: any) => p.category))];
+const drafts = items.filter((i: any) => !i.shared_at);
+const sharedItems = items.filter((i: any) => i.shared_at);
+const label = (i: any) => i.kind === "rec" ? `${i.title ? i.title + ": " : ""}${i.pro?.name || i.rec_name || ""}` : prettyName(i.title || i.file_name);
+---
+<section class="crm-card tasks pp" id="portal-panel" data-site={siteId} data-email={email} data-first={first}>
+  <h2 style="display:flex;justify-content:space-between;align-items:center;gap:10px;">Client portal <a href={`/admin/pros?site_id=${encodeURIComponent(siteId)}`} style="font-size:.78rem;font-weight:700;color:#1f6b60;text-decoration:none;">Trusted pros →</a></h2>
+  {!ok ? (
+    <p class="pp-empty">Add an email for {first || "this client"} to share files, photos and recommendations in their portal.</p>
+  ) : setupMissing ? (
+    <p class="pp-empty">Run the client portal migrations in Supabase (<code>20261215030000_client_portal_items.sql</code>, then <code>20261215040000_portal_drafts.sql</code>) to turn this on.</p>
+  ) : (
+    <>
+      <p class="pp-sub">Upload or add things first. They wait here as drafts until you tick the ones to share. Shared items show in {first || "their"}'s portal (they sign in at <b>/portal</b> with {email}).</p>
+
+      {drafts.length > 0 && (
+        <div class="pp-drafts" data-drafts>
+          <div class="pp-dh"><strong>Ready to share</strong><label><input type="checkbox" data-all checked /> All</label></div>
+          {drafts.map((i: any) => (
+            <div class="pp-it" data-id={i.id}>
+              <input type="checkbox" class="pp-pick" value={i.id} checked />
+              <div class="pp-th">{i.kind === "photo" && i.url ? <img src={i.url} alt="" loading="lazy" /> : <span>{i.kind === "rec" ? "★" : "📄"}</span>}</div>
+              <div class="pp-tx"><strong>{label(i)}</strong><small>{[i.address, i.kind !== "rec" && i.size_bytes ? kb(i.size_bytes) : "", "draft"].filter(Boolean).join(" · ")}</small>{i.note && <small class="pp-note">{i.note}</small>}</div>
+              <div class="pp-ac">{i.url && <a href={i.url} target="_blank" rel="noopener">open</a>}<button type="button" data-del title="Delete">✕</button></div>
+            </div>
+          ))}
+          <textarea rows="2" data-send-note placeholder={`Message to ${first || "them"} for the email (optional), e.g. Here are the docs for 123 Main St`} maxlength="1000"></textarea>
+          <div class="pp-foot">
+            <label class="pp-chk"><input type="checkbox" data-notify checked /> Email {first || "them"} to let them know</label>
+            <button type="button" class="pp-go" data-share-btn>Share selected</button>
+          </div>
+        </div>
+      )}
+
+      {sharedItems.length > 0 && (
+        <div class="pp-list">
+          <div class="pp-dh" style="padding:10px 18px 4px;"><strong>Shared with {first || "them"}</strong></div>
+          {sharedItems.map((i: any) => (
+            <div class="pp-it" data-id={i.id}>
+              <div class="pp-th">{i.kind === "photo" && i.url ? <img src={i.url} alt="" loading="lazy" /> : <span>{i.kind === "rec" ? "★" : "📄"}</span>}</div>
+              <div class="pp-tx">
+                <strong>{label(i)}</strong>
+                <small>{[i.address, i.kind !== "rec" && i.size_bytes ? kb(i.size_bytes) : "", "shared " + when(i.shared_at), i.emailed_at ? "emailed" : ""].filter(Boolean).join(" · ")}</small>
+                {i.note && <small class="pp-note">{i.note}</small>}
+              </div>
+              <div class="pp-ac">{i.url && <a href={i.url} target="_blank" rel="noopener">open</a>}<button type="button" data-del title="Remove from portal">✕</button></div>
+            </div>
+          ))}
+        </div>
+      )}
+      {!items.length && <p class="pp-empty">Nothing here yet.</p>}
+
+      <div class="pp-actions" data-actions>
+        <button type="button" class="pp-act" data-open="files"><b>＋</b> Share files or photos</button>
+        <button type="button" class="pp-act" data-open="rec"><b>＋</b> Recommend someone</button>
+      </div>
+
+      <form class="pp-form" data-form="files" hidden>
+        <label class="pp-drop" data-drop>
+          <input type="file" name="files" multiple accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.txt" />
+          <strong>Drop files here or click to choose</strong>
+          <span>Floor plans, PDFs, showing photos…</span>
+        </label>
+        <ul class="pp-picked" data-picked></ul>
+        <input type="text" name="address" placeholder="Which home is this about? (optional)" maxlength="200" />
+        <textarea name="note" rows="2" placeholder={`Message to ${first || "them"} (optional), e.g. Here's the crack we noticed by the back door`} maxlength="1000"></textarea>
+        <div class="pp-foot">
+          <span class="pp-hint">Saved as a draft. Nothing goes to {first || "them"} until you share it.</span>
+          <span class="pp-btns"><button type="button" class="pp-cancel" data-cancel>Cancel</button><button class="pp-go" type="submit">Upload</button></span>
+        </div>
+      </form>
+
+      <form class="pp-form" data-form="rec" hidden>
+        {pros.length > 0 && (
+          <select name="pro_id" data-pick>
+            <option value="">Pick from your trusted pros…</option>
+            {proCats.map((c) => <optgroup label={c}>{pros.filter((p: any) => p.category === c).map((p: any) => <option value={p.id}>{p.name}{p.company ? ` · ${p.company}` : ""}</option>)}</optgroup>)}
+            <option value="" data-new>Someone not on my list…</option>
+          </select>
+        )}
+        <div class="pp-new" data-new-fields hidden={pros.length > 0}>
+          <input type="text" name="title" placeholder="What for? e.g. Painter" maxlength="160" />
+          <input type="text" name="rec_name" placeholder="Name or company" maxlength="120" />
+          <input type="tel" name="rec_phone" placeholder="Phone" maxlength="40" />
+          <input type="email" name="rec_email" placeholder="Email or website" maxlength="160" />
+        </div>
+        <textarea name="note" rows="2" placeholder={`Message to ${first || "them"} (optional), e.g. Ask for Dave and tell him I sent you`} maxlength="1000"></textarea>
+        <div class="pp-foot">
+          <span class="pp-hint">Saved as a draft. Nothing goes to {first || "them"} until you share it.</span>
+          <span class="pp-btns"><button type="button" class="pp-cancel" data-cancel>Cancel</button><button class="pp-go" type="submit">Add</button></span>
+        </div>
+      </form>
+      <p class="pp-msg" data-msg></p>
+    </>
+  )}
+</section>
+<style is:inline>
+  #portal-panel .pp-sub, #portal-panel .pp-empty { padding: 0 18px; color: #6f6a61; font-size: .88rem; margin: 0 0 12px; }
+  #portal-panel .pp-list { border-top: 1px solid #f0ebe2; }
+  #portal-panel .pp-it { display: flex; gap: 12px; align-items: center; padding: 10px 18px; border-bottom: 1px solid #f0ebe2; }
+  #portal-panel .pp-th { width: 54px; height: 42px; border-radius: 6px; overflow: hidden; background: #f4f1ea; display: grid; place-items: center; flex: none; }
+  #portal-panel .pp-th img { width: 100%; height: 100%; object-fit: cover; }
+  #portal-panel .pp-tx { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: .9rem; }
+  #portal-panel .pp-tx strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #portal-panel .pp-tx small { color: #8a8378; }
+  #portal-panel .pp-note { color: #4d4840 !important; }
+  #portal-panel .pp-ac { display: flex; gap: 8px; align-items: center; font-size: .82rem; }
+  #portal-panel .pp-ac a { color: #1f6b60; }
+  #portal-panel .pp-ac button { border: 1px solid #e6dfd3; background: #fff; border-radius: 6px; cursor: pointer; padding: 2px 7px; }
+  #portal-panel [hidden] { display: none !important; }
+  #portal-panel .pp-actions { display: flex; gap: 10px; flex-wrap: wrap; padding: 14px 18px 4px; }
+  #portal-panel .pp-act { flex: 1; min-width: 180px; border: 1.5px dashed #cfc6b6; background: #fbfaf7; border-radius: 10px; padding: 12px 14px; font: 700 .9rem inherit; color: #1f6b60; cursor: pointer; text-align: left; }
+  #portal-panel .pp-act:hover { border-color: #1f6b60; background: #f3f8f6; }
+  #portal-panel .pp-act b { font-size: 1.05rem; margin-right: 4px; }
+  #portal-panel .pp-form { display: grid; gap: 8px; margin: 12px 18px 4px; padding: 14px; border: 1px solid #e6dfd3; border-radius: 12px; background: #fdfcfa; }
+  #portal-panel .pp-form input[type=text], #portal-panel .pp-form input[type=tel], #portal-panel .pp-form input[type=email], #portal-panel .pp-form textarea, #portal-panel .pp-form select { width: 100%; font: inherit; font-size: .9rem; padding: 9px 11px; border: 1px solid #e0d9cc; border-radius: 8px; background: #fff; box-sizing: border-box; }
+  #portal-panel .pp-new { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #portal-panel .pp-drop { display: grid; gap: 2px; border: 2px dashed #d6cfc2; border-radius: 10px; padding: 18px; text-align: center; color: #6f6a61; cursor: pointer; font-size: .88rem; background: #fff; }
+  #portal-panel .pp-drop strong { color: #1f2a26; font-size: .95rem; }
+  #portal-panel .pp-drop.over { border-color: #1f6b60; background: #f3f8f6; }
+  #portal-panel .pp-drop input { display: none; }
+  #portal-panel .pp-picked { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .85rem; color: #4d4840; }
+  #portal-panel .pp-picked li { display: flex; justify-content: space-between; gap: 8px; background: #fff; border: 1px solid #eee8dd; border-radius: 6px; padding: 5px 9px; }
+  #portal-panel .pp-picked li small { color: #8a8378; }
+  #portal-panel .pp-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+  #portal-panel .pp-chk { font-size: .86rem; color: #4d4840; display: flex; gap: 6px; align-items: center; }
+  #portal-panel .pp-btns { display: flex; gap: 8px; }
+  #portal-panel .pp-hint { font-size: .8rem; color: #8a8378; flex: 1; min-width: 200px; }
+  #portal-panel .pp-drafts { display: grid; gap: 8px; margin: 4px 18px 6px; padding: 10px 12px 12px; border-radius: 12px; background: #fff7e8; border: 1px solid #f0d9a8; }
+  #portal-panel .pp-drafts .pp-it { padding: 8px 4px; border-bottom: 1px solid #f3e4c4; }
+  #portal-panel .pp-drafts textarea { width: 100%; font: inherit; font-size: .9rem; padding: 8px 10px; border: 1px solid #e8d7b4; border-radius: 8px; box-sizing: border-box; background: #fff; }
+  #portal-panel .pp-dh { display: flex; justify-content: space-between; align-items: center; font-size: .82rem; text-transform: uppercase; letter-spacing: .08em; color: #6f6a61; }
+  #portal-panel .pp-dh label { text-transform: none; letter-spacing: 0; display: flex; gap: 5px; align-items: center; }
+  #portal-panel .pp-pick { width: 18px; height: 18px; flex: none; }
+  #portal-panel .pp-send { display: grid; gap: 8px; margin: 12px 18px 0; padding: 12px 14px; border-radius: 12px; background: #fff7e8; border: 1px solid #f0d9a8; }
+  #portal-panel .pp-send strong { display: block; font-size: .92rem; }
+  #portal-panel .pp-send small { color: #6f6a61; font-size: .82rem; }
+  #portal-panel .pp-send textarea { width: 100%; font: inherit; font-size: .9rem; padding: 8px 10px; border: 1px solid #e8d7b4; border-radius: 8px; box-sizing: border-box; }
+  #portal-panel .pp-send .pp-go { justify-self: start; }
+  #portal-panel .pp-go { border: 0; border-radius: 999px; padding: 9px 20px; font: 700 .9rem inherit; background: #1f6b60; color: #fff; cursor: pointer; }
+  #portal-panel .pp-go:disabled { opacity: .6; }
+  #portal-panel .pp-cancel { border: 0; background: none; color: #6f6a61; font: 600 .88rem inherit; cursor: pointer; }
+  #portal-panel .pp-msg { padding: 4px 18px 14px; margin: 0; font-size: .86rem; color: #1f6b60; min-height: 1.2em; }
+</style>
+<script is:inline>
+  (function () {
+    var pn = document.getElementById("portal-panel"); if (!pn || !pn.dataset.email) return;
+    var site = pn.dataset.site, email = pn.dataset.email, first = pn.dataset.first, msg = pn.querySelector("[data-msg]");
+    function call(fd) { fd.set("site_id", site); fd.set("email", email); fd.set("client_first", first); return fetch("/api/admin/portal-items", { method: "POST", body: fd }).then(function (r) { return r.json(); }); }
+    var actions = pn.querySelector("[data-actions]");
+    function show(which) {
+      pn.querySelectorAll("[data-form]").forEach(function (f) { f.hidden = f.dataset.form !== which; });
+      actions.hidden = !!which; msg.textContent = "";
+      var f = which && pn.querySelector('[data-form="' + which + '"]'); if (f) { var i = f.querySelector("select, input[type=text]"); if (which === "rec" && i) i.focus(); }
+    }
+    pn.querySelectorAll("[data-open]").forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.open); }); });
+    pn.querySelectorAll("[data-cancel]").forEach(function (b) { b.addEventListener("click", function () { var f = b.closest("form"); f.reset(); list([]); show(""); }); });
+    var ff = pn.querySelector('[data-form="files"]'), drop = pn.querySelector("[data-drop]"), picked = pn.querySelector("[data-picked]"), chosen = [];
+    function size(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+    function list(fs) { chosen = fs; picked.innerHTML = fs.map(function (f) { return "<li><span>" + f.name.replace(/[<>&]/g, "") + "</span><small>" + size(f.size) + "</small></li>"; }).join(""); }
+    if (ff) {
+      ff.files.addEventListener("change", function () { list(Array.from(ff.files.files || [])); });
+      ["dragenter", "dragover"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+      ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+      drop.addEventListener("drop", function (e) { list(Array.from((e.dataTransfer && e.dataTransfer.files) || [])); });
+    }
+    async function shrink(f) { // photos: right way up, max 2400px, jpeg - keeps uploads quick
+      if (!/^image\//.test(f.type) || /svg|gif/.test(f.type)) return f;
+      try {
+        var bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+        var s = Math.min(1, 2400 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+        c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+        var blob = await new Promise(function (r) { c.toBlob(r, "image/jpeg", 0.85); });
+        return blob ? new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }) : f;
+      } catch (e) { return f; }
+    }
+    if (ff) ff.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var picks = chosen.slice(); if (!picks.length) { msg.textContent = "Choose at least one file."; return; }
+      var btn = ff.querySelector("button[type=submit]"); btn.disabled = true; msg.textContent = "Preparing…";
+      try {
+        var files = []; for (var i = 0; i < picks.length; i++) files.push(await shrink(picks[i]));
+        var fd = new FormData(); fd.set("action", "upload-urls"); fd.set("files", JSON.stringify(files.map(function (f) { return { name: f.name, size: f.size }; })));
+        var j = await call(fd); if (!j.ok) throw new Error(j.error);
+        for (var k = 0; k < files.length; k++) {
+          msg.textContent = "Uploading " + (k + 1) + " of " + files.length + "…";
+          var r = await fetch(j.uploads[k].url, { method: "PUT", headers: { "content-type": files[k].type || "application/octet-stream", "x-upsert": "false" }, body: files[k] });
+          if (!r.ok) throw new Error("Upload failed (" + r.status + ")");
+        }
+        var reg = new FormData(ff); reg.delete("files"); reg.set("action", "register");
+        reg.set("files", JSON.stringify(files.map(function (f, n) { return { path: j.uploads[n].path, name: f.name, mime: f.type, size: f.size }; })));
+        var done = await call(reg); if (!done.ok) throw new Error(done.error);
+        msg.textContent = "Saved as a draft. Add more, then tick and share.";
+        setTimeout(function () { location.reload(); }, 700);
+      } catch (err) { msg.textContent = String(err.message || err); btn.disabled = false; }
+    });
+    var rf = pn.querySelector('[data-form="rec"]');
+    if (rf) {
+      var pick = rf.querySelector("[data-pick]"), fresh = rf.querySelector("[data-new-fields]");
+      if (pick) pick.addEventListener("change", function () { var o = pick.options[pick.selectedIndex]; fresh.hidden = !(o && o.hasAttribute("data-new")); });
+      rf.addEventListener("submit", async function (e) {
+        e.preventDefault(); var btn = rf.querySelector("button[type=submit]"); btn.disabled = true; msg.textContent = "Saving…";
+        var fd = new FormData(rf); fd.set("action", "rec");
+        var j = await call(fd).catch(function (er) { return { ok: false, error: String(er) }; });
+        if (!j.ok) { msg.textContent = j.error; btn.disabled = false; return; }
+        msg.textContent = "Saved as a draft. Add more, then tick and share.";
+        setTimeout(function () { location.reload(); }, 700);
+      });
+    }
+    var dr = pn.querySelector("[data-drafts]");
+    if (dr) {
+      var all = dr.querySelector("[data-all]"), picks = dr.querySelectorAll(".pp-pick"), sb = dr.querySelector("[data-share-btn]"), nt = dr.querySelector("[data-notify]");
+      function sync() { var n = [].filter.call(picks, function (c) { return c.checked; }).length; sb.disabled = !n; sb.textContent = n ? "Share " + n + " selected" : "Share selected"; all.checked = n === picks.length; }
+      all.addEventListener("change", function () { picks.forEach(function (c) { c.checked = all.checked; }); sync(); });
+      picks.forEach(function (c) { c.addEventListener("change", sync); }); sync();
+      sb.addEventListener("click", async function () {
+        var ids = [].filter.call(picks, function (c) { return c.checked; }).map(function (c) { return c.value; });
+        sb.disabled = true; sb.textContent = "Sharing…";
+        var fd = new FormData(); fd.set("action", "share"); fd.set("ids", JSON.stringify(ids)); fd.set("notify", nt.checked ? "1" : ""); fd.set("note", (dr.querySelector("[data-send-note]") || {}).value || "");
+        var j = await call(fd).catch(function (er) { return { ok: false, error: String(er) }; });
+        if (!j.ok) { msg.textContent = j.error; sync(); return; }
+        msg.textContent = "Shared " + j.shared + (j.emailed ? " and emailed " + (first || "them") : "") + "."; setTimeout(function () { location.reload(); }, 700);
+      });
+    }
+    pn.addEventListener("click", async function (e) {
+      var b = e.target.closest("[data-del]"); if (!b) return;
+      if (!confirm("Remove this from their portal?")) return;
+      var row = b.closest("[data-id]"), fd = new FormData(); fd.set("action", "delete"); fd.set("id", row.dataset.id);
+      var j = await call(fd); if (j.ok) row.remove(); else msg.textContent = j.error;
+    });
+  })();
+</script>
