@@ -6,6 +6,8 @@ const hsl = (h: number, s: number, l: number) => {
   const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
   return "#" + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
 };
+/* colour-mode-v1: vibrant and original modes may go past the muted 60% saturation ceiling */
+const satCap = (sat: number) => (sat > 2.2 ? 88 : 60);
 const HUE: Record<string, number> = { house: 32, townhouse: 205, condo: 222, mobile: 165, lot: 88, acreage: 60, waterfront: 195, area: 175, guides: 140, about: 24, market: 212 };
 
 export function heroArtKind(type: string, label = "") {
@@ -20,24 +22,27 @@ export function heroArtKind(type: string, label = "") {
   return "area";
 }
 
-export const heroArtBg = (kind: string, hue?: number, sat = 1) => hsl(hue ?? HUE[kind] ?? 175, Math.min(60, 16 * sat), 94);
+export const heroArtBg = (kind: string, hue?: number, sat = 1) => hsl(hue ?? HUE[kind] ?? 175, Math.min(satCap(sat), 16 * sat), 94);
 // ground-tone-v1: each page's ground (and its stats band) gets its own depth of the brand colour, from deep to mid-dark
 const inkTone = (kind: string, seed = 0) => { const k = ((seed * 2246822519) ^ [...kind].reduce((t, c) => t * 37 + c.charCodeAt(0), 11)) >>> 0; return { l: 46 + (k % 13), s: 0.55 + ((k >>> 5) % 7) / 20 }; }; // ground-soft-v1: lighter, calmer ground (was l 17-35)
-export const heroArtInk = (kind: string, hue?: number, sat = 1, seed = 0) => { const t = inkTone(kind, seed); return hsl(hue ?? HUE[kind] ?? 175, Math.min(60, 26 * sat * t.s), t.l); };
+export const heroArtInk = (kind: string, hue?: number, sat = 1, seed = 0, exact?: string) => { if (exact) return exact; const t = inkTone(kind, seed); return hsl(hue ?? HUE[kind] ?? 175, Math.min(satCap(sat), 26 * sat * t.s), t.l); };
 
 // brand-tint-v1: banners take their colour from the agent's brand colour (muted), shifted a few degrees per page for variety.
 // No brand colour, or a near-grey one (black/white logos): warm greys.
-export function brandTone(accent: string | null | undefined, vary = 0) {
+export function brandTone(accent: string | null | undefined, vary = 0, mode: string | null | undefined = "muted") {
+  // colour-mode-v1: muted (default) keeps the soft look; vibrant is richer; original puts the exact entered colour on the ground and outlines
+  const cm = String(mode || "muted").toLowerCase();
   const m = String(accent || "").trim().match(/^#?([0-9a-f]{6})$/i);
   if (!m) return { hue: 36, sat: 0.3 };
   const n = parseInt(m[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
   const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  if (s < 0.15 || d < 0.06) return { hue: 36, sat: 0.3 };
+  if (s < 0.15 || d < 0.06) return cm === "original" ? { hue: 36, sat: 0.3, exact: "#" + m[1].toLowerCase() } : { hue: 36, sat: 0.3 };
   let h = d === 0 ? 0 : mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
   h = (h * 60 + 360) % 360;
   // brand-tint-v2: hue taken exactly from the agent's colour (no shift); sat carries how colourful the brand is (1 = our base muted level)
   void vary;
+  if (cm === "vibrant" || cm === "original") return { hue: Math.round(h), sat: Math.max(2.6, Math.min(4.2, s * 4.2)), exact: cm === "original" ? "#" + m[1].toLowerCase() : undefined };
   return { hue: Math.round(h), sat: Math.max(1, Math.min(2.2, s * 2.4)) };
 }
 
@@ -55,13 +60,13 @@ export function areaArt(name: string, text = "") {
   return { kind, hue, seed: h };
 }
 
-export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "", areaSlug = "") {
+export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "", areaSlug = "", exact?: string) {
   const h = hue ?? HUE[kind] ?? 175;
   // tones-v1: one hue, a spread of tones; each page shuffles which tone the main shapes get and nudges lightness, so pages differ
   let ts = (seed * 40503 + [...kind].reduce((t, c) => t * 33 + c.charCodeAt(0), 5)) >>> 0;
   const tr = () => { ts = (ts * 1103515245 + 12345) >>> 0; return (ts >>> 8) / 16777216; };
-  const S = (v: number) => Math.min(60, v * sat);
-  const bg = hsl(h, S(16), 94), ink = heroArtInk(kind, h, sat, seed), hillTone = hsl(h, S(14), 87);
+  const S = (v: number) => Math.min(satCap(sat), v * sat);
+  const bg = hsl(h, S(16), 94), ink = heroArtInk(kind, h, sat, seed, exact), hillTone = hsl(h, S(14), 87);
   const toneSet = [hsl(h, S(14), 86 - Math.round(tr() * 4)), hsl(h, S(20), 72 + Math.round(tr() * 6)), hsl(h, S(26), 56 + Math.round(tr() * 8)), hsl(h, S(30), 42 + Math.round(tr() * 8))];
   for (let i = toneSet.length - 1; i > 0; i--) { const j = Math.floor(tr() * (i + 1)); [toneSet[i], toneSet[j]] = [toneSet[j], toneSet[i]]; }
   const [pale, mid, deep] = toneSet;

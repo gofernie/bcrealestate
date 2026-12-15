@@ -327,6 +327,14 @@ export const POST: APIRoute = async ({ request }) => {
         if (hErr) console.error("hero_text_by_city save failed (run migration 20261208000000?)", hErr.message);
       }
     } catch (e) { console.error("hero text parse failed", e); }
+    /* colour-mode-v1: banner colour mode, saved on its own so a missing column cannot block the main save */
+    try {
+      const cm = String(data.colourMode || "").toLowerCase();
+      if (["muted", "vibrant", "original"].includes(cm)) {
+        const { error: cErr } = await supabase.from("sites").update({ colour_mode: cm }).eq("id", siteId);
+        if (cErr) console.error("colour_mode save failed (run migration 20261215000000?)", cErr.message);
+      }
+    } catch (e) { console.error("colour mode save failed", e); }
     // settings-purge-v1: cached pages on this site's domain keep the old colour/copy until purged
     try {
       const { data: dr } = await supabase.from("sites").select("domain, city").eq("id", siteId).maybeSingle();
