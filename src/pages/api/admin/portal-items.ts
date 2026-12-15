@@ -2,7 +2,7 @@
 import type { APIRoute } from "astro";
 import { randomUUID, createHash } from "node:crypto";
 import { getAdminUser, allowedSiteIds } from "../../../lib/guideAccess";
-import { sbPortal, normEmail, isEmail, CLIENT_BUCKET, sendPortalNote, prettyName } from "../../../lib/clientPortal";
+import { sbPortal, normEmail, isEmail, CLIENT_BUCKET, sendPortalNote, prettyName, revokeSessions } from "../../../lib/clientPortal";
 export const prerender = false;
 
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -37,6 +37,11 @@ export const POST: APIRoute = async ({ request, cookies, url }) => {
     const note = clip(fd.get("note"), 1000), address = clip(fd.get("address"), 200), titleIn = clip(fd.get("title"), 160);
     const added: any[] = [];
 
+    if (action === "revoke-sessions") { // portal-harden-v1: agent signs this client out on every device
+      const { error } = await revokeSessions(db, siteId, email);
+      if (error) return json({ ok: false, error: error.message }, 500);
+      return json({ ok: true });
+    }
     const folder = createHash("sha256").update(siteId + ":" + email).digest("hex").slice(0, 24);
     if (action === "share") {
       // client-portal-v3: drafts become visible in the client's portal; optionally one email listing them

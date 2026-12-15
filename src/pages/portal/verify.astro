@@ -2,7 +2,7 @@
 // client-portal-v1: the link in the sign-in email lands here. The link is only used up when the buyer presses the button,
 // because some email programs open links on their own to scan them, which would otherwise spend the link.
 import Layout from "../../layouts/Layout.astro";
-import { sbPortal, portalSite, hashToken, setSessionCookies } from "../../lib/clientPortal";
+import { sbPortal, portalSite, hashToken, setSessionCookies, exactLike, readLiveSession, createAuthSession } from "../../lib/clientPortal";
 export const prerender = false;
 
 Astro.response.headers.set("Cache-Control", "private, no-store");
@@ -11,6 +11,8 @@ const site = await portalSite(db, Astro.url);
 const city = String(site?.city || "nanaimo").toLowerCase().replace(/\s+/g, "-");
 const t = String(Astro.url.searchParams.get("t") || (Astro.request.method === "POST" ? (await Astro.request.formData()).get("t") : "") || "");
 
+const sd = Astro.url.searchParams.get("siteDomain");
+const portalHref = "/portal" + (sd ? "?siteDomain=" + encodeURIComponent(sd) : "");
 let err = "";
 let row: any = null;
 if (!site || !t) err = "This sign-in link isn't valid.";
@@ -21,17 +23,20 @@ else {
   else if (row.used_at) err = "This link has already been used.";
   else if (new Date(row.expires_at).getTime() < Date.now()) err = "This link has expired.";
 }
+// portal-links-v2: already signed in on this device as the same person? An old or used link just opens the portal.
+const me = site ? await readLiveSession(db, Astro.cookies, site.id) : null;
+if (me && (!row || String(row.email).toLowerCase() === me.email)) return Astro.redirect(portalHref);
 
 if (!err && Astro.request.method === "POST") {
   const { data: used } = await db.from("client_login_tokens").update({ used_at: new Date().toISOString() }).eq("token_hash", row.token_hash).is("used_at", null).select("token_hash");
   if (!used?.length) err = "This link has already been used.";
   else {
     if (row.session_id) await db.from("client_sessions").upsert({ site_id: site.id, email: row.email, session_id: row.session_id }, { onConflict: "site_id,email,session_id" });
-    const { data: lead } = await db.from("intent_leads").select("name").eq("site_id", site.id).ilike("email", row.email).neq("name", "").limit(1);
+    const { data: lead } = await db.from("intent_leads").select("name").eq("site_id", site.id).ilike("email", exactLike(row.email)).neq("name", "").limit(1);
     const first = String(lead?.[0]?.name || "").trim().split(/\s+/)[0] || String(row.email).split("@")[0];
-    setSessionCookies(Astro.cookies, Astro.url, site.id, row.email, first);
-    const sd = Astro.url.searchParams.get("siteDomain");
-    return Astro.redirect("/portal" + (sd ? "?siteDomain=" + encodeURIComponent(sd) : ""));
+    const sid = await createAuthSession(db, site.id, row.email, Astro.request.headers.get("user-agent") || "");
+    setSessionCookies(Astro.cookies, Astro.url, site.id, row.email, first, sid);
+    return Astro.redirect(portalHref);
   }
 }
 ---
@@ -39,9 +44,15 @@ if (!err && Astro.request.method === "POST") {
   <main class="pv">
     {err ? (
       <>
-        <h1>{err}</h1>
-        <p>Sign-in links work once and expire after 30 minutes. You can ask for a new one.</p>
-        <a class="pv-btn" href="/portal">Get a new link</a>
+        <h1>{err.startsWith("This link has") ? "This link has run out" : err}</h1>
+        <p>For your security, sign-in links only work once and for a limited time.{row?.email ? " No problem, we can send you a fresh one." : ""}</p>
+        {row?.email ? (
+          <>
+            <button class="pv-btn" data-resend data-email={row.email}>Email a new link to {row.email}</button>
+            <p class="pv-note" data-note></p>
+            <p class="pv-alt"><a href={portalHref}>Use a different email</a></p>
+          </>
+        ) : <a class="pv-btn" href={portalHref}>Get a new link</a>}
       </>
     ) : (
       <>
@@ -55,6 +66,21 @@ if (!err && Astro.request.method === "POST") {
     .pv { max-width: 520px; margin: 80px auto; padding: 0 22px; text-align: center; font-family: "DM Sans", system-ui, sans-serif; }
     .pv h1 { font-size: 1.9rem; margin: 0 0 10px; }
     .pv p { color: #5b6660; margin: 0 0 22px; }
+    .pv-note { min-height: 1.4em; margin: 16px 0 0 !important; color: #14201c !important; }
+    .pv-alt a { color: #5b6660; font-size: .92rem; }
     .pv-btn { display: inline-block; border: 0; border-radius: 999px; padding: 13px 22px; font: 700 1rem "DM Sans", system-ui, sans-serif; background: var(--accent, #14201c); color: #fff; text-decoration: none; cursor: pointer; }
   </style>
+  <script is:inline>
+    (function () {
+      var b = document.querySelector("[data-resend]"); if (!b) return;
+      b.addEventListener("click", function () {
+        var note = document.querySelector("[data-note]"); b.disabled = true; note.textContent = "Sending…";
+        var sid = ""; try { sid = localStorage.getItem("intent_session_id") || ""; } catch (e) {}
+        fetch("/api/portal" + location.search.replace(/([?&])t=[^&]*&?/, "$1").replace(/[?&]$/, ""), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "request-link", email: b.dataset.email, session_id: sid }) })
+          .then(function (r) { return r.json(); })
+          .then(function (j) { note.textContent = j.ok ? "Sent. Check your inbox for a new sign-in link (it can take a minute)." : (j.error || "Couldn't send. Try again."); if (!j.ok) b.disabled = false; })
+          .catch(function () { note.textContent = "Couldn't send. Try again."; b.disabled = false; });
+      });
+    })();
+  </script>
 </Layout>

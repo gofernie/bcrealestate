@@ -3,7 +3,7 @@
 // Not signed in: an email box that sends a one-time sign-in link. Never cached (per visitor).
 import Layout from "../../layouts/Layout.astro";
 import SiteNav from "../../components/SiteNav.astro";
-import { sbPortal, portalSite, readSession, loadPortal, loadPortalItems, loadPros, prettyName } from "../../lib/clientPortal";
+import { sbPortal, portalSite, readLiveSession, loadPortal, loadPortalItems, loadPros, prettyName } from "../../lib/clientPortal";
 export const prerender = false;
 
 Astro.response.headers.set("Cache-Control", "private, no-store");
@@ -11,7 +11,7 @@ const db = sbPortal();
 const site = await portalSite(db, Astro.url);
 if (!site) return Astro.redirect("/");
 const city = String(site.city || "nanaimo").toLowerCase().replace(/\s+/g, "-");
-const me = readSession(Astro.cookies, site.id);
+const me = await readLiveSession(db, Astro.cookies, site.id);
 const data = me ? await loadPortal(db, site, me.email) : null;
 /* client-portal-v2: what the agent shared with this client, and the site's trusted pros */
 const shared: any[] = me ? await loadPortalItems(db, site.id, me.email, true, true).catch(() => []) : [];
@@ -42,6 +42,7 @@ const facts = (h: any) => [h.beds ? `${h.beds} bd` : "", h.baths ? `${h.baths} b
         <p class="cp-lede">Homes you loved, your saved searches and the shortlists {agentFirst || agentName} sends you, on any device. Enter your email and we'll send you a sign-in link. No password needed.</p>
         <form class="cp-form" data-signin>
           <input type="email" name="email" required placeholder="you@example.com" autocomplete="email" />
+          <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" />
           <button class="cp-btn">Email me a link</button>
         </form>
         <p class="cp-note" data-signin-note></p>
@@ -52,7 +53,7 @@ const facts = (h: any) => [h.beds ? `${h.beds} bd` : "", h.baths ? `${h.baths} b
           <div>
             <p class="cp-eyebrow">Client portal</p>
             <h1>{firstName ? `Hi ${firstName}` : "My homes"}</h1>
-            <p class="cp-muted">Signed in as {me.email} · <button class="cp-link" data-signout>Sign out</button></p>
+            <p class="cp-muted">Signed in as {me.email} · <button class="cp-link" data-signout>Sign out</button> · <button class="cp-link" data-signout-all title="Sign out on every phone and computer">Sign out everywhere</button></p>
           </div>
           <a class="cp-btn ghost" href="#message">Message {agentFirst || "your agent"}</a>
         </header>
@@ -191,7 +192,7 @@ const facts = (h: any) => [h.beds ? `${h.beds} bd` : "", h.baths ? `${h.baths} b
       if (f) f.addEventListener("submit", function (e) {
         e.preventDefault(); var note = document.querySelector("[data-signin-note]"), b = f.querySelector("button");
         b.disabled = true; note.textContent = "Sending…";
-        api({ action: "request-link", email: f.email.value, session_id: sid() }).then(function (j) {
+        api({ action: "request-link", email: f.email.value, website: f.website.value, session_id: sid() }).then(function (j) {
           b.disabled = false;
           note.textContent = j.ok ? "Check your email for a sign-in link. It works once and expires in 30 minutes." : (j.error || "Something went wrong.");
         }).catch(function () { b.disabled = false; note.textContent = "Something went wrong. Try again."; });
@@ -200,6 +201,8 @@ const facts = (h: any) => [h.beds ? `${h.beds} bd` : "", h.baths ? `${h.baths} b
       if (sid()) api({ action: "link-session", session_id: sid() }).catch(function () {});
       var so = document.querySelector("[data-signout]");
       if (so) so.addEventListener("click", function () { api({ action: "sign-out" }).then(function () { location.href = "/portal"; }); });
+      var soa = document.querySelector("[data-signout-all]");
+      if (soa) soa.addEventListener("click", function () { if (!confirm("Sign out on every phone and computer?")) return; api({ action: "sign-out-all" }).then(function () { location.href = "/portal"; }); });
       document.querySelectorAll("[data-search]").forEach(function (row) {
         var id = row.getAttribute("data-search"), sel = row.querySelector("[data-op]"), del = row.querySelector("[data-delete]"), info = row.querySelector("small");
         sel.addEventListener("change", function () {
