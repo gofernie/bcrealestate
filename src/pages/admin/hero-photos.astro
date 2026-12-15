@@ -38,19 +38,25 @@ async function writePhotos(site: string, key: string, photos: Photo[]) {
 }
 
 if (Astro.request.method === "POST") {
+  /* hero-ajax-v1: the admin saves in the background and gets JSON back instead of reloading the whole page */
+  const ajax = Astro.request.headers.get("x-hero-ajax") === "1";
+  let photos: Photo[] = [];
+  const reply = (site: string, key: string, m: string, ok = true) => ajax
+    ? new Response(JSON.stringify({ ok, msg: m, photos }), { status: ok ? 200 : 400, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+    : back(site, key, m);
   const fd = await Astro.request.formData();
   siteId = String(fd.get("site") || ""); pageKey = String(fd.get("key") || "");
   const action = String(fd.get("_action") || "");
-  if (allowed && !allowed.includes(siteId)) return back("", "", "You can only edit your own site");
+  if (allowed && !allowed.includes(siteId)) return reply("", "", "You can only edit your own site", false);
   const { data: s } = await supabase.from("sites").select("id,city").eq("id", siteId).maybeSingle();
-  if (!s || !keyOk(pageKey)) return back(siteId, pageKey, "Pick a site and a banner first.");
-  let photos = await readPhotos(s.id, pageKey);
+  if (!s || !keyOk(pageKey)) return reply(siteId, pageKey, "Pick a site and a banner first.", false);
+  photos = await readPhotos(s.id, pageKey);
   let note = "";
   if (action === "upload") {
     const files = fd.getAll("photos").filter((f): f is File => f instanceof File && f.size > 0 && /^image\//.test(f.type));
-    if (!files.length) return back(siteId, pageKey, "Choose one or more images.");
+    if (!files.length) return reply(siteId, pageKey, "Choose one or more images.", false);
     const room = HERO_PEEK_MAX - photos.length;
-    if (room <= 0) return back(siteId, pageKey, `This banner already has ${HERO_PEEK_MAX} photos. Remove one first.`);
+    if (room <= 0) return reply(siteId, pageKey, `This banner already has ${HERO_PEEK_MAX} photos. Remove one first.`, false);
     const keySafe = pageKey.replace(/[^a-z0-9]+/g, "-");
     let added = 0;
     for (const f of files.slice(0, room)) {
@@ -93,14 +99,23 @@ if (Astro.request.method === "POST") {
     const i = Number(fd.get("i")), d = Number(fd.get("d"));
     const j = i + d;
     if (photos[i] && photos[j]) { [photos[i], photos[j]] = [photos[j], photos[i]]; msg = "Moved."; }
+  } else if (action === "order") {
+    let want: string[] = []; try { want = JSON.parse(String(fd.get("order") || "[]")).map(String); } catch {}
+    const byUrl = new Map(photos.map((p) => [p.url, p]));
+    const next = want.map((u) => byUrl.get(u)).filter(Boolean) as Photo[];
+    photos = [...next, ...photos.filter((p) => !want.includes(p.url))];
+    msg = "Order saved.";
   } else if (action === "clear") {
     photos = [];
     msg = "Cleared. This banner uses listing photos again.";
   }
   const { error } = await writePhotos(s.id, pageKey, photos);
-  if (error) return back(siteId, pageKey, /hero_photos/.test(error.message) ? "The hero_photos table doesn't exist yet. Run migration 20261215010000_hero_photos.sql in Supabase." : "Save failed: " + error.message);
-  await purgeCityCache(supabase, String(s.city || ""), s.id);
-  return back(siteId, pageKey, msg);
+  if (error) return reply(siteId, pageKey, /hero_photos/.test(error.message) ? "The hero_photos table doesn't exist yet. Run migration 20261215010000_hero_photos.sql in Supabase." : "Save failed: " + error.message, false);
+  // clear the site's cached pages without making the admin wait for it
+  const purge = purgeCityCache(supabase, String(s.city || ""), s.id).catch((e: any) => console.error("hero photos purge failed", e));
+  const nctx: any = (Astro.locals as any)?.netlify?.context;
+  if (nctx && typeof nctx.waitUntil === "function") nctx.waitUntil(purge); else if (!ajax) await purge;
+  return reply(siteId, pageKey, msg);
 }
 
 let sq = supabase.from("sites").select("id,site_name,domain,city").order("site_name");
@@ -211,6 +226,11 @@ const viewHref = site && item ? (isLocal ? `${item.path}?siteDomain=${encodeURIC
       .ph a { color: #2f6f73; }
       .tag { display: inline-block; font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; background: #e8f1ee; color: #2f6f73; }
       .up { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border: 1.5px dashed #cfd8d4; border-radius: 12px; padding: 14px; background: #fbfcfb; }
+      .ph[draggable="true"] { cursor: grab; }
+      .ph.dragging { opacity: .4; }
+      .grid[data-current] .ph { transition: transform .15s ease; }
+      .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1f2a26; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: .9rem; z-index: 50; opacity: 0; transition: opacity .2s; pointer-events: none; }
+      .toast.on { opacity: 1; }
       .empty { color: #5b6660; background: #f7f6f2; border-radius: 10px; padding: 12px 14px; }
     </style>
   </head>
@@ -252,45 +272,27 @@ const viewHref = site && item ? (isLocal ? `${item.path}?siteDomain=${encodeURIC
         {site && item && (
           <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-              <h2 style="margin:0;">{item.label} <span class="hint">· {photos.length} of {HERO_PEEK_MAX}</span></h2>
+              <h2 style="margin:0;">{item.label} <span class="hint">· <span data-count>{photos.length}</span> of {HERO_PEEK_MAX}</span></h2>
               {viewHref && <a class="btn ghost" href={viewHref} target="_blank" rel="noopener">View page</a>}
             </div>
 
-            {photos.length ? (
-              <div class="grid">
-                {photos.map((p, i) => (
-                  <div class="ph">
-                    <img src={p.url} alt="" loading="lazy" />
-                    <div class="src">
-                      {p.mls ? <>Listing · {p.label || `MLS® ${p.mls}`} · opens the listing <a href={siteHref(`/?mls=${encodeURIComponent(p.mls)}`)} target="_blank" rel="noopener">view ↗</a></>
-                        : p.link ? <>Links to {p.label || p.link} <a href={siteHref(p.link)} target="_blank" rel="noopener">view ↗</a></>
-                        : p.credit ? <>Unsplash · {p.credit}</> : <>Your upload</>}
-                    </div>
-                    <div class="bar">
-                      <span class="num">{i + 1}</span>
-                      {i > 0 && <form method="POST"><input type="hidden" name="site" value={site.id} /><input type="hidden" name="key" value={pageKey} /><input type="hidden" name="_action" value="move" /><input type="hidden" name="i" value={i} /><input type="hidden" name="d" value="-1" /><button title="Move left">←</button></form>}
-                      {i < photos.length - 1 && <form method="POST"><input type="hidden" name="site" value={site.id} /><input type="hidden" name="key" value={pageKey} /><input type="hidden" name="_action" value="move" /><input type="hidden" name="i" value={i} /><input type="hidden" name="d" value="1" /><button title="Move right">→</button></form>}
-                      <form method="POST"><input type="hidden" name="site" value={site.id} /><input type="hidden" name="key" value={pageKey} /><input type="hidden" name="_action" value="remove" /><input type="hidden" name="url" value={p.url} /><button title="Remove">✕</button></form>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p class="empty" style="margin:14px 0 18px;">No photos yet, so this banner uses listing photos.</p>
-            )}
+            <div class="grid" data-current></div>
+            <p class="empty" data-empty style="margin:14px 0 18px;" hidden>No photos yet, so this banner uses listing photos.</p>
+            <p class="hint" data-draghint style="margin:-6px 0 14px;" hidden>Drag photos to change the order. Left to right is the order across the banner.</p>
+            <script is:inline type="application/json" id="hp-data" set:html={JSON.stringify({ photos, site: site.id, key: pageKey, max: HERO_PEEK_MAX, local: isLocal, domain: site.domain || "" }).replace(/</g, "\\u003c")} />
 
-            {photos.length < HERO_PEEK_MAX && (
+            {(
               <form method="POST" enctype="multipart/form-data" class="up">
                 <input type="hidden" name="site" value={site.id} />
                 <input type="hidden" name="key" value={pageKey} />
                 <input type="hidden" name="_action" value="upload" />
                 <input type="file" name="photos" accept="image/*" multiple required />
                 <button class="btn">Upload</button>
-                <span class="hint">Landscape works best. Resized automatically. Room for {HERO_PEEK_MAX - photos.length} more.</span>
+                <span class="hint">Landscape works best. Resized automatically. Up to {HERO_PEEK_MAX} photos per banner.</span>
               </form>
             )}
 
-            {photos.length < HERO_PEEK_MAX && (
+            {(
               <div style="margin-top:22px;border-top:1px solid #eee9e0;padding-top:18px;" data-unsplash data-site={site.id} data-key={pageKey}>
                 <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;">
                   <h2 style="margin:0;">Or pick from Unsplash <span class="hint">· free photos, credited to the photographer</span></h2>
@@ -314,9 +316,7 @@ const viewHref = site && item ? (isLocal ? `${item.path}?siteDomain=${encodeURIC
                       <img src={r.url} alt="" loading="lazy" />
                       <div class="bar" style="flex-direction:column;align-items:stretch;gap:6px;">
                         <span style="font-size:.82rem;line-height:1.3;"><span class="tag">{r.kind}</span> {r.label}<br /><a class="hint" href={siteHref(r.link)} target="_blank" rel="noopener">{r.link} ↗</a></span>
-                        {onBanner.has(r.url) ? <span class="hint">✓ On this banner</span> : photos.length >= HERO_PEEK_MAX ? <span class="hint">Banner full</span> : (
-                          <form method="POST"><input type="hidden" name="site" value={site.id} /><input type="hidden" name="key" value={pageKey} /><input type="hidden" name="_action" value="addref" /><input type="hidden" name="url" value={r.url} /><input type="hidden" name="link" value={r.link} /><input type="hidden" name="label" value={r.label} /><button style="width:100%;">+ Add to banner</button></form>
-                        )}
+                        <div data-add-wrap data-url={r.url}><form method="POST" data-add><input type="hidden" name="site" value={site.id} /><input type="hidden" name="key" value={pageKey} /><input type="hidden" name="_action" value="addref" /><input type="hidden" name="url" value={r.url} /><input type="hidden" name="link" value={r.link} /><input type="hidden" name="label" value={r.label} /><button style="width:100%;">+ Add to banner</button></form><span class="hint" data-on hidden>✓ On this banner</span></div>
                       </div>
                     </div>
                   ))}
@@ -341,9 +341,7 @@ const viewHref = site && item ? (isLocal ? `${item.path}?siteDomain=${encodeURIC
                       <img src={l.url} alt="" loading="lazy" />
                       <div class="bar" style="flex-direction:column;align-items:stretch;gap:6px;">
                         <span style="font-size:.82rem;line-height:1.3;">{String(l.address || "").split(",")[0]}<br /><span class="hint">{l.price ? "$" + Math.round(l.price).toLocaleString("en-CA") : ""} · {l.mls_number} · <a href={siteHref(`/?mls=${encodeURIComponent(l.mls_number || "")}`)} target="_blank" rel="noopener">view ↗</a></span></span>
-                        {onBanner.has(l.url) ? <span class="hint">✓ On this banner</span> : photos.length >= HERO_PEEK_MAX ? <span class="hint">Banner full</span> : (
-                          <form method="POST"><input type="hidden" name="site" value={site.id} /><input type="hidden" name="key" value={pageKey} /><input type="hidden" name="_action" value="addlisting" /><input type="hidden" name="url" value={l.url} /><input type="hidden" name="mls" value={l.mls_number || ""} /><input type="hidden" name="label" value={l.label} /><button style="width:100%;">+ Add to banner</button></form>
-                        )}
+                        <div data-add-wrap data-url={l.url}><form method="POST" data-add><input type="hidden" name="site" value={site.id} /><input type="hidden" name="key" value={pageKey} /><input type="hidden" name="_action" value="addlisting" /><input type="hidden" name="url" value={l.url} /><input type="hidden" name="mls" value={l.mls_number || ""} /><input type="hidden" name="label" value={l.label} /><button style="width:100%;">+ Add to banner</button></form><span class="hint" data-on hidden>✓ On this banner</span></div>
                       </div>
                     </div>
                   ))}
@@ -361,6 +359,83 @@ const viewHref = site && item ? (isLocal ? `${item.path}?siteDomain=${encodeURIC
         )}
       </main>
     </div>
+    <div class="toast" data-toast></div>
+    <script is:inline>
+      // hero-ajax-v1: render the banner's photos here, save every change in the background (no page reload), drag to reorder
+      (function () {
+        var dataEl = document.getElementById("hp-data"); if (!dataEl) return;
+        var D = JSON.parse(dataEl.textContent || "{}"), photos = D.photos || [];
+        var grid = document.querySelector("[data-current]"), empty = document.querySelector("[data-empty]"), hint = document.querySelector("[data-draghint]");
+        var toast = document.querySelector("[data-toast]"), tt = 0;
+        function say(m) { if (!m) return; toast.textContent = m; toast.classList.add("on"); clearTimeout(tt); tt = setTimeout(function () { toast.classList.remove("on"); }, 2600); }
+        function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+        function siteHref(path) { return D.local ? path + (path.indexOf("?") > -1 ? "&" : "?") + "siteDomain=" + encodeURIComponent(D.domain) : "https://" + D.domain + path; }
+        function src(p) {
+          if (p.mls) return "Listing · " + esc(p.label || ("MLS® " + p.mls)) + ' · opens the listing <a href="' + esc(siteHref("/?mls=" + encodeURIComponent(p.mls))) + '" target="_blank" rel="noopener">view ↗</a>';
+          if (p.link) return "Links to " + esc(p.label || p.link) + ' <a href="' + esc(siteHref(p.link)) + '" target="_blank" rel="noopener">view ↗</a>';
+          if (p.credit) return "Unsplash · " + esc(p.credit);
+          return "Your upload";
+        }
+        function render() {
+          grid.innerHTML = photos.map(function (p, i) {
+            return '<div class="ph" draggable="true" data-url="' + esc(p.url) + '"><img src="' + esc(p.url) + '" alt="" draggable="false"><div class="src">' + src(p) + '</div><div class="bar"><span class="num">' + (i + 1) + ' · drag ⇆</span><button type="button" data-remove title="Remove">✕</button></div></div>';
+          }).join("");
+          empty.hidden = photos.length > 0; hint.hidden = photos.length < 2;
+          var c = document.querySelector("[data-count]"); if (c) c.textContent = photos.length;
+          var chip = document.querySelector(".chips a.on"); if (chip) { var b = chip.querySelector("b"); if (photos.length) { if (!b) { b = document.createElement("b"); chip.appendChild(b); } b.textContent = photos.length; } else if (b) b.remove(); }
+          var on = {}; photos.forEach(function (p) { on[p.url] = 1; });
+          var full = photos.length >= D.max;
+          document.querySelectorAll("[data-add-wrap]").forEach(function (w) {
+            var has = !!on[w.getAttribute("data-url")], f = w.querySelector("form"), s = w.querySelector("[data-on]"), btn = f && f.querySelector("button");
+            if (f) f.hidden = has; if (s) s.hidden = !has;
+            if (btn) { btn.disabled = full; btn.textContent = full ? "Banner full" : "+ Add to banner"; }
+          });
+        }
+        var busy = Promise.resolve();
+        function post(fd) {
+          if (!fd.get("site")) { fd.set("site", D.site); fd.set("key", D.key); }
+          busy = busy.then(function () {
+            return fetch(location.pathname + location.search, { method: "POST", body: fd, headers: { "x-hero-ajax": "1" } })
+              .then(function (r) { return r.json(); })
+              .then(function (j) { if (Array.isArray(j.photos) && (j.ok || j.photos.length)) { photos = j.photos; render(); } say(j.msg); return j; })
+              .catch(function (e) { say("Save failed: " + e); });
+          });
+          return busy;
+        }
+        window.__hp = { post: post };
+        // add buttons in the listing and page pickers
+        document.addEventListener("submit", function (e) {
+          var f = e.target; if (!f.matches || !f.matches("form[data-add]")) return;
+          e.preventDefault(); var b = f.querySelector("button"); if (b) { b.disabled = true; b.textContent = "Adding…"; }
+          post(new FormData(f)).then(render);
+        });
+        // remove
+        grid.addEventListener("click", function (e) {
+          var b = e.target.closest("[data-remove]"); if (!b) return;
+          var url = b.closest(".ph").getAttribute("data-url");
+          photos = photos.filter(function (p) { return p.url !== url; }); render();
+          var fd = new FormData(); fd.set("_action", "remove"); fd.set("url", url); post(fd);
+        });
+        // drag to reorder (saves when you let go)
+        var dragEl = null;
+        grid.addEventListener("dragstart", function (e) { dragEl = e.target.closest(".ph"); if (!dragEl) return; dragEl.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", ""); } catch (x) {} });
+        grid.addEventListener("dragover", function (e) {
+          if (!dragEl) return; e.preventDefault();
+          var over = e.target.closest(".ph"); if (!over || over === dragEl) return;
+          var r = over.getBoundingClientRect(), after = (e.clientX - r.left) > r.width / 2;
+          grid.insertBefore(dragEl, after ? over.nextSibling : over);
+        });
+        grid.addEventListener("dragend", function () {
+          if (!dragEl) return; dragEl.classList.remove("dragging"); dragEl = null;
+          var order = [].map.call(grid.querySelectorAll(".ph"), function (el) { return el.getAttribute("data-url"); });
+          if (order.join("|") === photos.map(function (p) { return p.url; }).join("|")) return;
+          var byUrl = {}; photos.forEach(function (p) { byUrl[p.url] = p; });
+          photos = order.map(function (u) { return byUrl[u]; }).filter(Boolean); render();
+          var fd = new FormData(); fd.set("_action", "order"); fd.set("order", JSON.stringify(order)); post(fd);
+        });
+        render();
+      })();
+    </script>
     <script is:inline>
       // hero-unsplash-v1: search Unsplash (same endpoint the guide editor uses), pick one, tell Unsplash it was used, save it with credit
       (function () {
@@ -383,11 +458,11 @@ const viewHref = site && item ? (isLocal ? `${item.path}?siteDomain=${encodeURIC
               el.addEventListener("click", async function () {
                 el.style.opacity = ".5";
                 fetch("/admin/api/guide-unsplash", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "track", download: p.download }), keepalive: true }).catch(function () {});
-                var f = document.createElement("form"); f.method = "POST"; f.style.display = "none";
-                var add = function (n, v) { var i = document.createElement("input"); i.type = "hidden"; i.name = n; i.value = v; f.appendChild(i); };
+                var f = new FormData();
+                var add = function (n, v) { f.append(n, v); };
                 add("site", box.dataset.site); add("key", box.dataset.key); add("_action", "addunsplash");
                 add("url", p.raw + "&w=1400&h=1000&fit=crop&q=75&fm=webp"); add("credit", p.name); add("href", String(p.href || "").split("?")[0]);
-                document.body.appendChild(f); f.submit();
+                window.__hp.post(f).then(function () { el.style.opacity = ""; });
               });
               grid.appendChild(el);
             });
@@ -416,8 +491,8 @@ const viewHref = site && item ? (isLocal ? `${item.path}?siteDomain=${encodeURIC
               fd.append("photos", blob || f, (f.name || "photo").replace(/\.[^.]+$/, "") + ".jpg");
             } catch (err) { fd.append("photos", f, f.name); }
           }
-          try { var res = await fetch(form.action || location.href, { method: "POST", body: fd }); location.href = res.url || location.href; }
-          catch (err) { btn.disabled = false; btn.textContent = "Upload"; alert("Upload failed: " + err); }
+          await window.__hp.post(fd);
+          btn.disabled = false; btn.textContent = "Upload"; form.reset();
         });
       });
     </script>

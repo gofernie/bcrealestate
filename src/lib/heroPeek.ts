@@ -122,10 +122,9 @@ export function pickHeroPhotos(uploaded: PeekPhoto[], fallback: PeekPhoto[]): Pe
 
 const CSS = `<style>
 .hero-peek{position:absolute;inset:0;z-index:2;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;pointer-events:none}
-.hero-peek span{position:relative;overflow:hidden;clip-path:circle(0% at var(--x,50%) var(--y,50%));transition:clip-path .6s cubic-bezier(.2,.8,.2,1)}
-.hero-peek img{width:100%;height:100%;object-fit:cover;display:block;transform:scale(1.14);transition:transform .8s cubic-bezier(.2,.8,.2,1)}
+.hero-peek span{position:relative;overflow:hidden;clip-path:circle(0% at var(--x,50%) var(--y,50%));transition:clip-path .9s cubic-bezier(.25,.75,.25,1)}
+.hero-peek img{width:100%;height:100%;object-fit:cover;display:block}
 .hero-peek span.is-open{clip-path:circle(150% at var(--x,50%) var(--y,50%))}
-.hero-peek span.is-open img{transform:none}
 .hero-peek span.is-open{pointer-events:auto}
 .hero-peek a.hp-go{display:block;width:100%;height:100%;cursor:pointer}
 .hero-peek em{position:absolute;left:6px;bottom:5px;max-width:calc(100% - 12px);font:600 11px/1.25 system-ui,sans-serif;font-style:normal;color:#fff;background:rgba(0,0,0,.55);padding:3px 7px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
@@ -135,7 +134,7 @@ const CSS = `<style>
 .hero-peek small a{color:#fff;text-decoration:none}
 @media (max-width:1100px){.hero-peek span:nth-child(n+5){display:none}}
 @media (hover:none){.hero-peek{display:none}}
-@media (prefers-reduced-motion:reduce){.hero-peek span,.hero-peek img{transition:none;transform:none}}
+@media (prefers-reduced-motion:reduce){.hero-peek span{transition:none}}
 </style>`;
 
 const JS = `<script>
@@ -145,10 +144,10 @@ var tiles=[].slice.call(peek.children),open=null,loaded=false,last=null;
 var local=/^(localhost|127\\.0\\.0\\.1)$|\\.localhost$/.test(location.hostname),dpr=Math.min(2,window.devicePixelRatio||1);
 function fit(raw,w,h){if(/^https:\\/\\/images\\.unsplash\\.com\\//.test(raw))return raw.replace(/&w=\\d+&h=\\d+/,"&w="+w+"&h="+h);
 var cdn=/^https:\\/\\/cdn\\.repliers\\.io\\//.test(raw);
-if(!local&&(cdn||/\\.supabase\\.co\\//.test(raw)))return "/.netlify/images?url="+encodeURIComponent(raw)+"&w="+w+"&h="+h+"&fit=cover&fm=webp&q=74";
-if(cdn)return raw+(raw.indexOf("?")>-1?"&":"?")+"class="+(w<=420?"small":"medium");return raw;}
+if(!local&&(cdn||/\\.supabase\\.co\\//.test(raw)))return "/.netlify/images?url="+encodeURIComponent(raw)+"&w="+w+"&h="+h+"&fit=cover&fm=webp&q=80";
+if(cdn)return raw+(raw.indexOf("?")>-1?"&":"?")+"class="+(w<=900?"medium":"large");return raw;}
 function load(){if(loaded)return;loaded=true;peek.querySelectorAll("img[data-src]").forEach(function(img){var r=img.parentNode.getBoundingClientRect();if(!r.width)return;
-var w=Math.min(1600,Math.ceil(r.width*dpr/40)*40),h=Math.min(1200,Math.ceil(r.height*dpr/40)*40);
+var k=Math.max(1.5,dpr),w=Math.min(1600,Math.max(480,Math.ceil(r.width*k/40)*40)),h=Math.min(1200,Math.ceil(w*r.height/r.width/10)*10);
 var sp=img.closest("span");img.addEventListener("load",function(){if(img.naturalWidth&&sp)sp.classList.add("is-ready");},{once:true});img.src=fit(img.getAttribute("data-src"),w,h);});}
 function at(t,e){var r=t.getBoundingClientRect();t.style.setProperty("--x",(e.clientX-r.left)+"px");t.style.setProperty("--y",(e.clientY-r.top)+"px");}
 function shut(){if(!open)return;if(last)at(open,last);open.classList.remove("is-open");open=null;}
