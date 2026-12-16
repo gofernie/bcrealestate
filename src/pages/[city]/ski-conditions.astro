@@ -341,6 +341,21 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
   var supported = !!VAPID && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   var sub = null;
 
+  // ski-saved-v1: make a save obvious - the button flips to a green tick and a toast pops up
+  function done(t) {
+    var keepTxt = btnSave.textContent;
+    btnSave.textContent = "\u2713 Saved"; btnSave.style.background = "#1f7a4d"; btnSave.style.borderColor = "#1f7a4d";
+    setTimeout(function () { btnSave.textContent = keepTxt; btnSave.style.background = ""; btnSave.style.borderColor = ""; }, 2500);
+    var el = document.getElementById("skic-toast");
+    if (!el) {
+      el = document.createElement("div"); el.id = "skic-toast"; el.setAttribute("role", "status");
+      el.style.cssText = "position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,12px);z-index:2147483000;padding:12px 20px;border-radius:999px;background:#1f7a4d;color:#fff;font-weight:700;font-size:.95rem;box-shadow:0 8px 24px rgba(0,0,0,.18);opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;white-space:nowrap";
+      document.body.appendChild(el);
+    }
+    el.textContent = "\u2713 " + t;
+    requestAnimationFrame(function () { el.style.opacity = "1"; el.style.transform = "translate(-50%,0)"; });
+    clearTimeout(el._t); el._t = setTimeout(function () { el.style.opacity = "0"; el.style.transform = "translate(-50%,12px)"; }, 2600);
+  }
   function say(t, bad) { msg.textContent = t || ""; msg.classList.toggle("is-bad", !!bad); }
   function open(show) { panel.hidden = !show; opener.setAttribute("aria-expanded", show ? "true" : "false"); }
   function setOn(on) {
@@ -405,16 +420,38 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
   }
   if (Notification.permission === "denied") say("Notifications are blocked for this site. Allow them in your browser's site settings, then come back.", true);
 
-  findReg().then(function (reg) { return reg ? reg.pushManager.getSubscription() : null; }).then(function (s) {
-    if (!s) return;
-    sub = s; setOn(true);
-    return post({ action: "get", endpoint: s.endpoint }).then(function (d) { if (d && d.ok && d.prefs) fill(d.prefs); });
+  // ski-prefs-keep-v1: this phone remembers its last saved picks, so the form shows them straight away (and after any re-subscribe)
+  var KEEP = "skiAlertPrefs";
+  function keep(p) { try { localStorage.setItem(KEEP, JSON.stringify(p)); } catch (x) {} }
+  var kept = null; try { kept = JSON.parse(localStorage.getItem(KEEP) || "null"); if (kept) fill(kept); } catch (x) {}
+  // ski-prefs-keep-v2: if alerts were on before (picks kept + notifications allowed), quietly put them back -
+  // re-register, re-subscribe and re-save - so a new version, a cleared registration or a renewed push key never switches them off.
+  function heal(reg) {
+    var p = kept; if (!p) return null;
+    var r = reg ? Promise.resolve(reg) : navigator.serviceWorker.register("/ski-sw.js", { scope: SCOPE }).then(whenActive);
+    return r.then(function (rg) {
+      return rg.pushManager.getSubscription().then(function (s) { return s || rg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey(VAPID) }); });
+    }).then(function (s) {
+      sub = s;
+      return post({ action: "save", sub: s.toJSON(), prefs: p, page: location.origin + SCOPE }).then(function (d) { if (d && d.ok) setOn(true); });
+    });
+  }
+  var canHeal = !!kept && Notification.permission === "granted";
+  findReg().then(function (reg) {
+    return (reg ? reg.pushManager.getSubscription() : Promise.resolve(null)).then(function (s) {
+      if (!s) return canHeal ? heal(reg) : null;
+      sub = s; setOn(true);
+      return post({ action: "get", endpoint: s.endpoint }).then(function (d) {
+        if (d && d.ok && d.prefs) { fill(d.prefs); keep(d.prefs); }
+        else if (canHeal) return heal(reg);
+      });
+    });
   }).catch(function () {});
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var p = prefs();
-    if (!p.morning && !p.powder && !p.lifts.length && !p.terrain.length) { say("Pick at least one alert.", true); return; }
+    if (!p.morning && !p.powder && !p.forecast && !p.lifts.length && !p.terrain.length) { say("Pick at least one alert.", true); return; }
     btnSave.disabled = true; say("Setting up...");
     var getSub = sub ? Promise.resolve(sub) : Notification.requestPermission().then(function (perm) {
       if (perm !== "granted") throw new Error(perm === "denied" ? "Notifications are blocked for this site. Allow them in your browser's site settings, then try again." : "Notifications weren't allowed, so alerts are off.");
@@ -427,8 +464,9 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
       return post({ action: "save", sub: s.toJSON(), prefs: p, page: location.origin + SCOPE });
     }).then(function (d) {
       if (!d || !d.ok) throw new Error((d && d.error) || "Couldn't save. Try again.");
-      setOn(true);
+      setOn(true); keep(p);
       say(d.created ? "Alerts are on. You can close this page and they'll still arrive." : "Saved.");
+      done(d.created ? "Alerts are on" : "Alerts saved");
     }).catch(function (err) { say((err && err.message) || "Something went wrong. Try again.", true); })
       .then(function () { btnSave.disabled = false; });
   });
@@ -443,7 +481,7 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
     if (!sub) return;
     var ep = sub.endpoint;
     sub.unsubscribe().catch(function () {}).then(function () { return post({ action: "delete", endpoint: ep }); }).then(function () {
-      sub = null; setOn(false); say("Alerts are off for this device.");
+      sub = null; kept = null; try { localStorage.removeItem(KEEP); } catch (x) {} setOn(false); say("Alerts are off for this device.");
     });
   });
 })();
