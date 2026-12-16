@@ -3,6 +3,7 @@
 // runSkiAlerts() is called every 5 minutes (netlify/functions/ski-alerts-schedule.mts) and sends:
 //   morning report / powder alert - once a day, when the resort posts today's snow numbers (before noon)
 //   lift opens / bowl opens        - when it goes from closed to open, at most once per lift or bowl per day
+//   lift-closes-v1 (opt-in 'closes'): a picked lift/bowl closes or goes on hold between 9:30am and 3:30pm, and when it reopens
 // @ts-ignore (web-push ships no types)
 import * as webpushNs from "web-push";
 const webpush: any = (webpushNs as any).default || webpushNs;
@@ -15,13 +16,13 @@ const TZ = "America/Edmonton";
 const DEFAULT_PAGE = "https://bc.realestate/fernie/ski-conditions";
 const SOURCE = "From the Fernie Alpine Resort snow report.";
 export const POWDER_STEPS = [0, 5, 10, 15, 20, 30];
-export type SkiPrefs = { morning: boolean; powder: number; forecast: number; lifts: string[]; terrain: string[] };
+export type SkiPrefs = { morning: boolean; powder: number; forecast: number; closes: boolean; lifts: string[]; terrain: string[] };
 
 export function cleanPrefs(p: any): SkiPrefs {
   const list = (v: any) => (Array.isArray(v) ? [...new Set(v.map((x: any) => String(x || "").trim().slice(0, 60)).filter(Boolean))].slice(0, 20) as string[] : []);
   const powder = Number(p?.powder) || 0;
   const forecast = Number(p?.forecast) || 0; // forecast-powder-v1: evening heads-up when this much snow is forecast by 9am
-  return { morning: p?.morning === true, powder: POWDER_STEPS.includes(powder) ? powder : 0, forecast: POWDER_STEPS.includes(forecast) ? forecast : 0, lifts: list(p?.lifts), terrain: list(p?.terrain) };
+  return { morning: p?.morning === true, closes: p?.closes === true, powder: POWDER_STEPS.includes(powder) ? powder : 0, forecast: POWDER_STEPS.includes(forecast) ? forecast : 0, lifts: list(p?.lifts), terrain: list(p?.terrain) };
 }
 
 let ready: boolean | null = null;
@@ -78,7 +79,8 @@ function localNow() {
   const d = new Date();
   const date = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hourCycle: "h23" }).format(d));
-  return { date, hour };
+  const minute = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, minute: "2-digit" }).format(d));
+  return { date, hour, minute };
 }
 const joinNames = (a: string[]) => (a.length <= 1 ? a[0] || "" : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
 const num = (v: string) => Number(String(v || "").replace(/[^\d.-]/g, "")) || 0;
@@ -95,11 +97,11 @@ export async function runSkiAlerts(opts: { dry?: boolean; force?: string } = {})
   const r = await skiFernieReport();
   if (!r.ok) return { log: ["feed not reachable, nothing sent"] };
   const sb = sbChat();
-  const { date: today, hour } = localNow();
+  const { date: today, hour, minute } = localNow();
   const { data: state } = await sb.from("ski_alert_state").select("*").eq("resort", "fernie").maybeSingle();
   const prev: Snap | null = state?.snapshot || null;
   const notified: Record<string, string> = {};
-  for (const [k, v] of Object.entries(prev?.notified || {})) if (v === today) notified[k] = v as string;
+  for (const [k, v] of Object.entries(prev?.notified || {})) if (String(v).startsWith(today)) notified[k] = v as string; // lift-closes-v1: some values are date + time
 
   const liftsOpened = prev ? r.lifts.filter((l) => l.state === "open" && prev.lifts[l.name] !== "open" && notified["lift:" + l.name] !== today).map((l) => l.name) : [];
   const bowlsOpened: { name: string; runs: string[] }[] = [];
@@ -107,16 +109,26 @@ export async function runSkiAlerts(opts: { dry?: boolean; force?: string } = {})
     const open = b.runs.filter((x) => x.state === "open");
     if (open.length && !((prev.bowls || {})[b.name] > 0) && notified["bowl:" + b.name] !== today) bowlsOpened.push({ name: b.name, runs: open.map((x) => x.name) });
   }
+  // lift-closes-v1: closes / holds during the ski day (not the normal end-of-day close), and reopenings after one we reported.
+  // A lift that flickers between hold and open only re-alerts a close after 20 minutes.
+  const mins = hour * 60 + minute, skiDay = mins >= 9 * 60 + 30 && mins < 15 * 60 + 30;
+  const closedAt = (k: string) => Number(String(notified[k] || "").split(" ")[1]) || 0;
+  const recentClose = (k: string) => Date.now() - closedAt(k) < 20 * 60000;
+  const liftsClosed = prev && skiDay ? r.lifts.filter((l) => l.state !== "open" && prev.lifts[l.name] === "open" && !recentClose("closed:lift:" + l.name)) : [];
+  const liftsReopened = prev ? r.lifts.filter((l) => l.state === "open" && prev.lifts[l.name] !== "open" && notified["closed:lift:" + l.name]).map((l) => l.name) : [];
+  const bowlsClosed = prev && skiDay ? r.bowls.filter((b) => !b.runs.some((x) => x.state === "open") && (prev.bowls || {})[b.name] > 0 && !recentClose("closed:bowl:" + b.name)).map((b) => b.name) : [];
+  const bowlsReopened = prev ? r.bowls.filter((b) => b.runs.some((x) => x.state === "open") && !((prev.bowls || {})[b.name] > 0) && notified["closed:bowl:" + b.name]).map((b) => b.name) : [];
   const snowToday = stampDate(r.updated.snow) === today;
   const morningDue = opts.force === "morning" || (snowToday && hour >= 5 && hour < 12 && state?.morning_sent_on !== today);
   // forecast-powder-v1: once each evening (6-9pm local), a heads-up for people whose forecast threshold is met by 9am tomorrow
   const forecastDue = opts.force === "forecast" || (hour >= 18 && hour < 21 && notified["forecast"] !== today);
   const wx = forecastDue ? await weatherFernie() : null;
   const snowComing = wx && wx.ok ? Math.round(wx.snowBy9am) : 0;
-  log.push(`local ${today} ${hour}h; snow stamp ${r.updated.snow}; morning due: ${morningDue}; lifts opened: ${liftsOpened.join(", ") || "-"}; bowls opened: ${bowlsOpened.map((b) => b.name).join(", ") || "-"}; forecast due: ${forecastDue} (${snowComing} cm by 9am)${prev ? "" : " (first run, saving baseline)"}`);
+  log.push(`local ${today} ${hour}h; snow stamp ${r.updated.snow}; morning due: ${morningDue}; lifts opened: ${liftsOpened.join(", ") || "-"}; bowls opened: ${bowlsOpened.map((b) => b.name).join(", ") || "-"}; forecast due: ${forecastDue} (${snowComing} cm by 9am); closed: ${[...liftsClosed.map((l) => l.name), ...bowlsClosed].join(", ") || "-"}; reopened: ${[...liftsReopened, ...bowlsReopened].join(", ") || "-"}${prev ? "" : " (first run, saving baseline)"}`);
 
   let sent = 0, matched = 0;
-  if ((morningDue || liftsOpened.length || bowlsOpened.length || (forecastDue && snowComing >= 5)) && (opts.dry || setup())) {
+  const changes = liftsClosed.length + liftsReopened.length + bowlsClosed.length + bowlsReopened.length;
+  if ((morningDue || liftsOpened.length || bowlsOpened.length || changes || (forecastDue && snowComing >= 5)) && (opts.dry || setup())) {
     const { data: subs } = await sb.from("ski_alert_subs").select("endpoint, keys, prefs, page_url").eq("resort", "fernie").range(0, 9999);
     const snow24 = num(r.snow.last24);
     const lifts = `${r.liftsOpen} of ${r.lifts.length} lifts`;
@@ -143,6 +155,19 @@ export async function runSkiAlerts(opts: { dry?: boolean; force?: string } = {})
       const myLifts = liftsOpened.filter((n) => p.lifts.includes(n));
       if (myLifts.length) parts.push({ title: `Fernie: ${joinNames(myLifts)} ${myLifts.length === 1 ? "is" : "are"} open`, body: `${lifts} running now.` });
       const myBowls = bowlsOpened.filter((b) => p.terrain.includes(b.name));
+      // lift-closes-v1
+      if (p.closes) {
+        const shut = liftsClosed.filter((l) => p.lifts.includes(l.name));
+        const held = shut.filter((l) => l.state === "hold"), down = shut.filter((l) => l.state !== "hold");
+        const why = held.map((l) => l.status).filter(Boolean)[0];
+        if (held.length) parts.push({ title: `Fernie: ${joinNames(held.map((l) => l.name))} ${held.length === 1 ? "is" : "are"} on hold`, body: why ? `Resort says: ${why.toLowerCase()}.` : "Stopped for now." });
+        if (down.length) parts.push({ title: `Fernie: ${joinNames(down.map((l) => l.name))} ${down.length === 1 ? "has" : "have"} closed`, body: `${lifts} still running.` });
+        const back = liftsReopened.filter((n) => p.lifts.includes(n) && !myLifts.includes(n));
+        if (back.length) parts.push({ title: `Fernie: ${joinNames(back)} ${back.length === 1 ? "is" : "are"} open again`, body: `${lifts} running now.` });
+        const bShut = bowlsClosed.filter((n) => p.terrain.includes(n)), bBack = bowlsReopened.filter((n) => p.terrain.includes(n));
+        if (bShut.length) parts.push({ title: `Fernie: ${joinNames(bShut)} ${bShut.length === 1 ? "has" : "have"} closed`, body: "No runs open there right now." });
+        if (bBack.length) parts.push({ title: `Fernie: ${joinNames(bBack)} ${bBack.length === 1 ? "is" : "are"} open again`, body: "Runs open there again." });
+      }
       if (myBowls.length) parts.push({ title: `Fernie: ${joinNames(myBowls.map((b) => b.name))} ${myBowls.length === 1 ? "is" : "are"} open`, body: "Open now: " + myBowls.flatMap((b) => b.runs).slice(0, 6).join(", ") + "." });
       if (!parts.length) continue;
       matched++;
@@ -160,6 +185,12 @@ export async function runSkiAlerts(opts: { dry?: boolean; force?: string } = {})
   if (!opts.dry) {
     for (const n of liftsOpened) notified["lift:" + n] = today;
     for (const b of bowlsOpened) notified["bowl:" + b.name] = today;
+    // lift-closes-v1: remember reported closes (with the time, for the 20-minute flicker guard); a reopen clears it
+    const stamp = today + " " + Date.now();
+    for (const l of liftsClosed) notified["closed:lift:" + l.name] = stamp;
+    for (const n of bowlsClosed) notified["closed:bowl:" + n] = stamp;
+    for (const n of liftsReopened) delete notified["closed:lift:" + n];
+    for (const n of bowlsReopened) delete notified["closed:bowl:" + n];
     if (forecastDue && opts.force !== "forecast") notified["forecast"] = today;
     const { error: stateErr } = await sb.from("ski_alert_state").upsert({
       resort: "fernie",
