@@ -161,12 +161,14 @@ export async function runSkiAlerts(opts: { dry?: boolean; force?: string } = {})
     for (const n of liftsOpened) notified["lift:" + n] = today;
     for (const b of bowlsOpened) notified["bowl:" + b.name] = today;
     if (forecastDue && opts.force !== "forecast") notified["forecast"] = today;
-    await sb.from("ski_alert_state").upsert({
+    const { error: stateErr } = await sb.from("ski_alert_state").upsert({
       resort: "fernie",
       snapshot: snapOf(r, notified),
       morning_sent_on: morningDue && opts.force !== "morning" ? today : state?.morning_sent_on || null,
       updated_at: new Date().toISOString(),
     }, { onConflict: "resort" });
+    // ski-state-err-v1: without a saved snapshot every run is a "first run" and no lift/terrain alert can ever fire - say so loudly
+    if (stateErr) { console.error("ski_alert_state save failed", stateErr.message); log.push("STATE SAVE FAILED: " + stateErr.message); }
   }
   return { log, sent, matched };
 }
