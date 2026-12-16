@@ -1,0 +1,404 @@
+---
+/* ski-conditions-v5: tidier alerts panel (tiles, "All" for lifts and terrain), alerts button beside the title.
+   ski-conditions-v4 (live + alerts): push alerts panel (ski-alerts-v1) added under the header.
+   ski-conditions-v3 (live): live Fernie Alpine Resort conditions. The data block is components/SkiConditions.astro;
+   while the page is open it re-fetches /fernie/ski-conditions/live every minute and swaps the block in place,
+   flashing anything that changed. Data: src/lib/skiFernie.ts (resort feed, cached 2 min). Fernie only. */
+import { createClient } from "@supabase/supabase-js";
+import Layout from "../../layouts/Layout.astro";
+import SiteNav from "../../components/SiteNav.astro";
+import SkiConditions from "../../components/SkiConditions.astro";
+import { getSite } from "../../lib/getSite";
+import { getNavIntentPages } from "../../lib/getNavIntentPages";
+import { skiFernieReport, SKI_SOURCE_URL } from "../../lib/skiFernie";
+import { env } from "../../lib/demoChat";
+
+export const prerender = false;
+
+const city = String(Astro.params.city || "").toLowerCase().trim();
+if (city !== "fernie") return Astro.redirect(`/${city || ""}`, 302);
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const requestHostname = Astro.url.hostname.replace(/\.localhost$/, ".bc.realestate").toLowerCase().replace(/^www\./, "");
+const siteHostname = requestHostname === "localhost" || requestHostname === "127.0.0.1" ? "bc.realestate" : requestHostname;
+const siteRow: any = await getSite(siteHostname, city);
+const site: any = { ...(siteRow || {}), city, site_name: siteRow?.site_name || "Fernie Homes", accent_color: siteRow?.accent_color || "#2f6f73" };
+const navIntentPages = await getNavIntentPages(supabase, site?.id);
+const accent = site.accent_color || "#2f6f73";
+
+const r = await skiFernieReport();
+// ski-alerts-v1: what people can pick (from today's feed; the resort's own names, so they match the alert job)
+const DEFAULT_LIFTS = ["Timber Bowl Express Quad", "White Pass Quad", "Elk Quad Chair", "Great Bear Express Quad", "Polar Peak Chair", "Deer Triple Chair", "Boomerang Triple Chair", "Haul Back T-Bar", "Mighty Moose Platter", "Mini Moose"];
+const DEFAULT_BOWLS = ["Cedar Bowl", "Lizard Bowl", "Currie Bowl", "Polar Peak", "Timber Bowl", "Siberia Bowl", "Lower Mountain"];
+const liftNames = r.lifts.length ? r.lifts.map((l) => l.name) : DEFAULT_LIFTS;
+const bowlNames = r.bowls.length ? r.bowls.map((b) => b.name) : DEFAULT_BOWLS;
+const vapidKey = env("PUBLIC_VAPID_KEY");
+// the CDN keeps the full page 2 minutes; the live block refreshes itself every minute after load
+Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, stale-while-revalidate=120");
+---
+
+<Layout
+  title="Fernie Ski Conditions Today: Lifts, Terrain & Snow Report"
+  description="Live Fernie Alpine Resort conditions: which lifts are running, open terrain by bowl, groomed runs, new snow, base depth and mountain temperatures. Updated through the day."
+  accentColor={accent}
+  city={city}
+  site={site}
+>
+  <Fragment slot="head">
+    <link rel="manifest" href="/ski.webmanifest" />
+    <link rel="apple-touch-icon" href="/ski-icons/icon-192.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Fernie Snow" />
+  </Fragment>
+  <SiteNav city={city} site={site} areas={[]} types={["house", "condo", "townhouse", "mobile", "land"]} intentPages={navIntentPages} showAreaNav={false} areaListingCounts={{}} />
+
+  <main class="skic" style={"--skic-accent:" + accent}>
+    <header class="skic__head">
+      <div>
+        <p class="skic__kicker">Fernie Alpine Resort</p>
+        <h1>Ski conditions today</h1>
+        <p class="skic__lede">Lifts, terrain, grooming and snow, straight from the resort. Leave this page open and it keeps itself up to date.</p>
+      </div>
+      <button type="button" class="skic__bell" data-open-alerts aria-controls="skic-alerts" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
+        <span>Get ski alerts</span>
+      </button>
+    </header>
+
+    <section class="skic__alerts" id="skic-alerts" hidden>
+      <div class="skic__alerts-head">
+        <h2>Ski alerts</h2>
+        <p>A notification on your phone or computer when it matters. No sign-up, and you can turn them off any time.</p>
+      </div>
+      <p class="skic__alerts-msg" data-msg role="status"></p>
+      <div class="skic__ios" data-ios hidden>
+        <b>On iPhone or iPad:</b> tap the Share button, then <b>Add to Home Screen</b>. Open <b>Fernie Snow</b> from your home screen and tap <b>Get ski alerts</b> there. (Apple only allows alerts from home-screen apps.)
+      </div>
+      <form data-form>
+        <fieldset>
+          <legend>Every morning</legend>
+          <div class="skic__picks skic__picks--two">
+            <label class="skic__check"><input type="checkbox" name="morning" checked /><span>Morning report<small>New snow, lifts and runs open, once the resort posts it</small></span></label>
+            <label class="skic__check skic__check--select"><span>Powder alert<small>When new snow in 24 hrs reaches</small></span>
+              <select name="powder"><option value="0">Off</option><option value="5">5+ cm</option><option value="10" selected>10+ cm</option><option value="15">15+ cm</option><option value="20">20+ cm</option><option value="30">30+ cm</option></select>
+            </label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>When a lift opens</legend>
+          <label class="skic__all"><input type="checkbox" data-all="lift" /> All lifts</label>
+          <div class="skic__picks">{liftNames.map((n) => <label class="skic__check"><input type="checkbox" name="lift" value={n} /><span>{n}</span></label>)}</div>
+        </fieldset>
+        <fieldset>
+          <legend>When terrain opens</legend>
+          <label class="skic__all"><input type="checkbox" data-all="bowl" /> All terrain</label>
+          <div class="skic__picks">{bowlNames.map((n) => <label class="skic__check"><input type="checkbox" name="bowl" value={n} /><span>{n}</span></label>)}</div>
+        </fieldset>
+        <div class="skic__alerts-actions">
+          <button type="submit" class="skic__btn" data-save>Turn on alerts</button>
+          <button type="button" class="skic__btn skic__btn--ghost" data-test hidden>Send a test</button>
+          <button type="button" class="skic__btn skic__btn--ghost" data-off hidden>Turn off alerts</button>
+        </div>
+      </form>
+    </section>
+
+    <SkiConditions r={r} />
+
+    <footer class="skic__foot">
+      <p>Conditions come from the <a href={SKI_SOURCE_URL} rel="noopener">Fernie Alpine Resort snow report</a>. Always check the resort before you head up.</p>
+      <a class="skic__cta" href="/fernie/collections">Looking for a place near the hill? Browse Fernie homes <span aria-hidden="true">&rarr;</span></a>
+    </footer>
+  </main>
+</Layout>
+
+<script is:inline>/* ski-live-v1: refresh the live block every minute while the page is visible */
+(function () {
+  var URL_LIVE = "/fernie/ski-conditions/live", EVERY = 60000, last = Date.now(), busy = false;
+  function box() { return document.getElementById("skic-live"); }
+  function age() {
+    var b = box(), el = b && b.querySelector("[data-age]"); if (!el) return;
+    var t = Date.parse(b.getAttribute("data-fetched") || ""); if (!t) return;
+    var m = Math.floor((Date.now() - t) / 60000);
+    el.textContent = m < 1 ? "checked just now" : "checked " + m + " min ago";
+  }
+  function tick() {
+    if (busy || document.hidden) return;
+    busy = true; last = Date.now();
+    fetch(URL_LIVE, { cache: "no-store", headers: { Accept: "text/html" } })
+      .then(function (res) { return res.ok ? res.text() : ""; })
+      .then(function (html) {
+        if (!html) return;
+        var fresh = new DOMParser().parseFromString(html, "text/html").getElementById("skic-live");
+        var cur = box();
+        if (!fresh || !cur) return;
+        if (fresh.getAttribute("data-ok") !== "1" && cur.getAttribute("data-ok") === "1") return; // keep good data if the resort blips
+        cur.setAttribute("data-fetched", fresh.getAttribute("data-fetched") || "");
+        cur.setAttribute("data-ok", fresh.getAttribute("data-ok") || "0");
+        if (fresh.innerHTML === cur.innerHTML) return;
+        var before = {};
+        cur.querySelectorAll("[data-k]").forEach(function (e) { before[e.getAttribute("data-k")] = e.getAttribute("data-v"); });
+        cur.innerHTML = fresh.innerHTML;
+        cur.querySelectorAll("[data-k]").forEach(function (e) {
+          var k = e.getAttribute("data-k");
+          if (k in before && before[k] !== e.getAttribute("data-v")) e.classList.add("is-changed");
+        });
+      })
+      .catch(function () {})
+      .then(function () { busy = false; age(); });
+  }
+  age();
+  setInterval(age, 20000);
+  setInterval(tick, EVERY);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && Date.now() - last > 30000) tick(); });
+})();
+</script>
+
+<script is:inline define:vars={{ VAPID: vapidKey }}>/* ski-alerts-v1: subscribe this browser to push alerts (service worker /ski-sw.js, scope = this page) */
+(function () {
+  var SCOPE = "/fernie/ski-conditions", API = "/api/ski-alerts";
+  var panel = document.getElementById("skic-alerts"), opener = document.querySelector("[data-open-alerts]");
+  if (!panel || !opener) return;
+  var form = panel.querySelector("[data-form]"), msg = panel.querySelector("[data-msg]"), ios = panel.querySelector("[data-ios]");
+  var btnSave = panel.querySelector("[data-save]"), btnTest = panel.querySelector("[data-test]"), btnOff = panel.querySelector("[data-off]");
+  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  var supported = !!VAPID && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  var sub = null;
+
+  function say(t, bad) { msg.textContent = t || ""; msg.classList.toggle("is-bad", !!bad); }
+  function open(show) { panel.hidden = !show; opener.setAttribute("aria-expanded", show ? "true" : "false"); }
+  function setOn(on) {
+    btnSave.textContent = on ? "Save changes" : "Turn on alerts";
+    btnTest.hidden = !on; btnOff.hidden = !on;
+    opener.classList.toggle("is-on", on);
+    opener.querySelector("span").textContent = on ? "Alerts on" : "Get ski alerts";
+  }
+  function checked(name) { return [].slice.call(form.querySelectorAll('input[name="' + name + '"]:checked')).map(function (i) { return i.value; }); }
+  function prefs() { return { morning: form.morning.checked, powder: Number(form.powder.value) || 0, lifts: checked("lift"), terrain: checked("bowl") }; }
+  function fill(p) {
+    form.morning.checked = !!p.morning;
+    form.powder.value = String(p.powder || 0);
+    form.querySelectorAll('input[name="lift"]').forEach(function (i) { i.checked = (p.lifts || []).indexOf(i.value) > -1; });
+    form.querySelectorAll('input[name="bowl"]').forEach(function (i) { i.checked = (p.terrain || []).indexOf(i.value) > -1; });
+    syncAll("lift"); syncAll("bowl");
+  }
+  function syncAll(name) {
+    var all = form.querySelector('[data-all="' + name + '"]'); if (!all) return;
+    var boxes = form.querySelectorAll('input[name="' + name + '"]'), n = 0;
+    boxes.forEach(function (b) { if (b.checked) n++; });
+    all.checked = n > 0 && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length;
+  }
+  form.addEventListener("change", function (e) {
+    var t = e.target, group = t && t.getAttribute && t.getAttribute("data-all");
+    if (group) form.querySelectorAll('input[name="' + group + '"]').forEach(function (b) { b.checked = t.checked; });
+    syncAll("lift"); syncAll("bowl");
+  });
+  function post(body) {
+    return fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false }; }); });
+  }
+  function appKey(b) {
+    var s = atob((b + "===".slice((b.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/")), a = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+    return a;
+  }
+  function findReg() {
+    return navigator.serviceWorker.getRegistrations().then(function (list) {
+      for (var i = 0; i < list.length; i++) { var w = list[i].active || list[i].waiting || list[i].installing; if (w && /\/ski-sw\.js/.test(w.scriptURL)) return list[i]; }
+      return null;
+    });
+  }
+  function whenActive(reg) {
+    return new Promise(function (res) {
+      if (reg.active) return res(reg);
+      var w = reg.installing || reg.waiting; if (!w) return res(reg);
+      w.addEventListener("statechange", function () { if (w.state === "activated") res(reg); });
+    });
+  }
+
+  opener.addEventListener("click", function () { open(panel.hidden); if (!panel.hidden) panel.scrollIntoView({ behavior: "smooth", block: "nearest" }); });
+  if (/[?&]app=1/.test(location.search) && standalone) open(true);
+
+  if (!supported) {
+    form.hidden = true;
+    if (isIOS && !standalone) ios.hidden = false;
+    else say("This browser can't show notifications. Try Chrome, Edge or Firefox on your phone or computer.", true);
+    return;
+  }
+  if (Notification.permission === "denied") say("Notifications are blocked for this site. Allow them in your browser's site settings, then come back.", true);
+
+  findReg().then(function (reg) { return reg ? reg.pushManager.getSubscription() : null; }).then(function (s) {
+    if (!s) return;
+    sub = s; setOn(true);
+    return post({ action: "get", endpoint: s.endpoint }).then(function (d) { if (d && d.ok && d.prefs) fill(d.prefs); });
+  }).catch(function () {});
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var p = prefs();
+    if (!p.morning && !p.powder && !p.lifts.length && !p.terrain.length) { say("Pick at least one alert.", true); return; }
+    btnSave.disabled = true; say("Setting up...");
+    var getSub = sub ? Promise.resolve(sub) : Notification.requestPermission().then(function (perm) {
+      if (perm !== "granted") throw new Error(perm === "denied" ? "Notifications are blocked for this site. Allow them in your browser's site settings, then try again." : "Notifications weren't allowed, so alerts are off.");
+      return navigator.serviceWorker.register("/ski-sw.js", { scope: SCOPE });
+    }).then(whenActive).then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (s) { return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey(VAPID) }); });
+    });
+    getSub.then(function (s) {
+      sub = s;
+      return post({ action: "save", sub: s.toJSON(), prefs: p, page: location.origin + SCOPE });
+    }).then(function (d) {
+      if (!d || !d.ok) throw new Error((d && d.error) || "Couldn't save. Try again.");
+      setOn(true);
+      say(d.created ? "Alerts are on. You can close this page and they'll still arrive." : "Saved.");
+    }).catch(function (err) { say((err && err.message) || "Something went wrong. Try again.", true); })
+      .then(function () { btnSave.disabled = false; });
+  });
+
+  btnTest.addEventListener("click", function () {
+    if (!sub) return;
+    say("Sending a test...");
+    post({ action: "test", endpoint: sub.endpoint }).then(function (d) { say(d && d.ok ? "Test sent. It should pop up in a few seconds." : (d && d.error) || "The test didn't send.", !(d && d.ok)); });
+  });
+
+  btnOff.addEventListener("click", function () {
+    if (!sub) return;
+    var ep = sub.endpoint;
+    sub.unsubscribe().catch(function () {}).then(function () { return post({ action: "delete", endpoint: ep }); }).then(function () {
+      sub = null; setOn(false); say("Alerts are off for this device.");
+    });
+  });
+})();
+</script>
+
+<style is:global>
+  .skic { --skic-ink: #14201c; --skic-mute: #5d6863; --skic-line: #e3dfd7; --skic-open: #1f8a4c; --skic-hold: #d29a12; --skic-closed: #c2453a; box-sizing: border-box; width: min(1400px, calc(100% - 80px)); margin: 0 auto; padding: 40px 0 72px; color: var(--skic-ink); font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  .skic *, .skic *::before, .skic *::after { box-sizing: border-box; }
+  .skic__kicker { margin: 0 0 8px; font: 800 .74rem/1 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--skic-accent); }
+  .skic h1 { margin: 0; font: 600 clamp(2rem, 4.2vw, 3rem)/1.05 Fraunces, Georgia, serif; letter-spacing: -.02em; }
+  .skic__lede { max-width: 640px; margin: 12px 0 0; font-size: 1rem; line-height: 1.5; color: var(--skic-mute); }
+  .skic__lede a, .skic__foot a:not(.skic__cta) { color: var(--skic-accent); }
+  .skic__tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 28px 0 22px; }
+  .skic__tile { padding: 16px 14px 14px; border: 1px solid var(--skic-line); border-radius: 6px; background: #fff; }
+  .skic__tile b { display: block; font: 600 clamp(1.6rem, 2.6vw, 2.1rem)/1 Fraunces, Georgia, serif; letter-spacing: -.02em; }
+  .skic__tile b small { margin-left: 3px; font: 600 .8rem/1 "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--skic-mute); }
+  .skic__tile span { display: block; margin-top: 8px; font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--skic-mute); }
+  .skic__tile--hero { border-color: transparent; background: var(--skic-accent); color: #fff; }
+  .skic__tile--hero b small, .skic__tile--hero span { color: rgba(255, 255, 255, .85); }
+  .skic__cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .skic__stack { display: grid; gap: 16px; }
+  .skic__card, .skic__section { padding: 20px 22px; border: 1px solid var(--skic-line); border-radius: 6px; background: #fff; }
+  .skic__section { margin-top: 16px; }
+  .skic__cardhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 14px; }
+  .skic h2 { margin: 0; font: 600 1.3rem/1.15 Fraunces, Georgia, serif; letter-spacing: -.01em; }
+  .skic time { font-size: .76rem; color: var(--skic-mute); white-space: nowrap; }
+  .skic ul { margin: 0; padding: 0; list-style: none; }
+  .skic__dot { display: inline-block; flex: none; width: 9px; height: 9px; margin-right: 10px; border-radius: 50%; background: var(--skic-closed); }
+  .is-open > .skic__dot { background: var(--skic-open); box-shadow: 0 0 0 3px color-mix(in srgb, var(--skic-open) 18%, transparent); }
+  .is-hold > .skic__dot, .is-standby > .skic__dot { background: var(--skic-hold); }
+  .skic__lifts li { display: flex; align-items: center; padding: 10px 0; border-top: 1px solid var(--skic-line); font-weight: 600; }
+  .skic__lifts li:first-child { border-top: 0; }
+  .skic__lifts em { margin-left: auto; font-style: normal; font-size: .82rem; font-weight: 700; color: var(--skic-mute); }
+  .skic__lifts li.is-open em { color: var(--skic-open); }
+  .skic__lifts li.is-hold em { color: var(--skic-hold); }
+  .skic__temps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .skic__temps span { display: block; font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--skic-mute); }
+  .skic__temps b { display: block; margin: 6px 0 4px; font: 600 1.9rem/1 Fraunces, Georgia, serif; }
+  .skic__temps b i { font-style: normal; font-size: 1.1rem; color: var(--skic-mute); }
+  .skic__temps small { font-size: .88rem; color: var(--skic-ink); }
+  .skic__note { margin: 12px 0 0; font-size: .78rem; color: var(--skic-mute); }
+  .skic__snow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; }
+  .skic__snow b { display: block; font: 600 1.7rem/1 Fraunces, Georgia, serif; }
+  .skic__snow span { display: block; margin-top: 6px; font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--skic-mute); }
+  .skic__extras { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 16px !important; padding-top: 14px !important; border-top: 1px solid var(--skic-line); font-size: .88rem; color: var(--skic-mute); }
+  .skic__extras b { margin-left: 4px; color: var(--skic-ink); }
+  .skic__legend { display: flex; gap: 18px; margin: -4px 0 16px; font-size: .8rem; color: var(--skic-mute); }
+  .skic__legend > span { display: inline-flex; align-items: center; }
+  .skic__legend .skic__dot { margin-right: 6px; }
+  .skic__bowls { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+  .skic__bowl { padding: 14px 16px; border-radius: 6px; background: #f6f4ef; }
+  .skic__bowl h3, .skic__groom h3 { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 8px; font: 700 .95rem/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  .skic__bowl h3 small { font-size: .76rem; font-weight: 700; color: var(--skic-mute); }
+  .skic__bowl li { display: flex; align-items: center; padding: 4px 0; font-size: .9rem; }
+  .skic__bowl li.is-closed { color: var(--skic-mute); }
+  .skic__groom { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 24px; }
+  .skic__groom li { display: flex; align-items: center; padding: 5px 0; font-size: .92rem; border-top: 1px solid var(--skic-line); }
+  .skic__groom li:first-child { border-top: 0; }
+  .skic__groom em { margin-left: auto; font-style: normal; font-size: .74rem; font-weight: 700; color: var(--skic-mute); }
+  .skic__lvl { flex: none; width: 11px; height: 11px; margin-right: 10px; }
+  .skic__lvl--green { border-radius: 50%; background: #1f8a4c; }
+  .skic__lvl--blue { background: #1f5fbf; }
+  .skic__lvl--black { background: #111; transform: rotate(45deg) scale(.85); }
+  .skic__lvl--none { border: 1px solid var(--skic-line); border-radius: 50%; }
+  .skic__comments p { max-width: 760px; margin: 0 0 10px; font-size: .98rem; line-height: 1.55; }
+  .skic__comments p.skic__first { font: 600 1.1rem/1.35 Fraunces, Georgia, serif; }
+  .skic__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-top: 28px; font-size: .86rem; color: var(--skic-mute); }
+  .skic__foot p { margin: 0; }
+  .skic__cta { padding: 11px 16px; border-radius: 4px; background: var(--skic-ink); color: #fff; font-weight: 700; text-decoration: none; }
+  .skic__cta:hover { background: var(--skic-accent); }
+  @media (max-width: 900px) {
+    .skic { width: calc(100% - 32px); padding-top: 28px; }
+    .skic__tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .skic__cols { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .skic__tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .skic__card, .skic__section { padding: 16px; }
+    .skic__cardhead { flex-direction: column; gap: 4px; }
+  }
+  /* ski-alerts-v2: tidy panel - tiles, "All" toggles, button beside the title */
+  .skic .skic__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px 28px; }
+  .skic .skic__head > div { flex: 1 1 520px; min-width: 0; }
+  .skic .skic__bell { flex: none; display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 12px 16px; border: 1px solid var(--skic-ink); border-radius: 4px; background: var(--skic-ink); color: #fff; font: 700 .92rem/1 "Helvetica Neue", Helvetica, Arial, sans-serif; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+  .skic .skic__bell:hover { background: var(--skic-accent); border-color: var(--skic-accent); }
+  .skic .skic__bell.is-on { background: #fff; color: var(--skic-ink); border-color: var(--skic-line); }
+  .skic .skic__bell.is-on svg { color: var(--skic-open); }
+  .skic .skic__alerts { margin: 22px 0 0; padding: 24px 26px 26px; border: 1px solid color-mix(in srgb, var(--skic-accent) 28%, #e3dfd7); border-radius: 6px; background: color-mix(in srgb, var(--skic-accent) 5%, #fff); }
+  .skic .skic__alerts[hidden] { display: none; }
+  .skic .skic__alerts-head h2 { margin: 0; }
+  .skic .skic__alerts-head p { max-width: 640px; margin: 6px 0 0; color: var(--skic-mute); font-size: .93rem; line-height: 1.45; }
+  .skic .skic__alerts-msg { margin: 14px 0 0; padding: 10px 12px; border-radius: 4px; background: color-mix(in srgb, var(--skic-open) 10%, #fff); color: var(--skic-open); font-size: .9rem; font-weight: 700; }
+  .skic .skic__alerts-msg.is-bad { background: color-mix(in srgb, var(--skic-closed) 9%, #fff); color: var(--skic-closed); }
+  .skic .skic__alerts-msg:empty { display: none; }
+  .skic .skic__ios { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--skic-line); border-radius: 4px; background: #fff; font-size: .92rem; line-height: 1.5; }
+  .skic .skic__alerts fieldset { position: relative; min-width: 0; margin: 22px 0 0; padding: 0; border: 0; }
+  .skic .skic__alerts legend { float: left; width: 100%; margin: 0 0 10px; padding: 0; font: 800 .74rem/1.4 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: var(--skic-accent); }
+  .skic .skic__alerts legend + * { clear: both; }
+  .skic .skic__all { position: absolute; top: -2px; right: 0; display: inline-flex; align-items: center; gap: 7px; font-size: .84rem; font-weight: 700; color: var(--skic-ink); cursor: pointer; user-select: none; }
+  .skic .skic__all input { width: 16px; height: 16px; margin: 0; accent-color: var(--skic-accent); }
+  .skic .skic__picks { clear: both; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+  .skic .skic__picks--two { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .skic .skic__check { display: flex; align-items: center; gap: 10px; min-height: 46px; margin: 0; padding: 10px 12px; border: 1px solid var(--skic-line); border-radius: 4px; background: #fff; font-size: .92rem; font-weight: 600; line-height: 1.25; cursor: pointer; transition: border-color .15s, background .15s; }
+  .skic .skic__check:hover { border-color: color-mix(in srgb, var(--skic-accent) 45%, #e3dfd7); }
+  .skic .skic__check:has(input:checked) { border-color: var(--skic-accent); background: color-mix(in srgb, var(--skic-accent) 9%, #fff); }
+  .skic .skic__check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--skic-accent); }
+  .skic .skic__check small { display: block; margin-top: 3px; font-size: .79rem; font-weight: 400; color: var(--skic-mute); }
+  .skic .skic__check--select { justify-content: space-between; cursor: default; }
+  .skic .skic__check--select select { flex: none; padding: 7px 28px 7px 10px; border: 1px solid var(--skic-line); border-radius: 4px; background-color: #fff; font: 600 .9rem/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--skic-ink); }
+  .skic .skic__alerts-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--skic-line); }
+  .skic .skic__btn { padding: 12px 18px; border: 1px solid var(--skic-ink); border-radius: 4px; background: var(--skic-ink); color: #fff; font: 700 .92rem/1 "Helvetica Neue", Helvetica, Arial, sans-serif; cursor: pointer; }
+  .skic .skic__btn:hover { background: var(--skic-accent); border-color: var(--skic-accent); }
+  .skic .skic__btn:disabled { opacity: .6; cursor: wait; }
+  .skic .skic__btn--ghost { background: #fff; color: var(--skic-ink); border-color: var(--skic-line); }
+  .skic .skic__btn--ghost:hover { background: #fff; color: var(--skic-accent); border-color: var(--skic-accent); }
+  .skic .skic__btn[hidden] { display: none; }
+  @media (max-width: 520px) {
+    .skic .skic__alerts { padding: 18px 16px; }
+    .skic .skic__bell { width: 100%; justify-content: center; }
+    .skic .skic__picks { grid-template-columns: 1fr 1fr; }
+    .skic .skic__picks--two { grid-template-columns: 1fr; }
+    .skic .skic__check { font-size: .86rem; padding: 9px 10px; }
+  }
+  /* ski-live-v1 */
+  .skic__status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; margin: 18px 0 0; font-size: .88rem; color: var(--skic-mute); }
+  .skic__status a { color: var(--skic-accent); }
+  .skic__sep { margin: 0 10px; color: var(--skic-line); }
+  .skic__pulse { position: relative; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--skic-open); }
+  .skic__pulse::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--skic-open); animation: skic-pulse 2s ease-out infinite; }
+  @keyframes skic-pulse { from { transform: scale(1); opacity: .6; } to { transform: scale(2.8); opacity: 0; } }
+  .skic [data-k].is-changed { animation: skic-flash 6s ease-out; border-radius: 4px; }
+  @keyframes skic-flash { 0%, 30% { background-color: color-mix(in srgb, var(--skic-accent) 22%, #fff); } 100% { background-color: transparent; } }
+  .skic__tile--hero.is-changed { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--skic-accent) 40%, #fff); }
+  @media (prefers-reduced-motion: reduce) { .skic__pulse::after { animation: none; } .skic [data-k].is-changed { animation: none; outline: 2px solid var(--skic-accent); } }
+</style>
