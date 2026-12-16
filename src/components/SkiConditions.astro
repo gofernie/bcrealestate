@@ -1,5 +1,5 @@
 ---
-/* ski-live-v1: the live part of /fernie/ski-conditions. Rendered by the page, and again by /fernie/ski-conditions/live,
+/* ski-hours-v1 (Fernie time, lifts closed after hours) + ski-live-v1: the live part of /fernie/ski-conditions. Rendered by the page, and again by /fernie/ski-conditions/live,
    which the open page fetches every minute to swap in fresh data. data-k / data-v pairs let the browser spot what changed. */
 import type { SkiReport } from "../lib/skiFernie";
 import { SKI_SOURCE_URL } from "../lib/skiFernie";
@@ -15,18 +15,37 @@ const bowls = r.bowls.map((b) => ({ ...b, open: b.runs.filter((x) => x.state ===
 const groomedByArea = new Map<string, typeof r.groomed>();
 for (const g of r.groomed) { if (!groomedByArea.has(g.area)) groomedByArea.set(g.area, []); groomedByArea.get(g.area)!.push(g); }
 const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+/* ski-hours-v1: Fernie time. The resort's feed keeps saying "open" after the lifts stop for the night, so outside
+   9:00 am - 4:30 pm (or before today's lift report is in) the lifts show as closed, with "Ran today" for the ones that ran. */
+const TZ = "America/Edmonton";
+const now = new Date();
+const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, ...o }).format(now);
+const mins = Number(part({ hour: "2-digit", hourCycle: "h23" })) * 60 + Number(part({ minute: "2-digit" }));
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+const clock = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).format(now).replace(/\s?(AM|PM)$/, (m) => " " + m.trim().toLowerCase());
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const dayOf = (s: string) => { const m = String(s || "").toLowerCase().match(/([a-z]+)\s+(\d{1,2}),\s*(\d{4})/); const i = m ? MONTHS.indexOf(m[1]) : -1; return m && i > -1 ? m[3] + "-" + String(i + 1).padStart(2, "0") + "-" + m[2].padStart(2, "0") : ""; };
+const OPEN_AT = 9 * 60, CLOSE_AT = 16 * 60 + 30;
+const liftsToday = dayOf(r.updated.lifts) === today;
+const evening = mins >= CLOSE_AT && liftsToday;
+const liftsLive = liftsToday && mins >= OPEN_AT && mins < CLOSE_AT;
+const liftsNow = liftsLive ? r.liftsOpen : 0;
+const ranToday = evening ? r.lifts.filter((l) => l.state === "open").length : 0;
+const liftNote = liftsLive ? "" : evening ? "Closed for the night" : "Waiting for today's lift report";
+const reportToday = dayOf(r.updated.report) === today;
 ---
 <div id="skic-live" data-ok={r.ok ? "1" : "0"} data-fetched={r.fetchedAt}>
   <p class="skic__status">
-    {r.ok ? <><span class="skic__pulse" aria-hidden="true" />Live<span class="skic__sep" aria-hidden="true">/</span>Resort report {stamp(r.updated.report)}<span class="skic__sep" aria-hidden="true">/</span><span data-age>checked just now</span></>
+    {r.ok ? <><span class="skic__pulse" aria-hidden="true" />Live<span class="skic__sep" aria-hidden="true">/</span>Resort report {stamp(r.updated.report)}<span class="skic__sep" aria-hidden="true">/</span>{clock} Fernie time<span class="skic__sep" aria-hidden="true">/</span><span data-age>checked just now</span></>
       : <>The resort's report isn't reachable right now. This page will keep trying, or check <a href={SKI_SOURCE_URL} rel="noopener">skifernie.com</a>.</>}
   </p>
 
   {r.ok && (<>
     <section class="skic__tiles" aria-label="At a glance">
       <div class="skic__tile skic__tile--hero" data-k="t-snow24" data-v={r.snow.last24}><b>{cm(r.snow.last24)}<small>cm</small></b><span>New snow, 24 hrs</span></div>
-      <div class="skic__tile" data-k="t-lifts" data-v={String(r.liftsOpen)}><b>{r.liftsOpen}<small>/{liftsTotal}</small></b><span>Lifts open</span></div>
-      <div class="skic__tile" data-k="t-runs" data-v={r.runsOpen}><b>{cm(r.runsOpen)}</b><span>Runs open</span></div>
+      <div class="skic__tile" data-k="t-lifts" data-v={String(liftsNow)}><b>{liftsNow}<small>/{liftsTotal}</small></b><span>{liftsLive ? "Lifts open" : "Lifts open now"}</span>{ranToday > 0 && <em class="skic__tilenote">{ranToday} ran today</em>}</div>
+      <div class="skic__tile" data-k="t-runs" data-v={r.runsOpen}><b>{cm(r.runsOpen)}</b><span>{reportToday ? "Runs open today" : "Runs open (last report)"}</span></div>
       <div class="skic__tile" data-k="t-groomed" data-v={r.runsGroomed}><b>{cm(r.runsGroomed)}</b><span>Runs groomed</span></div>
       <div class="skic__tile" data-k="t-base" data-v={r.snow.base}><b>{cm(r.snow.base)}<small>cm</small></b><span>Base</span></div>
       <div class="skic__tile" data-k="t-season" data-v={r.snow.season}><b>{cm(r.snow.season)}<small>cm</small></b><span>Season total</span></div>
@@ -35,9 +54,10 @@ const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     <div class="skic__cols">
       <section class="skic__card">
         <div class="skic__cardhead"><h2>Lifts</h2><time>{stamp(r.updated.lifts)}</time></div>
+        {liftNote && <p class="skic__liftnote">{liftNote}{evening ? ". Lifts run 9:30 am to 4:30 pm." : ". Statuses below are from the last report."}</p>}
         <ul class="skic__lifts">
           {r.lifts.map((l) => (
-            <li class={"is-" + l.state} data-k={"l-" + key(l.name)} data-v={l.state}><span class="skic__dot" aria-hidden="true" />{l.name}<em>{l.status}</em></li>
+            <li class={"is-" + (liftsLive ? l.state : "closed") + (!liftsLive && evening && l.state === "open" ? " is-ran" : "")} data-k={"l-" + key(l.name)} data-v={liftsLive ? l.state : "closed"}><span class="skic__dot" aria-hidden="true" />{l.name}<em>{liftsLive ? l.status : evening && l.state === "open" ? "Ran today" : "Closed"}</em></li>
           ))}
         </ul>
       </section>
