@@ -5,4 +5,4 @@ export default async () => {
   console.log("ski-alerts-run", r.status, (await r.text()).slice(0, 2000));
   return new Response("ok");
 };
-export const config = { schedule: "*/5 12-23 * * *" };
+export const config = { schedule: "*/5 0-3,12-23 * * *" }; // forecast-powder-v1: evenings too (0-3 UTC = 5-9pm Mountain)

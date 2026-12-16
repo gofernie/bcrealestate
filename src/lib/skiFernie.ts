@@ -36,8 +36,8 @@ export type SkiReport = {
 const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', ndash: "-", mdash: " - ", hellip: "...", deg: " deg", eacute: "e", egrave: "e", agrave: "a", ccedil: "c" };
 const decode = (s: string) =>
   String(s || "")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&#(\d+);?/g, (_, n) => String.fromCharCode(Number(n))) // the resort sometimes drops the ";" (Linda&#39s)
+    .replace(/&#x([0-9a-f]+);?/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
     .replace(/&([a-z]+);/gi, (m, n) => ENT[n.toLowerCase()] ?? m);
 // ascii-v1: plain ASCII out (curly quotes, dashes, accents flattened) so nothing can turn into mojibake
 const ascii = (s: string) =>

@@ -18,6 +18,7 @@ export type WxReport = {
   mountain: WxNow | null;
   snowNext24: number; // cm on the mountain, next 24 hours
   snowNext12: number;
+  snowBy9am: number; // forecast-powder-v1: cm on the mountain from now until 9am (next morning if it is past 9)
   days: WxDay[]; // mountain forecast, today first
   townDays: WxDay[];
 };
@@ -83,11 +84,18 @@ function snowAhead(p: any, hours: number): number {
   return r1(sum);
 }
 
+function hoursTo9am(): number {
+  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Edmonton", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+  const m = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Edmonton", minute: "2-digit" }).format(new Date()));
+  const now = h + m / 60;
+  return Math.max(1, now < 9 ? 9 - now : 24 - now + 9);
+}
+
 let cache: { at: number; data: WxReport } | null = null;
 
 export async function weatherFernie(): Promise<WxReport> {
   if (cache && Date.now() - cache.at < 30 * 60 * 1000) return cache.data;
-  const empty: WxReport = { ok: false, fetchedAt: new Date().toISOString(), town: null, mountain: null, snowNext24: 0, snowNext12: 0, days: [], townDays: [] };
+  const empty: WxReport = { ok: false, fetchedAt: new Date().toISOString(), town: null, mountain: null, snowNext24: 0, snowNext12: 0, snowBy9am: 0, days: [], townDays: [] };
   try {
     const ac = new AbortController();
     const to = setTimeout(() => ac.abort(), 4000);
@@ -103,6 +111,7 @@ export async function weatherFernie(): Promise<WxReport> {
       mountain: nowOf(mtn),
       snowNext24: snowAhead(mtn, 24),
       snowNext12: snowAhead(mtn, 12),
+      snowBy9am: snowAhead(mtn, hoursTo9am()),
       days: daysOf(mtn),
       townDays: daysOf(town),
     };
