@@ -331,7 +331,8 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
 
 <script is:inline define:vars={{ VAPID: vapidKey }}>/* ski-alerts-v1: subscribe this browser to push alerts (service worker /ski-sw.js, scope = this page) */
 (function () {
-  var SCOPE = "/fernie/ski-conditions", API = "/api/ski-alerts";
+  // ski-scope-v1: the worker's scope must match the installed app's scope (/ski-conditions on fernie.homes), or Android hands the alerts to Chrome instead of the app
+  var SCOPE = (location.pathname.match(/^(.*?\/ski-conditions)/) || [0, "/fernie/ski-conditions"])[1], API = "/api/ski-alerts";
   var panel = document.getElementById("skic-alerts"), opener = document.querySelector("[data-open-alerts]");
   if (!panel || !opener) return;
   var form = panel.querySelector("[data-form]"), msg = panel.querySelector("[data-msg]"), ios = panel.querySelector("[data-ios]");
@@ -394,9 +395,27 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
     for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
     return a;
   }
+  function scopeOf(reg) { try { return new URL(reg.scope).pathname.replace(/\/$/, ""); } catch (x) { return ""; } }
+  // ski-scope-v1: move an alert set up under an old scope (e.g. /fernie/ski-conditions) onto this page's scope, picks and all
+  function migrateOld() {
+    return navigator.serviceWorker.getRegistrations().then(function (list) {
+      var old = list.filter(function (r) { var w = r.active || r.waiting || r.installing; return w && /\/ski-sw\.js/.test(w.scriptURL) && scopeOf(r) !== SCOPE; });
+      return old.reduce(function (chain, r) {
+        return chain.then(function () {
+          return r.pushManager.getSubscription().then(function (s) {
+            if (!s) return null;
+            return post({ action: "get", endpoint: s.endpoint }).then(function (d) {
+              if (d && d.ok && d.prefs && !kept) { kept = d.prefs; keep(d.prefs); fill(d.prefs); }
+              return post({ action: "delete", endpoint: s.endpoint });
+            }).then(function () { return s.unsubscribe().catch(function () {}); });
+          }).then(function () { return r.unregister().catch(function () {}); });
+        });
+      }, Promise.resolve());
+    }).catch(function () {});
+  }
   function findReg() {
     return navigator.serviceWorker.getRegistrations().then(function (list) {
-      for (var i = 0; i < list.length; i++) { var w = list[i].active || list[i].waiting || list[i].installing; if (w && /\/ski-sw\.js/.test(w.scriptURL)) return list[i]; }
+      for (var i = 0; i < list.length; i++) { var w = list[i].active || list[i].waiting || list[i].installing; if (w && /\/ski-sw\.js/.test(w.scriptURL) && scopeOf(list[i]) === SCOPE) return list[i]; }
       return null;
     });
   }
@@ -436,8 +455,8 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
       return post({ action: "save", sub: s.toJSON(), prefs: p, page: location.origin + SCOPE }).then(function (d) { if (d && d.ok) setOn(true); });
     });
   }
-  var canHeal = !!kept && Notification.permission === "granted";
-  findReg().then(function (reg) {
+  var canHeal = false;
+  migrateOld().then(function () { canHeal = !!kept && Notification.permission === "granted"; return findReg(); }).then(function (reg) {
     return (reg ? reg.pushManager.getSubscription() : Promise.resolve(null)).then(function (s) {
       if (!s) return canHeal ? heal(reg) : null;
       sub = s; setOn(true);
