@@ -33,7 +33,7 @@ export const POST: APIRoute = async ({ request }) => {
     const prefs = cleanPrefs(b?.prefs);
     if (!prefs.morning && !prefs.powder && !prefs.lifts.length && !prefs.terrain.length) return json({ ok: false, error: "Pick at least one alert" }, 400);
     const page = String(b?.page || "");
-    const page_url = /^https?:\/\/[a-z0-9.:-]+\/fernie\/ski-conditions$/i.test(page) ? page : null;
+    const page_url = /^https?:\/\/[a-z0-9.:-]+(?:\/fernie)?\/ski-conditions$/i.test(page) ? page : null;
     const { data: had } = await sb.from("ski_alert_subs").select("endpoint").eq("endpoint", endpoint).maybeSingle();
     const { error } = await sb.from("ski_alert_subs").upsert(
       { endpoint, keys: { p256dh: k.p256dh, auth: k.auth }, prefs, page_url, resort: "fernie", updated_at: new Date().toISOString() },

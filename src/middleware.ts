@@ -77,6 +77,23 @@ async function purgeAfterAdminSave(pathname: string, referer: string) {
   }
 }
 
+
+// root-city-v1: single-city domains serve their main city at the root (fernie.homes/buildings/x, not /fernie/buildings/x).
+// Old /fernie/... URLs 301 to the root version; root URLs are rewritten internally to /fernie/...; outgoing HTML/XML links are rewritten.
+// Other towns on the same domain (e.g. /sparwood/, /elkford/) keep their folder.
+const ROOT_CITY_HOSTS: Record<string, { city: string; others: string[] }> = {
+  "fernie.homes": { city: "fernie", others: ["sparwood", "elkford"] },
+};
+const ROOT_LEVEL = new Set(["404","about","admin","api","crm-demo","explore","for","forgot-password","greater-victoria","index","listings","login","logout","minesweeper","mobile-home-parks-in-nanaimo","my-searches","parks","portal","press","price-check","privacy","real-estate-match","report","reset-password","shortlists","streetindex","team","terms","account","unsubscribe","buyers","_astro","_image","fonts","images","img","js","css","bg-presets","brand","chat-icons","email","ski-icons","__demo-access"]);
+const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function stripRootCity(body: string, city: string, host: string, cities: string[]) {
+  const c = escRe(city), h = escRe(host);
+  body = body.replace(new RegExp(`(https?://(?:www\\.)?${h})/${c}(?:/|(?=[?#"'\\s<]))`, "g"), "$1/");
+  body = body.replace(new RegExp(`(["'\`=])/${c}(?:/|(?=[?#"'\`\\s]))`, "g"), "$1/");
+  const meta = `<meta name="locus-root-city" content="${city}" data-cities="${cities.join(",")}">`;
+  return /<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + meta) : body;
+}
+
 const mainHandler = defineMiddleware(async (context, next) => {
   const { pathname, search } = context.url;
   // streetindex-host-v1: streetindex.io serves /streetindex pages (same MarketTicker as bc.realestate)
@@ -179,6 +196,41 @@ const mainHandler = defineMiddleware(async (context, next) => {
     }
   }
 
+  // root-city-v1: main city at the root on single-city domains
+  let __rootCityRewrite = ""; let __rootCity: { city: string; host: string; cities: string[] } | null = null;
+  {
+    const reqHost = context.url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();
+    const isLocalReq = reqHost === "localhost" || reqHost === "127.0.0.1";
+    const siteHost = isLocalReq ? (context.url.searchParams.get("siteDomain") || "").replace(/^www\./, "").toLowerCase() : reqHost;
+    // root-city-local-v1: on localhost, a clicked root link loses ?siteDomain=; carry it over from the page it was clicked on
+    if (isLocalReq && !siteHost && (context.request.method === "GET" || context.request.method === "HEAD")) {
+      let refDomain = "";
+      try { refDomain = (new URL(context.request.headers.get("referer") || "").searchParams.get("siteDomain") || "").replace(/^www\./, "").toLowerCase(); } catch {}
+      const first = (segs[0] || "").toLowerCase();
+      if (refDomain && ROOT_CITY_HOSTS[refDomain] && !/\.[a-z0-9]{2,5}$/i.test(pathname) && !first.startsWith("_") && !ROOT_LEVEL.has(first)) {
+        const u = new URL(context.url); u.searchParams.set("siteDomain", refDomain);
+        return new Response(null, { status: 302, headers: { Location: u.pathname + u.search + u.hash, "Cache-Control": "no-store" } });
+      }
+    }
+    const cfg = ROOT_CITY_HOSTS[siteHost];
+    if (cfg) {
+      const map = await getSiteCityMap();
+      const cities = [cfg.city, ...cfg.others];
+      __rootCity = { city: cfg.city, host: siteHost, cities };
+      const first = (segs[0] || "").toLowerCase();
+      const isFile = /\.[a-z0-9]{2,5}$/i.test(pathname);
+      const isGet = context.request.method === "GET" || context.request.method === "HEAD";
+      if (first === cfg.city && isGet && context.url.searchParams.get("root_rewrite") !== "1" && !ROOT_LEVEL.has((segs[1] || "").toLowerCase())) {
+        const rest = segs.slice(1).join("/");
+        const qs = context.url.searchParams.toString();
+        return new Response(null, { status: 301, headers: { Location: "/" + rest + (rest && pathname.endsWith("/") ? "/" : "") + (qs ? "?" + qs : ""), "Cache-Control": "public, max-age=3600" } });
+      }
+      if (first && !isFile && !first.startsWith("_") && !first.startsWith(".") && !ROOT_LEVEL.has(first) && !cities.includes(first) && !map.allCities.has(tagSafe(first))) {
+        __rootCityRewrite = `/${cfg.city}${pathname}${search}`;
+      }
+    }
+  }
+
   // agent-city-guard-v2: /explore?city=X on agent sites stays inside the agent's markets
   {
     const reqHost = context.url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();
@@ -207,7 +259,11 @@ const mainHandler = defineMiddleware(async (context, next) => {
   const referer = context.request.headers.get("referer") || "";
 
   if (!isAdminRoute) {
-    const response = await next();
+    let response = await (__rootCityRewrite ? next(__rootCityRewrite) : next());
+    // root-city-v1: rewrite /{city}/ links in the page to root links
+    if (__rootCity && context.request.method === "GET" && response.status === 200 && /text\/html|xml/.test(response.headers.get("content-type") || "")) {
+      try { const h = new Headers(response.headers); h.delete("content-length"); response = new Response(stripRootCity(await response.text(), __rootCity.city, __rootCity.host, __rootCity.cities), { status: response.status, statusText: response.statusText, headers: h }); } catch {}
+    }
     // admin screens that save through /api/... endpoints
     if (isWrite && pathname.startsWith("/api/") && /\/admin\//.test(referer) && response.status < 400) {
       try {

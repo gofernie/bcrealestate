@@ -11,6 +11,10 @@ import SkiConditions from "../../components/SkiConditions.astro";
 import { getSite } from "../../lib/getSite";
 import { getNavIntentPages } from "../../lib/getNavIntentPages";
 import { skiFernieReport, SKI_SOURCE_URL } from "../../lib/skiFernie";
+import WeatherFernie from "../../components/WeatherFernie.astro";
+import { weatherFernie } from "../../lib/weatherFernie";
+import RonForecast from "../../components/RonForecast.astro";
+import { ronLakemanForecast } from "../../lib/ronLakeman";
 import { env } from "../../lib/demoChat";
 
 export const prerender = false;
@@ -26,13 +30,23 @@ const site: any = { ...(siteRow || {}), city, site_name: siteRow?.site_name || "
 const navIntentPages = await getNavIntentPages(supabase, site?.id);
 const accent = site.accent_color || "#2f6f73";
 
-const r = await skiFernieReport();
+const [r, wx, ron] = await Promise.all([skiFernieReport(), weatherFernie(), ronLakemanForecast()]); // weather-fernie-v1, ron-lakeman-v1
 // ski-alerts-v1: what people can pick (from today's feed; the resort's own names, so they match the alert job)
 const DEFAULT_LIFTS = ["Timber Bowl Express Quad", "White Pass Quad", "Elk Quad Chair", "Great Bear Express Quad", "Polar Peak Chair", "Deer Triple Chair", "Boomerang Triple Chair", "Haul Back T-Bar", "Mighty Moose Platter", "Mini Moose"];
 const DEFAULT_BOWLS = ["Cedar Bowl", "Lizard Bowl", "Currie Bowl", "Polar Peak", "Timber Bowl", "Siberia Bowl", "Lower Mountain"];
 const liftNames = r.lifts.length ? r.lifts.map((l) => l.name) : DEFAULT_LIFTS;
 const bowlNames = r.bowls.length ? r.bowls.map((b) => b.name) : DEFAULT_BOWLS;
 const vapidKey = env("PUBLIC_VAPID_KEY");
+// griz-cam-v2: the resort's mountain cams (stills from their camera server; live video on their YouTube streams)
+const CAM_PAGE = "https://skifernie.com/conditions/mountain-cam/";
+const CAMS = [
+  { id: "fecam6", name: "Griz Cam", live: "https://www.youtube.com/watch?v=MGKJlITiEZA" },
+  { id: "fecam1", name: "Cedar Bowl", live: "https://www.youtube.com/watch?v=XOeG7cqi_GU" },
+  { id: "fecam8", name: "Lizard Cam", live: "https://www.youtube.com/watch?v=KAMmoKIweUM" },
+  { id: "fecam11", name: "White Pass Chair", live: "https://www.youtube.com/watch?v=rz6_8QU5iBA" },
+  { id: "fecam7", name: "Bears Den", live: "" },
+  { id: "fecam2", name: "Lizard Run", live: "https://www.youtube.com/watch?v=0ADwbNaaQIA" },
+];
 // the CDN keeps the full page 2 minutes; the live block refreshes itself every minute after load
 Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, stale-while-revalidate=120");
 ---
@@ -103,7 +117,21 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
       </form>
     </section>
 
-    <SkiConditions r={r} />
+    <SkiConditions r={r} ron={ron} />
+    <section class="skic__section skic__cam" aria-labelledby="skic-cam-h">
+      <div class="skic__cardhead"><h2 id="skic-cam-h">Mountain cams</h2><time data-cam-age>Live from the resort</time></div>
+      <div class="skic__cams">
+        {CAMS.map((c, i) => (
+          <a class={"skic__camimg" + (i === 0 ? " is-lead" : "")} href={c.live || CAM_PAGE} rel="noopener" target="_blank" title={c.live ? `Watch the ${c.name} live stream` : "Open the resort's mountain cams"}>
+            <img data-cam src={`/api/ski-cam?id=${c.id}`} alt={`${c.name}: current view from Fernie Alpine Resort`} loading={i === 0 ? "eager" : "lazy"} decoding="async" width="1920" height="1080" />
+            <span class="skic__camlabel">{c.name}{c.live && <em>Live video</em>}</span>
+          </a>
+        ))}
+      </div>
+      <p class="skic__note">Cameras by <a href={CAM_PAGE} rel="noopener">Fernie Alpine Resort</a>. Stills refresh every 5 minutes while this page is open; tap one for the resort's live video.</p>
+    </section>
+    <WeatherFernie w={wx} />
+    <RonForecast f={ron} mode="detail" />
 
     <footer class="skic__foot">
       <p>Conditions come from the <a href={SKI_SOURCE_URL} rel="noopener">Fernie Alpine Resort snow report</a>. Always check the resort before you head up.</p>
@@ -112,6 +140,19 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
   </main>
 </Layout>
 
+<script is:inline>/* griz-cam-v3: re-snap the cam stills whenever the live report refreshes, when you come back to the tab, and every 2 minutes */
+(function () {
+  var imgs = [].slice.call(document.querySelectorAll("[data-cam]")), age = document.querySelector("[data-cam-age]"), at = Date.now();
+  if (!imgs.length) return;
+  imgs.forEach(function (i) { var a = i.closest("a"); i.setAttribute("data-base", i.getAttribute("src")); i.addEventListener("error", function () { if (a) { a.classList.add("is-down"); a.classList.remove("is-ok"); } }); i.addEventListener("load", function () { if (a) { a.classList.add("is-ok"); a.classList.remove("is-down"); } at = Date.now(); stamp(); }); if (i.complete) a && a.classList.add(i.naturalWidth ? "is-ok" : "is-down"); });
+  function stamp() { var m = Math.floor((Date.now() - at) / 60000); age.textContent = m < 1 ? "Updated just now" : "Updated " + m + " min ago"; }
+  function snap() { if (document.hidden || Date.now() - at < 60000) return; var t = Math.floor(Date.now() / 60000); imgs.forEach(function (i) { i.src = i.getAttribute("data-base") + "&t=" + t; }); }
+  window.addEventListener("skic:live", snap);            // fired by the live-report refresh below
+  document.addEventListener("visibilitychange", snap);   // back on the tab after a while
+  setInterval(snap, 120000);
+  setInterval(stamp, 30000);
+})();
+</script>
 <script is:inline>/* ski-live-v1: refresh the live block every minute while the page is visible */
 (function () {
   var URL_LIVE = "/fernie/ski-conditions/live", EVERY = 60000, last = Date.now(), busy = false;
@@ -128,6 +169,7 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
     fetch(URL_LIVE, { cache: "no-store", headers: { Accept: "text/html" } })
       .then(function (res) { return res.ok ? res.text() : ""; })
       .then(function (html) {
+        try { window.dispatchEvent(new Event("skic:live")); } catch (e) {}
         if (!html) return;
         var fresh = new DOMParser().parseFromString(html, "text/html").getElementById("skic-live");
         var cur = box();
@@ -284,6 +326,28 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
   .skic__tile b { display: block; font: 600 clamp(1.6rem, 2.6vw, 2.1rem)/1 Fraunces, Georgia, serif; letter-spacing: -.02em; }
   .skic__tile b small { margin-left: 3px; font: 600 .8rem/1 "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--skic-mute); }
   .skic__tile span { display: block; margin-top: 8px; font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--skic-mute); }
+  /* ron-lakeman-v3: space between the Forecast card and Ron's full report */
+  .skic__section.ron.ron--detail { margin-top: 16px !important; }
+  #ron-detail { scroll-margin-top: 90px; }
+  /* griz-cam-v1 */
+  .skic__cams { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .skic__camimg { position: relative; display: block; overflow: hidden; border-radius: 6px; background: #e9e7e1; aspect-ratio: 16 / 9; text-decoration: none; }
+  .skic__camimg.is-lead { grid-column: span 2; grid-row: span 2; aspect-ratio: auto; }
+  .skic__camimg.is-down img { visibility: hidden; }
+  .skic__camimg.is-down::before { content: "Camera offline right now"; position: absolute; inset: 0; display: grid; place-items: center; color: #5b6660; font-size: .82rem; font-weight: 700; }
+  .skic__camimg:not(.is-ok):not(.is-down)::before { content: "Loading camera\2026"; position: absolute; inset: 0; display: grid; place-items: center; color: #8a918c; font-size: .8rem; font-weight: 600; }
+  .skic__camlabel { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 22px 10px 8px; background: linear-gradient(to top, rgba(0,0,0,.7), rgba(0,0,0,0)); color: #fff; font-size: .8rem; font-weight: 800; letter-spacing: .02em; }
+  .skic__camimg.is-lead .skic__camlabel { padding: 40px 16px 12px; font-size: 1rem; }
+  .skic__camlabel em { font-style: normal; font-weight: 600; font-size: .72rem; opacity: .85; }
+  .skic__camimg:hover img { transform: scale(1.02); }
+  .skic__camimg img { transition: transform .3s ease; }
+  @media (max-width: 760px) { .skic__cams { grid-template-columns: repeat(2, minmax(0, 1fr)); } .skic__camimg.is-lead { grid-row: auto; aspect-ratio: 16 / 9; } }
+  .skic__camimg img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .skic__cam .skic__note a { color: var(--skic-accent); }
+  /* ski-tiles-v2: label on top (bolder), value underneath */
+  .skic__tile { display: flex; flex-direction: column; }
+  .skic__tile span { order: -1; margin: 0 0 10px; font-size: .74rem; font-weight: 800; letter-spacing: .07em; color: #14201c; }
+  .skic__tile--hero span { color: #fff; }
   .skic__tile--hero { border-color: transparent; background: var(--skic-accent); color: #fff; }
   .skic__tile--hero b small, .skic__tile--hero span { color: rgba(255, 255, 255, .85); }
   .skic__cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
