@@ -1,4 +1,4 @@
-// ski-alerts-v1: push alerts for the Fernie ski conditions page (Web Push, same VAPID keys as the chat app).
+// ski-alerts-v2 (real-content test, resort named in every alert); ski-alerts-v1: push alerts for the Fernie ski conditions page (Web Push, same VAPID keys as the chat app).
 // Subscriptions: ski_alert_subs (anonymous, one row per browser). Last seen feed: ski_alert_state.
 // runSkiAlerts() is called every 5 minutes (netlify/functions/ski-alerts-schedule.mts) and sends:
 //   morning report / powder alert - once a day, when the resort posts today's snow numbers (before noon)
@@ -12,6 +12,7 @@ import type { SkiReport } from "./skiFernie";
 
 const TZ = "America/Edmonton";
 const DEFAULT_PAGE = "https://bc.realestate/fernie/ski-conditions";
+const SOURCE = "From the Fernie Alpine Resort snow report.";
 export const POWDER_STEPS = [0, 5, 10, 15, 20, 30];
 export type SkiPrefs = { morning: boolean; powder: number; lifts: string[]; terrain: string[] };
 
@@ -46,9 +47,19 @@ async function send(sb: any, s: any, msg: Msg) {
   }
 }
 
+// ski-alerts-v2: the test shows real conditions (generic "alerts are on" text gets flagged as spam by Chrome on Android)
 export async function sendSkiTest(sb: any, s: any) {
   if (!setup()) return false;
-  return send(sb, s, { title: "Fernie ski alerts are on", body: "You'll get the alerts you picked. Change or stop them any time on the conditions page.", tag: "test", ttl: 600 });
+  const r = await skiFernieReport();
+  if (!r.ok) return send(sb, s, { title: "Fernie Alpine Resort", body: "The resort's snow report isn't reachable right now. Conditions will show here when it's back.", tag: "test", ttl: 600 });
+  const snow = num(r.snow.last24);
+  const runs = r.runsOpen ? `, ${r.runsOpen} runs open` : "";
+  return send(sb, s, {
+    title: `Fernie right now: ${r.liftsOpen} of ${r.lifts.length} lifts open`,
+    body: `${snow} cm new in 24 hrs${runs}. ${SOURCE}`,
+    tag: "test",
+    ttl: 600,
+  });
 }
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -110,7 +121,7 @@ export async function runSkiAlerts(opts: { dry?: boolean; force?: string } = {})
       const parts: { title: string; body: string }[] = [];
       let morning = false;
       if (morningDue) {
-        if (p.powder && snow24 >= p.powder) { morning = true; parts.push({ title: `Powder alert: ${snow24} cm at Fernie`, body: `${snow24} cm in the last 24 hrs. ${lifts}${runs} open.` }); }
+        if (p.powder && snow24 >= p.powder) { morning = true; parts.push({ title: `Fernie powder: ${snow24} cm new`, body: `${snow24} cm in the last 24 hrs. ${lifts}${runs} open.` }); }
         else if (p.morning) {
           morning = true;
           const temp = r.tempUpper.high ? `, ${r.tempUpper.high}\u00b0C up top` : "";
@@ -118,12 +129,12 @@ export async function runSkiAlerts(opts: { dry?: boolean; force?: string } = {})
         }
       }
       const myLifts = liftsOpened.filter((n) => p.lifts.includes(n));
-      if (myLifts.length) parts.push({ title: myLifts.length === 1 ? `${myLifts[0]} is open` : `${joinNames(myLifts)} are open`, body: `Fernie Alpine Resort just reported ${myLifts.length === 1 ? "it" : "them"} open.` });
+      if (myLifts.length) parts.push({ title: `Fernie: ${joinNames(myLifts)} ${myLifts.length === 1 ? "is" : "are"} open`, body: `${lifts} running now.` });
       const myBowls = bowlsOpened.filter((b) => p.terrain.includes(b.name));
-      if (myBowls.length) parts.push({ title: myBowls.length === 1 ? `${myBowls[0].name} is open` : `${joinNames(myBowls.map((b) => b.name))} are open`, body: "Open now: " + myBowls.flatMap((b) => b.runs).slice(0, 6).join(", ") + "." });
+      if (myBowls.length) parts.push({ title: `Fernie: ${joinNames(myBowls.map((b) => b.name))} ${myBowls.length === 1 ? "is" : "are"} open`, body: "Open now: " + myBowls.flatMap((b) => b.runs).slice(0, 6).join(", ") + "." });
       if (!parts.length) continue;
       matched++;
-      const body = parts.map((x, i) => (i === 0 ? x.body : x.title + ". " + x.body)).join(" ");
+      const body = parts.map((x, i) => (i === 0 ? x.body : x.title.replace(/^Fernie:\s*/, "") + ". " + x.body)).join(" ") + " " + SOURCE;
       jobs.push({ s, msg: { title: parts[0].title, body, tag: morning && parts.length === 1 ? "ski-morning" : "ski-open", ttl: morning ? 6 * 3600 : 2 * 3600 } });
     }
     if (opts.dry) log.push(...jobs.slice(0, 20).map((j) => `would send: ${j.msg.title} | ${j.msg.body}`));
