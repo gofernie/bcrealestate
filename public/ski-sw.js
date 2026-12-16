@@ -22,3 +22,14 @@ self.addEventListener("notificationclick", function (e) {
     return self.clients.openWindow(url);
   }));
 });
+
+// ski-prefs-keep-v2: if the browser renews this device's push registration, re-subscribe and carry the saved picks over
+self.addEventListener("pushsubscriptionchange", function (e) {
+  var old = e.oldSubscription;
+  e.waitUntil((e.newSubscription ? Promise.resolve(e.newSubscription)
+    : self.registration.pushManager.subscribe(old && old.options ? old.options : { userVisibleOnly: true }))
+    .then(function (s) {
+      if (!old) return;
+      return fetch("/api/ski-alerts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "renew", old: old.endpoint, sub: s.toJSON() }) });
+    }).catch(function () {}));
+});

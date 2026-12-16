@@ -18,6 +18,17 @@ export const POST: APIRoute = async ({ request }) => {
     const { data } = await sb.from("ski_alert_subs").select("prefs").eq("endpoint", endpoint).maybeSingle();
     return json({ ok: !!data, prefs: data?.prefs || null });
   }
+  // ski-prefs-keep-v2: the phone renewed its push registration - move the old row's picks onto the new one
+  if (action === "renew") {
+    const old = String(b?.old || "").trim();
+    const k = b?.sub?.keys || {};
+    if (!old || typeof k.p256dh !== "string" || typeof k.auth !== "string") return json({ ok: false }, 400);
+    const { data } = await sb.from("ski_alert_subs").select("prefs, page_url, resort").eq("endpoint", old).maybeSingle();
+    if (!data) return json({ ok: false });
+    await sb.from("ski_alert_subs").upsert({ endpoint, keys: { p256dh: k.p256dh, auth: k.auth }, prefs: data.prefs, page_url: data.page_url, resort: data.resort || "fernie", updated_at: new Date().toISOString() }, { onConflict: "endpoint" });
+    if (old !== endpoint) await sb.from("ski_alert_subs").delete().eq("endpoint", old);
+    return json({ ok: true });
+  }
   if (action === "delete") {
     await sb.from("ski_alert_subs").delete().eq("endpoint", endpoint);
     return json({ ok: true });
