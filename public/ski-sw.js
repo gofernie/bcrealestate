@@ -1,4 +1,4 @@
-// ski-alerts-v1: service worker for Fernie ski alerts (scope /fernie/ski-conditions). Shows pushes; tapping one opens the conditions page.
+// ski-alerts-v2: service worker for Fernie ski alerts (scope /fernie/ski-conditions). Shows pushes; tapping one opens the conditions page.
 self.addEventListener("install", function () { self.skipWaiting(); });
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener("push", function (e) {
@@ -9,10 +9,16 @@ self.addEventListener("push", function (e) {
   }));
 });
 self.addEventListener("notificationclick", function (e) {
+  // ski-alerts-v2: tapping an alert always shows the page fresh from the top (reloads the open tab, or opens a new one)
   e.notification.close();
-  var url = (e.notification.data && e.notification.data.url) || "/fernie/ski-conditions";
+  var url = ((e.notification.data && e.notification.data.url) || "/fernie/ski-conditions").split("?")[0] + "?from=alert";
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
-    for (var i = 0; i < list.length; i++) if (list[i].url.indexOf("/fernie/ski-conditions") > -1 && "focus" in list[i]) return list[i].focus();
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (c.url.indexOf("/fernie/ski-conditions") > -1 && "focus" in c) {
+        return c.focus().then(function (f) { var w = f || c; return w.navigate ? w.navigate(url).catch(function () { return self.clients.openWindow(url); }) : self.clients.openWindow(url); });
+      }
+    }
     return self.clients.openWindow(url);
   }));
 });
