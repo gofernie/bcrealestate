@@ -53,6 +53,59 @@ const showAgentBottom = !!site
         } catch {}
       })();
     </script>
+<script is:inline>/* photo-band-zoom-v3: listing card photos with white bands at their edges are zoomed just enough to hide them.
+   The bands are measured once per photo (small copy, remembered for the visit); the zoom is worked out against how the card actually
+   crops the photo (object-fit cover), so only the band that's really showing gets cut. Uses CSS "scale" so hover zoom still adds on top. */
+(function () {
+  var SEL = ".card-image-wrap img", memo = {};
+  try { memo = JSON.parse(sessionStorage.getItem("pbz4") || "{}"); } catch (e) {}
+  function save() { try { sessionStorage.setItem("pbz4", JSON.stringify(memo)); } catch (e) {} }
+  function edges(d, w, h) {
+    function wp(x, y) { var p = (y * w + x) * 4; return d[p] > 212 && d[p + 1] > 212 && d[p + 2] > 212 && Math.max(d[p], d[p + 1], d[p + 2]) - Math.min(d[p], d[p + 1], d[p + 2]) < 18; } // light and colourless
+    function rowWhite(y) { var a = Math.floor(w * .2), b = Math.ceil(w * .8), ok = 0; for (var x = a; x < b; x++) if (wp(x, y)) ok++; return ok / (b - a) > 0.85; }
+    function colWhite(x) { var a = Math.floor(h * .2), b = Math.ceil(h * .8), ok = 0; for (var y = a; y < b; y++) if (wp(x, y)) ok++; return ok / (b - a) > 0.85; }
+    var t = 0, bo = 0, l = 0, r = 0;
+    while (t < h / 3 && rowWhite(t)) t++;
+    while (bo < h / 3 && rowWhite(h - 1 - bo)) bo++;
+    while (l < w / 3 && colWhite(l)) l++;
+    while (r < w / 3 && colWhite(w - 1 - r)) r++;
+    var pad = 3; // JPEG edges blur the band into the photo; cut a little past it
+    return { t: t ? (t + pad) / h : 0, b: bo ? (bo + pad) / h : 0, l: l ? (l + pad) / w : 0, r: r ? (r + pad) / w : 0 };
+  }
+  function apply(img, e) {
+    img.style.removeProperty("scale"); img.style.removeProperty("transform-origin"); img.style.removeProperty("object-position");
+    if (!e || !(e.t || e.b || e.l || e.r)) return;
+    var nw = img.naturalWidth, nh = img.naturalHeight, Wb = img.clientWidth, Hb = img.clientHeight;
+    if (!nw || !nh || !Wb || !Hb) return;
+    img.style.setProperty("object-position", "50% 50%", "important"); // centre the crop (the card CSS pins photos to the top with !important)
+    var k = Math.max(Wb / nw, Hb / nh), Wr = nw * k, Hr = nh * k, ox = (Wr - Wb) / 2, oy = (Hr - Hb) / 2;
+    var vt = Math.max(0, e.t * Hr - oy), vb = Math.max(0, e.b * Hr - oy), vl = Math.max(0, e.l * Wr - ox), vr = Math.max(0, e.r * Wr - ox);
+    if (vt + vb < 0.5 && vl + vr < 0.5) return;
+    var s = Math.max(Hb / Math.max(1, Hb - vt - vb), Wb / Math.max(1, Wb - vl - vr)) * 1.01;
+    s = Math.min(2, s); // tall photos padded left and right need more zoom to fill the card
+    img.style.setProperty("scale", String(Math.round(s * 1000) / 1000), "important");
+    img.style.setProperty("transform-origin", (vl + vr > 0.5 ? Math.round(vl / (vl + vr) * 100) : 50) + "% " + (vt + vb > 0.5 ? Math.round(vt / (vt + vb) * 100) : 50) + "%", "important");
+  }
+  function check(img) {
+    var src = img.currentSrc || img.src; if (!src || img.__pbz === src) return; img.__pbz = src;
+    if (src in memo) return apply(img, memo[src]);
+    var probe = /[?&]class=/.test(src) ? src.replace(/([?&]class=)[a-z]+/, "$1small") : src;
+    var t = new Image(); t.crossOrigin = "anonymous";
+    t.onload = function () {
+      try {
+        var w = 200, h = Math.max(1, Math.round(w * t.naturalHeight / t.naturalWidth)), c = document.createElement("canvas"); c.width = w; c.height = h;
+        var g = c.getContext("2d"); g.drawImage(t, 0, 0, w, h);
+        var e = edges(g.getImageData(0, 0, w, h).data, w, h);
+        memo[src] = e; save(); apply(img, e);
+      } catch (err) { memo[src] = null; }
+    };
+    t.src = probe + (probe.indexOf("?") > -1 ? "&" : "?") + "pbz=1";
+  }
+  function scan() { document.querySelectorAll(SEL).forEach(function (i) { if (i.complete && i.naturalWidth) check(i); }); }
+  document.addEventListener("load", function (ev) { var t = ev.target; if (t && t.tagName === "IMG" && t.matches && t.matches(SEL)) check(t); }, true);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();
+  var rt; window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { document.querySelectorAll(SEL).forEach(function (i) { var src = i.currentSrc || i.src; if (memo[src]) apply(i, memo[src]); }); }, 200); });
+})();</script>
 <script is:inline>/* weather-chip-v1: fernie.homes only, a small "now" chip beside the logo that links to the ski page */(function(){function go(){try{var m=document.querySelector('meta[name="locus-root-city"]');if(!m||m.getAttribute("content")!=="fernie")return;var b=document.querySelector(".site-nav__brand");if(!b||document.querySelector(".wx-chip"))return;var sd=new URLSearchParams(location.search).get("siteDomain");fetch("/api/weather-chip").then(function(r){return r.ok?r.json():null}).then(function(d){if(!d||!d.ok)return;var t=(d.temp<0?"\u2212":"")+Math.abs(d.temp)+"\u00b0";var a=document.createElement("a");a.className="wx-chip";a.href="/ski-conditions"+(sd?"?siteDomain="+encodeURIComponent(sd):"");a.title="Fernie weather and ski conditions";var I={sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',partly:'<circle cx="9" cy="9" r="3"/><path d="M8 19h9.5a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.4A2.8 2.8 0 0 0 8 19Z"/>',cloud:'<path d="M6.5 19h11a4 4 0 0 0 .4-8 6 6 0 0 0-11.6 1.6A3.2 3.2 0 0 0 6.5 19Z"/>',fog:'<path d="M4 9h16M4 13h16M6 17h12"/>',rain:'<path d="M6.5 14h11a4 4 0 0 0 .4-8 6 6 0 0 0-11.6 1.6A3.2 3.2 0 0 0 6.5 14Z"/><path d="M8 17l-1 3M12 17l-1 3M16 17l-1 3"/>',snow:'<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5"/>',storm:'<path d="M6.5 13.5h11a4 4 0 0 0 .4-8 6 6 0 0 0-11.6 1.6A3.2 3.2 0 0 0 6.5 13.5Z"/><path d="M12.5 14.5 10 18.5h3.5L11 22.5"/>'};var svg='<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(I[d.kind]||I.cloud)+'</svg>';a.innerHTML='<span class="wx-chip__i">'+svg+'</span><b>'+t+'</b><span class="wx-chip__l">'+d.label+'</span>'+(d.snow24>=1?'<span class="wx-chip__s">'+d.snow24+' cm coming</span>':'');b.insertAdjacentElement("afterend",a);}).catch(function(){});}catch(e){}}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",go);else go();})();</script>
 <style is:global>
   /* weather-chip-v2: quiet soft-square chip, icon in the accent colour, no underline */

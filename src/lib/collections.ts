@@ -131,3 +131,19 @@ export const collectionSized = (u: string, w: number, h: number) =>
  * itself is what makes railings and siding shimmer (moire). */
 export const collectionSrcset = (u: string, ratio = 2 / 3) =>
   !import.meta.env.DEV && /^https:\/\/(cdn\.repliers\.io|[a-z0-9-]+\.supabase\.co)\//.test(u) ? [360, 520, 720, 960].map((w) => collectionSized(u, w, Math.round(w * ratio)) + " " + w + "w").join(", ") : undefined;
+
+
+// collections-strip-v2: a page's own strip picks (collection_strips table). Ordered intent_pages ids; [] = use the default.
+const stripMemo = new Map<string, { exp: number; ids: string[] }>();
+export async function collectionStripFor(siteId: string, pageKey: string): Promise<string[]> {
+  const k = siteId + "|" + pageKey;
+  const hit = stripMemo.get(k);
+  if (hit && hit.exp > Date.now()) return hit.ids;
+  let ids: string[] = [];
+  try {
+    const { data, error } = await sb.from("collection_strips").select("picks").eq("site_id", siteId).eq("page_key", pageKey).maybeSingle();
+    if (!error && Array.isArray(data?.picks)) ids = data!.picks.map((x: any) => String(x)).filter(Boolean);
+  } catch {}
+  stripMemo.set(k, { exp: Date.now() + 5 * 60_000, ids });
+  return ids;
+}

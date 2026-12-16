@@ -1,0 +1,230 @@
+---
+// collections-strip-v1: pick which collections appear in the "Explore more collections" strip above the footer.
+// Picked ones show in this order (the page you're on is always skipped). With more than 4 picked, each page shows a
+// different 4 from your picks. Area and home-type pages keep their own tailored rows. None picked = the automatic mix.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { purgeCityCache } from "../../lib/cachePurge";
+import { collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl } from "../../lib/collections";
+export const prerender = false;
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+const allowed = await allowedSiteIds(supabase, me);
+let siteId = String(Astro.url.searchParams.get("site") || "");
+let pageKey = String(Astro.url.searchParams.get("page") || "default").toLowerCase().replace(/[^a-z0-9/-]/g, "").slice(0, 160) || "default";
+let msg = String(Astro.url.searchParams.get("msg") || "");
+
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  siteId = String(fd.get("site") || "");
+  if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/collections-strip?msg=" + encodeURIComponent("You can only edit your own site"));
+  const { data: s } = await supabase.from("sites").select("id,city").eq("id", siteId).maybeSingle();
+  if (!s) return Astro.redirect("/admin/collections-strip?msg=" + encodeURIComponent("Pick a site first."));
+  pageKey = String(fd.get("page") || "default").toLowerCase().replace(/[^a-z0-9/-]/g, "").slice(0, 160) || "default";
+  const order = String(fd.get("order") || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const { data: rows } = await supabase.from("intent_pages").select("id").eq("site_id", s.id);
+  const ids = new Set((rows || []).map((r: any) => r.id));
+  const picked = order.filter((id) => ids.has(id));
+  let err: any = null;
+  if (pageKey === "default") {
+    const pickedSet = new Set(picked);
+    const ups: any[] = [];
+    for (const id of ids) ups.push(supabase.from("intent_pages").update({ strip_rank: pickedSet.has(id) ? picked.indexOf(id) + 1 : null }).eq("id", id).eq("site_id", s.id));
+    err = (await Promise.all(ups)).find((r: any) => r.error)?.error || null;
+  } else if (picked.length) {
+    err = (await supabase.from("collection_strips").upsert({ site_id: s.id, page_key: pageKey, picks: picked, updated_at: new Date().toISOString() }, { onConflict: "site_id,page_key" })).error;
+  } else {
+    err = (await supabase.from("collection_strips").delete().eq("site_id", s.id).eq("page_key", pageKey)).error;
+  }
+  if (err) msg = /strip_rank|collection_strips/.test(String(err.message)) ? "One-time setup needed: run the two collection strip migrations in the Supabase SQL editor (see the note above)." : "Save failed: " + err.message;
+  else {
+    purgeCityCache(supabase, String(s.city || ""), s.id).catch((e: any) => console.error("strip purge failed", e));
+    msg = pageKey === "default"
+      ? (picked.length ? `Saved the default: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "Saved. No default picks, so pages without their own use the automatic mix.")
+      : (picked.length ? `Saved for this page: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "This page now uses the default strip.");
+  }
+  return Astro.redirect(`/admin/collections-strip?site=${encodeURIComponent(siteId)}&page=${encodeURIComponent(pageKey)}&msg=${encodeURIComponent(msg)}`, 303);
+}
+
+let sq = supabase.from("sites").select("id,site_name,domain,city").order("site_name");
+if (allowed) sq = sq.in("id", allowed);
+const { data: sites } = await sq;
+if (!siteId && (sites || []).length === 1) siteId = sites![0].id;
+const site = (sites || []).find((s: any) => s.id === siteId) || null;
+const cityLabel = String(site?.city || "").replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+const cityKey = String(site?.city || "").toLowerCase().replace(/\s+/g, "-");
+const { data: pageRows, error: pageErr } = site ? await supabase.from("intent_pages").select("*").eq("site_id", site.id).eq("is_published", true) : { data: [], error: null };
+const noColumn = !!pageRows?.length && !("strip_rank" in pageRows[0]);
+// thumbnails: the collection's own card photo, else its first listing photo (what the strip itself would show)
+const inv = site && (pageRows || []).length ? await collectionInventory(cityKey) : [];
+const used = new Set<string>();
+const photoOf = (p: any) => {
+  const own = collectionPhotoUrl(p.card_image_url || p.hero_image_url);
+  if (own) return own;
+  const u = collectionMatches(p, inv).map((l: any) => collectionPhotoUrl(l.image_url)).find((x: string) => x && !/placehold/i.test(x) && !used.has(x)) || "";
+  if (u) used.add(u);
+  return u;
+};
+const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, photo: photoOf(p) }));
+const { data: stripRows, error: stripErr } = site ? await supabase.from("collection_strips").select("page_key,picks").eq("site_id", site.id) : { data: [], error: null };
+const noTable = !!stripErr && /collection_strips/.test(String(stripErr.message));
+const overrides = new Map<string, string[]>((stripRows || []).map((r: any) => [r.page_key, Array.isArray(r.picks) ? r.picks : []]));
+const { data: areaRows } = site ? await supabase.from("area_boundaries").select("area_slug,area_name").eq("city", cityKey).order("area_name") : { data: [] };
+const TYPE_RE = /^(homes|houses|condos|condo|townhomes|townhouses|mobile-homes|mobiles|land|lots)$/;
+const bare = (slug: string) => (slug.startsWith(cityKey + "-") ? slug.slice(cityKey.length + 1) : slug);
+const pageGroups: { title: string; items: { key: string; label: string }[] }[] = site ? [
+  { title: "Default", items: [{ key: "default", label: "All pages (default)" }] },
+  { title: "Main pages", items: [
+    { key: "areas", label: "Areas" }, { key: "buildings", label: "Buildings" }, { key: "guides", label: "Guides" },
+    { key: "market-intelligence", label: "Market Intel" }, ...(cityKey === "fernie" ? [{ key: "ski-conditions", label: "Ski conditions" }] : []),
+  ] },
+  { title: "Home types", items: all.filter((c: any) => TYPE_RE.test(bare(c.slug))).map((c: any) => ({ key: c.slug, label: c.title })).sort((x, y) => x.label.localeCompare(y.label)) },
+  { title: "Collections", items: all.filter((c: any) => !TYPE_RE.test(bare(c.slug))).map((c: any) => ({ key: c.slug, label: c.title })).sort((x, y) => x.label.localeCompare(y.label)) },
+  { title: "Areas", items: (areaRows || []).map((a: any) => ({ key: String(a.area_slug), label: a.area_name || a.area_slug })) },
+] : [];
+const pageItem = pageGroups.flatMap((g) => g.items).find((i) => i.key === pageKey) || { key: "default", label: "All pages (default)" };
+if (pageItem.key !== pageKey) pageKey = "default";
+const isDefault = pageKey === "default";
+const pickIds: string[] = isDefault ? all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.rank - b.rank).map((c: any) => c.id) : (overrides.get(pageKey) || []);
+const byId = new Map(all.map((c: any) => [c.id, c]));
+const picked = pickIds.map((id) => byId.get(id)).filter(Boolean) as any[];
+const rest = all.filter((c: any) => !pickIds.includes(c.id) && c.slug !== pageKey).sort((a: any, b: any) => a.title.localeCompare(b.title));
+const items = all;
+const pageCount = (k: string) => (k === "default" ? all.filter((c: any) => c.rank > 0).length : (overrides.get(k) || []).length);
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Collections strip · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style is:inline>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 1200px; margin: 0 auto; padding: 28px 24px 70px; }
+      h1 { font-family: "Instrument Serif", serif; font-weight: 400; font-size: 2.4rem; margin: 0 0 4px; }
+      h2 { font-size: 1.05rem; margin: 0 0 4px; }
+      .sub { color: #5b6660; margin: 0 0 20px; max-width: 760px; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; margin: 0 0 18px; }
+      .card { background: #fff; border: 1px solid #e6e3dc; border-radius: 14px; padding: 20px 22px; margin: 0 0 18px; }
+      label { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 6px; }
+      select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #d9d6cf; border-radius: 10px; background: #fff; }
+      .hint { font-weight: 400; color: #7a837e; font-size: .86rem; margin: 0 0 14px; }
+      .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .92rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
+      .list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; min-height: 52px; }
+      .list.empty::after { content: "Nothing picked: the strip uses the automatic mix."; color: #7a837e; font-size: .88rem; padding: 14px; border: 1.5px dashed #d9d6cf; border-radius: 10px; }
+      .row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid #e6e3dc; border-radius: 10px; background: #fff; }
+      .row img, .row .ph { width: 72px; height: 48px; object-fit: cover; border-radius: 6px; background: #ece8e0; flex: none; }
+      .row .t { flex: 1; min-width: 0; } .row .t b { display: block; } .row .t small { color: #7a837e; }
+      .row .n { width: 26px; text-align: center; font-weight: 700; color: #2f6f73; }
+      .row button { border: 1px solid #d9d6cf; background: #fff; border-radius: 8px; padding: 6px 10px; font: 600 .82rem "DM Sans", sans-serif; cursor: pointer; }
+      .row button:hover { border-color: #2f6f73; color: #2f6f73; }
+      .row button:disabled { opacity: .35; cursor: default; }
+      .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+      @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+      .group h3 { margin: 14px 0 8px; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: #7a837e; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+      .chips a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid #e0ddd6; border-radius: 999px; color: #1f2a26; text-decoration: none; font-size: .9rem; background: #fff; }
+      .chips a b { color: #2f6f73; }
+      .chips a.own { border-color: #9cc3c0; background: #f1f7f6; }
+      .chips a.on { background: #1f2a26; color: #fff; border-color: #1f2a26; } .chips a.on b { color: #9fd3cf; }
+      .editing { margin: 0 0 16px; color: #5b6660; } .editing b { color: #1f2a26; }
+      .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; }
+      .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="pages" siteId={siteId} />
+      <main class="main">
+        <h1>Collections strip</h1>
+        <p class="sub">Choose which collections appear in the "Explore more collections" strip above the footer, and in what order. The page someone is on is always skipped. Pick more than 4 and each page shows a different 4 from your picks. Area and home-type pages keep their own matched rows. Pick none and the strip mixes all your collections automatically.</p>
+        {msg && <div class="msg">{msg}</div>}
+        {(noColumn || noTable) && <div class="msg">One-time setup: run <code>supabase/migrations/20261216090000_collection_strip.sql</code> and <code>20261216100000_collection_strips.sql</code> in the Supabase SQL editor, then reload this page.</div>}
+        {pageErr && <div class="msg">{pageErr.message}</div>}
+
+        {(sites || []).length > 1 && (
+          <form method="GET" class="card">
+            <label>Site</label>
+            <select name="site" onchange="this.form.submit()">
+              <option value="">Choose a site…</option>
+              {(sites || []).map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain}) · {s.city}</option>)}
+            </select>
+          </form>
+        )}
+
+        {site && (
+          <div class="card">
+            <h2>Which page? <span class="hint" style="font-size:.82rem">· the number is how many picks it has; pages without their own use the default</span></h2>
+            {pageGroups.filter((g) => g.items.length).map((g) => (
+              <div class="group">
+                <h3>{g.title}</h3>
+                <div class="chips">
+                  {g.items.map((i) => (
+                    <a class:list={[{ on: i.key === pageKey, own: i.key !== "default" && overrides.has(i.key) }]} href={`/admin/collections-strip?site=${encodeURIComponent(site.id)}&page=${encodeURIComponent(i.key)}`}>{i.label}{pageCount(i.key) ? <b>{pageCount(i.key)}</b> : null}</a>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {site && (
+          <form method="POST" class="card" id="strip-form">
+            <input type="hidden" name="site" value={site.id} />
+            <input type="hidden" name="page" value={pageKey} />
+            <p class="editing">Editing: <b>{pageItem.label}</b>{!isDefault && (overrides.has(pageKey) ? <span> · has its own strip</span> : <span> · using the default until you save picks here</span>)}</p>
+            <input type="hidden" name="order" value={picked.map((p: any) => p.id).join(",")} />
+            <div class="cols">
+              <div>
+                <h2>In the strip{!isDefault && " on this page"}</h2>
+                <p class="hint">Top to bottom is left to right. Use ↑ ↓ to reorder.</p>
+                <ul class:list={["list", { empty: !picked.length }]} data-list="in">
+                  {picked.map((p: any) => (
+                    <li class="row" data-id={p.id}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{p.slug}</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <h2>Your collections</h2>
+                <p class="hint">Add the ones you want in the strip.</p>
+                <ul class="list" data-list="out">
+                  {rest.map((p: any) => (
+                    <li class="row" data-id={p.id}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{p.slug}</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+            <div class="bar"><span class="hint" style="margin:0" data-count></span><span>{!isDefault && overrides.has(pageKey) && <button class="btn ghost" type="submit" name="order" value="" formnovalidate onclick="this.form.querySelector('input[name=order]').disabled=true">Use the default instead</button>} <button class="btn" type="submit">Save strip</button></span></div>
+          </form>
+        )}
+      </main>
+    </div>
+    <script is:inline>
+      (function () {
+        var f = document.getElementById("strip-form"); if (!f) return;
+        var inL = f.querySelector('[data-list="in"]'), outL = f.querySelector('[data-list="out"]'), order = f.querySelector('input[name="order"]'), count = f.querySelector("[data-count]");
+        function sync() {
+          var rows = [].slice.call(inL.children);
+          rows.forEach(function (r, i) { r.querySelector(".n").textContent = String(i + 1); r.querySelector("[data-up]").hidden = false; r.querySelector("[data-down]").hidden = false; r.querySelector("[data-up]").disabled = i === 0; r.querySelector("[data-down]").disabled = i === rows.length - 1; r.querySelector("[data-toggle]").textContent = "Remove"; });
+          [].slice.call(outL.children).forEach(function (r) { r.querySelector(".n").textContent = ""; r.querySelector("[data-up]").hidden = true; r.querySelector("[data-down]").hidden = true; r.querySelector("[data-toggle]").textContent = "Add"; });
+          inL.classList.toggle("empty", !rows.length);
+          order.value = rows.map(function (r) { return r.getAttribute("data-id"); }).join(",");
+          count.textContent = rows.length ? rows.length + " picked" + (rows.length > 4 ? " (each page shows 4 of them)" : "") : "None picked: automatic mix";
+        }
+        f.addEventListener("click", function (e) {
+          var b = e.target.closest("button[type=button]"); if (!b) return;
+          var r = b.closest(".row");
+          if (b.hasAttribute("data-toggle")) (r.parentElement === inL ? outL : inL).appendChild(r);
+          else if (b.hasAttribute("data-up") && r.previousElementSibling) r.parentElement.insertBefore(r, r.previousElementSibling);
+          else if (b.hasAttribute("data-down") && r.nextElementSibling) r.parentElement.insertBefore(r.nextElementSibling, r);
+          sync();
+        });
+        sync();
+      })();
+    </script>
+  </body>
+</html>
