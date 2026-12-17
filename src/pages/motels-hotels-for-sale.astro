@@ -1,0 +1,258 @@
+---
+/* hospitality-bc-v1: province-wide page of motels, hotels, lodges and resorts for sale in BC (bc.realestate only). */
+import { createClient } from "@supabase/supabase-js";
+import Layout from "../layouts/Layout.astro";
+import SiteNav from "../components/SiteNav.astro";
+import PageBanner from "../components/PageBanner.astro";
+import ListingCard from "../components/ListingCard.astro";
+import IntentModalController from "../components/IntentModalController.astro";
+import "../styles/intent-modal.css";
+import { getSite } from "../lib/getSite";
+import { getNavIntentPages } from "../lib/getNavIntentPages";
+import { bcStayListings, money, fullPrice, cardPhoto, bigPhoto } from "../lib/hospitalityListings";
+
+export const prerender = false;
+
+const host = Astro.url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();
+const isLocal = host === "localhost" || host === "127.0.0.1";
+if (!isLocal && host !== "bc.realestate") return Astro.redirect("https://bc.realestate/motels-hotels-for-sale", 301);
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const site = await getSite(isLocal ? "bc.realestate" : host, "nanaimo");
+const city = String(site?.city || "nanaimo");
+const accent = site?.accent_color || "#1a3a5c";
+const navIntentPages = await getNavIntentPages(supabase, city);
+const contactEmail = String(site?.agent_email || site?.contact_email || "chris@crump.ca");
+
+const rows = await bcStayListings();
+Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=3600, stale-while-revalidate=21600");
+
+const KINDS = ["Motel", "Hotel", "Lodge & resort", "B&B & guest ranch", "Campground & RV"] as const;
+const counts = Object.fromEntries(KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length]));
+const prices = rows.map((r) => r.price).sort((a, b) => a - b);
+const median = prices.length ? prices[Math.floor(prices.length / 2)] : 0;
+const towns = [...new Set(rows.map((r) => r.city).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const dev = import.meta.env.DEV;
+const full = fullPrice;
+const sized = (u: string) => cardPhoto(u, dev);
+const big = (u: string) => bigPhoto(u, dev);
+
+/* modal-cards-v1: shape each stay like a regular listing so the standard ListingCard and listing sheet can show it */
+const asListing = (r: any) => ({
+  id: r.mls, mls_number: r.mls, price: r.price,
+  address_text: r.name, city: r.city, normalized_city: r.city,
+  normalized_area: r.units ? `${r.units} rooms` : "",
+  description: r.description, images: r.photos, image_url: r.photo,
+  property_type: r.kind, normalized_type: r.kind,
+  lat: r.lat, lng: r.lng, listing_brokerage: r.brokerage,
+});
+const modalListings = rows.map(asListing);
+
+const title = `Motels & Hotels for Sale in BC (${rows.length} listings)`;
+const description = `${rows.length} motels, hotels, lodges and resorts for sale across British Columbia, updated daily. Prices, room counts and photos from Kamloops to the Kootenays, the Okanagan, the Cariboo and the North.`;
+---
+<Layout title={title} description={description} accentColor={accent} city={city} site={site}>
+  <SiteNav city={city} site={site} areas={[]} types={[]} intentPages={navIntentPages} showAreaNav={false} />
+  <main class="stays">
+    <PageBanner
+      kind="market"
+      eyebrow="British Columbia · Hospitality"
+      title="Motels & hotels for sale in BC"
+      intro="Every motel, hotel, lodge and resort listed for sale across the province, pulled from the MLS® commercial feed and refreshed daily. Filter by type or town, and tap any property for photos and the full listing details."
+      accent={accent}
+      place={city}
+      site={site}
+      crumbs={[{ label: "Motels & hotels for sale" }]}
+      stats={[
+        { label: "For sale now", value: String(rows.length), note: "Across BC" },
+        { label: "Median asking", value: median ? money(median) : "–", note: "All types" },
+        { label: "Motels", value: String(counts["Motel"]), note: "Plus " + counts["Hotel"] + " hotels & inns" },
+        { label: "Towns", value: String(towns.length), note: "With a listing" },
+      ]}
+    />
+
+    <section class="stays__wrap">
+      <div class="stays__bar">
+        <div class="stays__chips" role="group" aria-label="Property type">
+          <button type="button" class="is-on" data-kind="">All <b>{rows.length}</b></button>
+          {KINDS.filter((k) => counts[k]).map((k) => <button type="button" data-kind={k}>{k}{k === "Motel" || k === "Hotel" ? "s" : ""} <b>{counts[k]}</b></button>)}
+        </div>
+        <div class="stays__selects">
+          <div class="stays__view" role="group" aria-label="View"><button type="button" class="is-on" data-view="list">List</button><button type="button" data-view="map">Map</button></div>
+          <label><span>Town</span>
+            <select data-town>
+              <option value="">All of BC</option>
+              {towns.map((t) => <option value={t}>{t}</option>)}
+            </select>
+          </label>
+          <label><span>Sort</span>
+            <select data-sort>
+              <option value="new">Newest</option>
+              <option value="low">Price: low to high</option>
+              <option value="high">Price: high to low</option>
+              <option value="units">Most rooms</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p class="stays__count" data-count>{rows.length} properties</p>
+
+      {rows.length === 0 && <p class="stays__empty">No listings could be loaded right now. Please check back shortly.</p>}
+
+      <div class="stays__map" data-map hidden></div>
+      <div class="stays__grid" data-grid>
+        {rows.map((r, i) => (
+          <div class="stay" data-kind={r.kind} data-town={r.city} data-price={r.price} data-units={r.units || 0} data-i={i} data-lat={r.lat || ""} data-lng={r.lng || ""} data-name={r.name} data-photo={r.photo}>
+            <span class="stay__kind">{r.kind}</span>
+            <ListingCard listing={asListing(r)} image={r.photo} priority={i < 4} />
+          </div>
+        ))}
+      </div>
+
+      <p class="stays__note">Listing data is provided via the MLS® System and is deemed reliable but not guaranteed. Business and property sales may involve a share sale, an asset sale or real property; confirm details with the listing brokerage. Interested in a property, or in selling a hospitality business? <a href={`mailto:${contactEmail}?subject=${encodeURIComponent("BC motels & hotels")}`}>Get in touch</a>.</p>
+    </section>
+  </main>
+
+  <IntentModalController listings={modalListings} />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script is:inline src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</Layout>
+
+<script is:inline>
+(function () {
+  var grid = document.querySelector("[data-grid]"); if (!grid) return;
+  /* rooms + type instead of beds/baths in the listing sheet */
+  var metaByName = {};
+  [].forEach.call(grid.querySelectorAll(".stay"), function (w) { var c = w.querySelector("[data-address]"); var u = Number(w.dataset.units || 0); if (c) metaByName[c.getAttribute("data-address")] = (u ? u + " rooms \u2022 " : "") + w.dataset.kind; });
+  /* the sheet writes "- bd • - ba" for these; swap in rooms + type whenever it fills that line */
+  new MutationObserver(function () {
+    var m = document.getElementById("sheet-meta"); if (!m || !/bd/.test(m.textContent)) return;
+    var box = m.parentElement, name = "";
+    [].forEach.call(box.children, function (el) { if (!name && el !== m && metaByName[el.textContent.trim()]) name = el.textContent.trim(); });
+    if (name) m.textContent = metaByName[name];
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  [].forEach.call(grid.querySelectorAll(".stay"), function (w) { var c = w.querySelector("[data-meta]"); if (!c) return; var u = Number(w.dataset.units || 0); c.setAttribute("data-meta", (u ? u + " rooms · " : "") + w.dataset.kind); c.setAttribute("data-beds", ""); c.setAttribute("data-baths", ""); });
+  var cards = [].slice.call(grid.children), kind = "", town = "", sort = "new";
+  var count = document.querySelector("[data-count]");
+  function apply() {
+    var vis = cards.filter(function (c) { return (!kind || c.dataset.kind === kind) && (!town || c.dataset.town === town); });
+    vis.sort(function (a, b) {
+      if (sort === "low") return a.dataset.price - b.dataset.price;
+      if (sort === "high") return b.dataset.price - a.dataset.price;
+      if (sort === "units") return b.dataset.units - a.dataset.units;
+      return a.dataset.i - b.dataset.i;
+    });
+    cards.forEach(function (c) { c.hidden = vis.indexOf(c) < 0; });
+    vis.forEach(function (c) { grid.appendChild(c); });
+    count.textContent = vis.length + (vis.length === 1 ? " property" : " properties") + (town ? " in " + town : "");
+    if (view === "map") draw(vis);
+  }
+  /* stays-map-v1: list/map toggle; pins follow the type + town filters, a pin opens a preview and "View details" opens the listing sheet */
+  var view = "list", mapEl = document.querySelector("[data-map]"), map = null, layer = null;
+  var esc = function (t) { var d = document.createElement("div"); d.textContent = t || ""; return d.innerHTML; };
+  function ensureMap() {
+    if (map || !window.L) return !!map;
+    map = L.map(mapEl, { scrollWheelZoom: false });
+    L.tileLayer(window.__JAWG_TILE_URL__ || "https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: window.__JAWG_ATTRIBUTION__ || "&copy; OpenStreetMap", maxZoom: 18 }).addTo(map);
+    layer = L.featureGroup().addTo(map);
+    map.on("popupopen", function (e) { var b = e.popup.getElement().querySelector("[data-go]"); if (b) b.addEventListener("click", function () { var w = cards[Number(b.getAttribute("data-go"))]; var c = w && w.querySelector(".card"); if (c) c.click(); }); });
+    return true;
+  }
+  function draw(vis) {
+    if (!ensureMap()) return;
+    layer.clearLayers();
+    vis.forEach(function (w) {
+      var lat = parseFloat(w.dataset.lat), lng = parseFloat(w.dataset.lng); if (!lat || !lng) return;
+      var p = Number(w.dataset.price), label = p >= 1e6 ? "$" + (Math.round(p / 1e5) / 10) + "M" : "$" + Math.round(p / 1e3) + "K";
+      var icon = L.divIcon({ className: "stay-pin", html: "<span>" + label + "</span>", iconSize: null });
+      var html = '<div class="stay-pop">' + (w.dataset.photo ? '<img src="' + esc(w.dataset.photo) + (w.dataset.photo.indexOf("?") > -1 ? "&" : "?") + 'class=small" alt="">' : "") +
+        '<b>' + esc(label) + ' · ' + esc(w.dataset.kind) + '</b><strong>' + esc(w.dataset.name) + '</strong><span>' + esc(w.dataset.town) + (Number(w.dataset.units) ? " · " + w.dataset.units + " rooms" : "") + '</span>' +
+        '<button type="button" data-go="' + cards.indexOf(w) + '">View details</button></div>';
+      L.marker([lat, lng], { icon: icon }).bindPopup(html, { maxWidth: 240, minWidth: 220 }).addTo(layer);
+    });
+    if (layer.getLayers().length) map.fitBounds(layer.getBounds().pad(0.08), { maxZoom: 11 }); else map.setView([53.7, -124], 5);
+  }
+  document.querySelectorAll("[data-view]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      view = b.dataset.view;
+      document.querySelectorAll("[data-view]").forEach(function (x) { x.classList.toggle("is-on", x === b); });
+      mapEl.hidden = view !== "map"; grid.hidden = view === "map";
+      if (view === "map") { ensureMap(); setTimeout(function () { map && map.invalidateSize(); apply(); }, 30); }
+    });
+  });
+  document.querySelectorAll("[data-kind]").forEach(function (b) {
+    if (b.tagName !== "BUTTON") return;
+    b.addEventListener("click", function () { kind = b.dataset.kind; document.querySelectorAll(".stays__chips button").forEach(function (x) { x.classList.toggle("is-on", x === b); }); apply(); });
+  });
+  document.querySelector("[data-town]").addEventListener("change", function (e) { town = e.target.value; apply(); });
+  document.querySelector("[data-sort]").addEventListener("change", function (e) { sort = e.target.value; apply(); });
+})();
+</script>
+
+<style is:inline>
+  .stays__wrap { max-width: 1440px; margin: 0 auto; padding: 28px 20px 60px; box-sizing: border-box; }
+  .stays__bar { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 10px; }
+  .stays__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .stays__chips button { border: 1px solid #d6dbd8; background: #fff; border-radius: 999px; padding: 8px 14px; font: 600 .88rem/1 inherit; cursor: pointer; color: #1f2a26; }
+  .stays__chips button b { font-weight: 700; margin-left: 4px; opacity: .55; }
+  .stays__chips button.is-on { background: var(--accent, #1a3a5c); border-color: var(--accent, #1a3a5c); color: #fff; }
+  .stays__chips button.is-on b { opacity: .8; }
+  .stays__selects { display: flex; gap: 12px; }
+  .stays__selects label { display: grid; gap: 4px; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #6b746f; }
+  .stays__selects select { min-width: 170px; padding: 9px 10px; border: 1px solid #d6dbd8; border-radius: 8px; background: #fff; font: 500 .92rem inherit; text-transform: none; letter-spacing: 0; color: #1f2a26; }
+  .stays__view { display: inline-flex; align-self: flex-end; border: 1px solid #d6dbd8; border-radius: 8px; overflow: hidden; background: #fff; }
+  .stays__view button { border: 0; background: none; padding: 9px 16px; font: 600 .9rem/1 inherit; cursor: pointer; color: #1f2a26; }
+  .stays__view button.is-on { background: var(--accent, #1a3a5c); color: #fff; }
+  .stays__grid[hidden], .stays__map[hidden] { display: none !important; }
+  .stays__map { height: min(72vh, 720px); border-radius: 10px; overflow: hidden; border: 1px solid #e4e7e5; }
+  .stay-pin { background: none; border: 0; }
+  .stay-pin span { display: inline-block; transform: translate(-50%, -100%); white-space: nowrap; padding: 4px 8px; border-radius: 999px; background: var(--accent, #1a3a5c); color: #fff; font: 700 12px/1 system-ui, sans-serif; box-shadow: 0 3px 10px rgba(0,0,0,.25); border: 2px solid #fff; cursor: pointer; }
+  .stay-pin:hover span { background: #111; }
+  .stay-pop { display: grid; gap: 3px; font: 13px/1.35 system-ui, sans-serif; }
+  .stay-pop img { width: 100%; height: 120px; object-fit: cover; border-radius: 6px; margin-bottom: 4px; }
+  .stay-pop b { font-size: 12px; color: #6b746f; }
+  .stay-pop strong { font-size: 14px; }
+  .stay-pop button { margin-top: 6px; padding: 8px 10px; border: 0; border-radius: 6px; background: var(--accent, #1a3a5c); color: #fff; font-weight: 700; cursor: pointer; }
+  .stays__count { margin: 6px 0 16px; color: #6b746f; font-size: .9rem; }
+  .stays__empty { padding: 40px 0; text-align: center; color: #6b746f; }
+  .stays__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 18px; }
+  .stay { position: relative; }
+  .stay[hidden] { display: none; }
+  html body .stays .stay .card .meta { display: none !important; }
+  html body .stays .stay .card .card-image-wrap, html body .stays .stay .card .card-image-wrap img { height: 210px !important; }
+  html body .stays .stay .card .card-body { min-height: 0 !important; padding-bottom: 16px !important; }
+  html body .stays .stay .card .card-brokerage { transform: none !important; margin-top: 12px !important; padding-top: 0 !important; min-height: 0 !important; }
+  html body .stays .stay > .stay__kind { position: absolute !important; z-index: 20 !important; left: 10px; top: 10px; pointer-events: none; }
+  /* smooth-hover-v1: no lift (it made the card and its badge jump); just a soft shadow */
+  html body .stays .stay .card, html body .stays .stay .card:hover { transform: none !important; transition: box-shadow .2s ease, border-color .2s ease !important; }
+  html body .stays .stay .card:hover { box-shadow: 0 12px 32px rgba(28, 25, 23, .12) !important; }
+  html body .stays .stay .card img { transition: none !important; transform: none !important; }
+  .stay__open { all: unset; box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; background: #fff; border: 1px solid #e4e7e5; border-radius: 10px; overflow: hidden; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+  .stay__open:hover, .stay__open:focus-visible { transform: translateY(-2px); box-shadow: 0 10px 28px rgba(16, 24, 20, .12); }
+  .stay__open:focus-visible { outline: 2px solid var(--accent, #1a3a5c); outline-offset: 2px; }
+  .stay__img { position: relative; aspect-ratio: 3 / 2; background: #eceeed; }
+  .stay__img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .stay__kind { position: absolute; left: 10px; top: 10px; background: rgba(12, 18, 16, .72); color: #fff; font: 700 .7rem/1 system-ui, sans-serif; letter-spacing: .05em; text-transform: uppercase; padding: 6px 8px; border-radius: 4px; }
+  .stay__body { padding: 14px 16px 16px; display: grid; gap: 4px; }
+  .stay__price { font-size: 1.2rem; color: #1f2a26; }
+  .stay__body h2 { margin: 0; font-size: 1.02rem; line-height: 1.25; color: #1f2a26; }
+  .stay__meta { margin: 0; font-size: .86rem; color: var(--accent, #1a3a5c); font-weight: 600; }
+  .stay__blurb { margin: 6px 0 0; font-size: .86rem; line-height: 1.45; color: #555e59; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .stays__note { margin: 34px 0 0; font-size: .8rem; line-height: 1.5; color: #6b746f; max-width: 760px; }
+  .sd { width: min(920px, 94vw); max-height: 90vh; padding: 0; border: 0; border-radius: 12px; box-shadow: 0 30px 80px rgba(0, 0, 0, .35); }
+  .sd::backdrop { background: rgba(10, 14, 12, .7); }
+  .sd__inner { max-height: 90vh; overflow: auto; }
+  .sd__x { position: absolute; top: 10px; right: 10px; z-index: 2; width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; font-size: 26px; line-height: 1; cursor: pointer; }
+  .sd__gal { display: flex; gap: 4px; overflow-x: auto; scroll-snap-type: x mandatory; background: #111; }
+  .sd__gal img { flex: 0 0 auto; height: min(52vh, 460px); width: auto; max-width: 92%; object-fit: cover; scroll-snap-align: start; }
+  .sd__body { padding: 20px 24px 26px; }
+  .sd__kind { margin: 0; font-size: .74rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #6b746f; }
+  .sd__body h2 { margin: 4px 0 6px; font-size: 1.5rem; }
+  .sd__price { margin: 0; font-size: 1.25rem; font-weight: 700; }
+  .sd__price span { font-weight: 500; color: #555e59; font-size: 1rem; }
+  .sd__addr { margin: 4px 0 0; color: #555e59; }
+  .sd__desc { margin: 14px 0; line-height: 1.6; color: #2b3430; white-space: pre-line; }
+  .sd__mls { font-size: .8rem; color: #6b746f; }
+  .sd__ask { display: inline-block; margin-top: 8px; padding: 12px 18px; border-radius: 8px; background: var(--accent, #1a3a5c); color: #fff !important; font-weight: 700; text-decoration: none !important; }
+  @media (max-width: 640px) { .stays__selects { width: 100%; } .stays__selects label { flex: 1; } .stays__selects select { min-width: 0; width: 100%; } .sd__gal img { height: 38vh; } }
+</style>

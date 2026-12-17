@@ -84,7 +84,7 @@ async function purgeAfterAdminSave(pathname: string, referer: string) {
 const ROOT_CITY_HOSTS: Record<string, { city: string; others: string[] }> = {
   "fernie.homes": { city: "fernie", others: ["sparwood", "elkford"] },
 };
-const ROOT_LEVEL = new Set(["404","about","admin","api","crm-demo","explore","for","forgot-password","greater-victoria","index","listings","login","logout","minesweeper","mobile-home-parks-in-nanaimo","my-searches","parks","portal","press","price-check","privacy","real-estate-match","report","reset-password","shortlists","streetindex","team","terms","account","unsubscribe","buyers","_astro","_image","fonts","images","img","js","css","bg-presets","brand","chat-icons","email","ski-icons","__demo-access"]);
+const ROOT_LEVEL = new Set(["404","motels-hotels-for-sale","about","admin","api","crm-demo","explore","for","forgot-password","greater-victoria","index","listings","login","logout","minesweeper","mobile-home-parks-in-nanaimo","my-searches","parks","portal","press","price-check","privacy","real-estate-match","report","reset-password","shortlists","streetindex","team","terms","account","unsubscribe","buyers","_astro","_image","fonts","images","img","js","css","bg-presets","brand","chat-icons","email","ski-icons","__demo-access"]);
 const escRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function stripRootCity(body: string, city: string, host: string, cities: string[]) {
   const c = escRe(city), h = escRe(host);
