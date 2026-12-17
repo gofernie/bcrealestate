@@ -206,7 +206,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
                 </ul>
               </div>
             </div>
-            <div class="bar"><span class="hint" style="margin:0" data-count></span><span>{!isDefault && overrides.has(pageKey) && <button class="btn ghost" type="submit" name="order" value="" formnovalidate onclick="this.form.querySelector('input[name=order]').disabled=true">Use the default instead</button>} <button class="btn" type="submit">{isHome ? "Save home page grid" : "Save strip"}</button></span></div>
+            <div class="bar"><span class="hint" style="margin:0" data-count></span><span>{!isDefault && overrides.has(pageKey) && <button class="btn ghost" type="submit" name="order" value="" formnovalidate onclick="this.form.querySelector('input[name=order]').disabled=true">Use the default instead</button>} {isHome && picked.length < 8 && <button class="btn ghost" type="button" id="fill-starters" data-site={site.id} data-city={cityKey} data-city-label={cityLabel} data-picked={picked.map((p: any) => p.id).join(",")} data-slugs={all.map((c: any) => c.slug).join(",")}>Fill with starter collections</button>} <button class="btn" type="submit">{isHome ? "Save home page grid" : "Save strip"}</button></span></div>
           </form>
         )}
       </main>
@@ -233,6 +233,58 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
           sync();
         });
         sync();
+      })();
+    </script>
+    <script is:inline>
+      /* starter-fill-v1: create the missing starter collections for this site's city (with clean labels) and add them to the home grid until it has 8 */
+      (function () {
+        var b = document.getElementById("fill-starters"); if (!b) return;
+        var COASTAL = /nanaimo|lantzville|parksville|qualicum|ladysmith|duncan|cowichan|chemainus|courtenay|comox|cumberland|campbell-river|tofino|ucluelet|port-alberni|victoria|saanich|sooke|sidney|langford|colwood|esquimalt|oak-bay|metchosin|powell-river|sechelt|gibsons|squamish|vancouver|richmond|delta|white-rock|surrey|prince-rupert|salt-spring|gabriola/;
+        b.addEventListener("click", async function () {
+          var site = b.dataset.site, city = b.dataset.city, label = b.dataset.cityLabel;
+          var picked = (b.dataset.picked || "").split(",").filter(Boolean), slugs = (b.dataset.slugs || "").split(",");
+          var have = function (frag) { return slugs.some(function (x) { return x.indexOf(frag) > -1; }); };
+          var list = [
+            { t: "first_time_buyers", key: "first-time", nav: "First-Time Buyers", hero: "First-Time Buyer Homes in " + label },
+            { t: "homes_with_suites", key: "suites", nav: "Homes with Suites", hero: label + " Homes with Suites" },
+            { t: "downsizers", key: "downsiz", nav: "Downsizer Homes", hero: "Downsizer-Friendly Homes in " + label },
+            COASTAL.test(city) ? { t: "ocean_view_homes", key: "ocean-view", nav: "Ocean View Homes", hero: label + " Ocean View Homes" } : { t: "waterfront", sub: "waterfront", key: "waterfront", nav: "Waterfront Homes", hero: label + " Waterfront Homes" },
+            { t: "walkable_homes", key: "walkable", nav: "Walkable Homes", hero: "Walkable Homes in " + label }
+          ].filter(function (x) { return !have(x.key); });
+          var room = 8 - picked.length;
+          if (!list.length) { alert("This site already has all the starter collections. Add them from the right-hand list."); return; }
+          b.disabled = true; var orig = b.textContent;
+          try {
+            var made = list.slice(0, Math.max(room, 0) || list.length);
+            for (var i = 0; i < made.length; i++) {
+              b.textContent = "Creating " + made[i].nav + "…";
+              var fd = new URLSearchParams({ city: city, page_type: "intent", template: made[i].t, default_sort: "newest" });
+              if (made[i].sub) fd.set("waterfront_subtype", made[i].sub);
+              await fetch("/admin/intent-pages/new?site_id=" + encodeURIComponent(site), { method: "POST", body: fd, credentials: "same-origin" });
+            }
+            b.textContent = "Tidying titles…";
+            var html = await (await fetch("/admin/sites/" + site + "/pages?tab=my-pages", { credentials: "same-origin" })).text();
+            var d = new DOMParser().parseFromString(html, "text/html");
+            var links = [].slice.call(d.querySelectorAll("#my-pages a"));
+            var pairs = []; // [slug, editHref]
+            for (var j = 0; j < links.length - 1; j++) { var m = /\/([^\/?#]+)\/?$/.exec(links[j].getAttribute("href") || ""); var e = links[j + 1].getAttribute("href") || ""; if (links[j].textContent.trim() === "Open" && m && /\/admin\/intent-pages\/[^/]+\/edit/.test(e)) pairs.push([m[1], e.split("?")[0]]); }
+            var newIds = [];
+            for (var k = 0; k < made.length; k++) {
+              var hit = pairs.find(function (pr) { return pr[0].indexOf(made[k].key) > -1 && slugs.indexOf(pr[0]) < 0; });
+              if (!hit) continue;
+              var doc = new DOMParser().parseFromString(await (await fetch(hit[1], { credentials: "same-origin" })).text(), "text/html");
+              var nl = doc.querySelector('[name="nav_label"]'); if (!nl) continue;
+              var form = nl.closest("form"), f2 = new FormData(form);
+              f2.set("nav_label", made[k].nav); f2.set("hero_heading", made[k].hero);
+              await fetch(hit[1], { method: "POST", body: f2, credentials: "same-origin" });
+              var id = (/\/intent-pages\/([^/]+)\/edit/.exec(hit[1]) || [])[1]; if (id) newIds.push(id);
+            }
+            b.textContent = "Adding to the grid…";
+            var order = picked.concat(newIds).slice(0, 8);
+            await fetch("/admin/collections-strip", { method: "POST", body: new URLSearchParams({ site: site, page: "homepage", order: order.join(",") }), credentials: "same-origin" });
+            location.href = "/admin/collections-strip?site=" + encodeURIComponent(site) + "&page=homepage&msg=" + encodeURIComponent("Added " + newIds.length + " starter collection" + (newIds.length === 1 ? "" : "s") + " to the home page grid.");
+          } catch (err) { b.disabled = false; b.textContent = orig; alert("Something went wrong: " + err.message); }
+        });
       })();
     </script>
   </body>
