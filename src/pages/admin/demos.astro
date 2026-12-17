@@ -1,0 +1,183 @@
+---
+// demo-tracker-v1: one row per agent demo site, the whole journey: pitched → opened → clicked → visited → login → using it,
+// with activity since the pitch and a suggested next step. Status + notes save to agent_pitches (same as the CMA pitch log).
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { createClient } from "@supabase/supabase-js";
+export const prerender = false;
+const access: any = (Astro.locals as any).adminAccess || null;
+if (!access?.isPlatformAdmin) return Astro.redirect("/admin");
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+
+const { data: siteRows } = await sb.from("sites").select("id, site_name, domain, agent_id, created_at").ilike("domain", "%.bc.realestate").order("site_name");
+const sites = (siteRows || []).filter((s: any) => s.domain !== "bc.realestate");
+const ids = sites.map((s: any) => s.id);
+const { data: pitchRows } = ids.length ? await sb.from("agent_pitches").select("*").in("site_id", ids).order("sent_at", { ascending: false }) : { data: [] };
+const latest = new Map<string, any>(), pitchCount = new Map<string, number>();
+for (const p of pitchRows || []) { if (!latest.has(p.site_id)) latest.set(p.site_id, p); pitchCount.set(p.site_id, (pitchCount.get(p.site_id) || 0) + 1); }
+
+// logins
+const users = new Map<string, any>();
+await Promise.all(sites.filter((s: any) => s.agent_id).map(async (s: any) => {
+  try { const { data } = await sb.auth.admin.getUserById(s.agent_id); if (data?.user) users.set(s.id, data.user); } catch {}
+}));
+
+// activity since each site's latest pitch (or since the site was made)
+const sinceOf = (s: any) => String(latest.get(s.id)?.sent_at || s.created_at || "2000-01-01");
+const minSince = sites.reduce((m: string, s: any) => (sinceOf(s) < m ? sinceOf(s) : m), new Date().toISOString());
+type Act = { pages: number; guides: number; cmas: number; contacts: number; crmEmails: number; visitors: number; last: string };
+const act = new Map<string, Act>(ids.map((id: string) => [id, { pages: 0, guides: 0, cmas: 0, contacts: 0, crmEmails: 0, visitors: 0, last: "" }]));
+const bump = (sid: string, key: keyof Act, at: string) => { const a = act.get(sid); const s = sites.find((x: any) => x.id === sid); if (!a || !s || !at || at < sinceOf(s)) return; (a as any)[key]++; if (key !== "visitors" && at > a.last) a.last = at; };
+const grab = async (table: string, cols: string, timeCol: string) => {
+  if (!ids.length) return [];
+  const { data } = await sb.from(table).select(cols).in("site_id", ids).gte(timeCol, minSince).limit(5000);
+  return (data || []) as any[];
+};
+const [ip, gp, cr, cp, ce, se] = await Promise.all([
+  grab("intent_pages", "site_id, updated_at", "updated_at"),
+  grab("guide_pages", "site_id, updated_at", "updated_at"),
+  grab("cma_reports", "site_id, created_at", "created_at"),
+  grab("crm_people", "site_id, created_at", "created_at"),
+  grab("crm_email_events", "site_id, created_at", "created_at"),
+  grab("intent_sessions", "site_id, created_at", "created_at"),
+]);
+ip.forEach((r) => bump(r.site_id, "pages", r.updated_at));
+gp.forEach((r) => bump(r.site_id, "guides", r.updated_at));
+cr.forEach((r) => bump(r.site_id, "cmas", r.created_at));
+cp.forEach((r) => bump(r.site_id, "contacts", r.created_at));
+ce.forEach((r) => bump(r.site_id, "crmEmails", r.created_at));
+se.forEach((r) => bump(r.site_id, "visitors", r.created_at));
+
+const DAY = 86400000;
+const ago = (t: string) => { if (!t) return ""; const d = Math.floor((Date.now() - Date.parse(t)) / DAY); return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 30 ? `${d} days ago` : new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric" }); };
+const day = (t: string) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric", timeZone: "America/Edmonton" }) : "");
+
+const rows = sites.map((s: any) => {
+  const p = latest.get(s.id) || null;
+  const u = users.get(s.id) || null;
+  const a = act.get(s.id)!;
+  const loginEmail = String(u?.email || "");
+  const demoLogin = !u || /@demo\.bc\.realestate$/i.test(loginEmail);
+  const signedIn = !demoLogin && u?.last_sign_in_at ? String(u.last_sign_in_at) : "";
+  const used = a.pages + a.guides + a.cmas + a.contacts + a.crmEmails;
+  const status = String(p?.status || "");
+  let stage = 0, label = "Not pitched", next = "Send the pitch";
+  if (p) { stage = 1; label = "Pitched"; next = "Wait a couple of days"; }
+  if (p && !p.opened_at && p.channel !== "manual" && Date.now() - Date.parse(p.sent_at) > 3 * DAY) next = "Not opened: nudge them or try a text";
+  if (p?.opened_at) { stage = 2; label = "Opened"; next = "Follow up: did they get a look?"; }
+  if (p?.clicked_at || p?.demo_visits) { stage = 3; label = "Looked at it"; next = demoLogin ? "Offer a 10-minute walkthrough" : "Check they got the login email"; }
+  if (signedIn) { stage = 4; label = "Signed in"; next = "Ask what they'd change first"; }
+  if (signedIn && used) { stage = 5; label = "Using it"; next = "Talk pricing / going live"; }
+  if (/signed up/i.test(status)) { stage = 6; label = "Customer"; next = "Onboard: domain, data licence"; }
+  if (/not now/i.test(status)) { label = "Not now"; next = "Check back in a few months"; }
+  const lastTouch = [p?.sent_at, p?.opened_at, p?.clicked_at, p?.last_demo_at, signedIn, a.last].filter(Boolean).sort().pop() || "";
+  return { s, p, u, a, used, demoLogin, signedIn, loginEmail, stage, label, next, lastTouch, pitches: pitchCount.get(s.id) || 0 };
+});
+rows.sort((x, y) => (y.p ? 1 : 0) - (x.p ? 1 : 0) || String(y.lastTouch).localeCompare(String(x.lastTouch)));
+const counts = [1, 2, 3, 4, 5].map((n) => rows.filter((r) => r.p && r.stage >= n).length);
+const STAT = ["sent", "replied", "call booked", "trying it", "signed up", "not now"];
+const STEPS = ["Pitched", "Opened", "Looked", "Signed in", "Using it"];
+---
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex, nofollow" /><title>Demo tracker · Locus Admin</title>
+<style is:inline>
+  body { margin: 0; background: #f6f4ef; }
+  .dt { max-width: 1320px; margin: 0 auto; padding: 28px 20px 70px; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a2a; }
+  .dt h1 { margin: 0 0 4px; } .dt .sub { color: #5d6868; margin: 0 0 20px; }
+  .funnel { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 0 0 18px; }
+  .funnel div { background: #fff; border: 1px solid #e4e0d6; border-radius: 10px; padding: 12px 14px; }
+  .funnel b { display: block; font-size: 26px; } .funnel span { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #6b746f; }
+  .tools { display: flex; gap: 14px; align-items: center; margin: 0 0 10px; font-size: 14px; color: #5d6868; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; background: #fff; border: 1px solid #e4e0d6; border-radius: 12px; overflow: hidden; font-size: 14px; }
+  th { text-align: left; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #6b746f; padding: 10px 12px; border-bottom: 1px solid #ece8de; background: #fbfaf6; }
+  td { padding: 12px; border-bottom: 1px solid #f0ece3; vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  tr.nop td { opacity: .6; } tr[hidden] { display: none; }
+  .who b { display: block; font-size: 15px; } .who a { color: #5d6868; font-size: 12.5px; }
+  .steps { display: flex; gap: 3px; margin: 0 0 6px; } .steps i { flex: 1; height: 6px; border-radius: 3px; background: #e7e3d9; } .steps i.on { background: #2f6f73; }
+  .stage { font-weight: 700; } .stage.cust { color: #1f6b3f; } .stage.no { color: #9a4a1d; }
+  .small { font-size: 12.5px; color: #6b746f; line-height: 1.45; } .small b { color: #1f2a2a; font-weight: 600; }
+  .next { font-size: 13px; background: #f3f8f7; border: 1px solid #c9d9d7; border-radius: 8px; padding: 6px 8px; }
+  .next a { color: #2f6f73; font-weight: 700; }
+  select, input.note { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid #d6d1c4; border-radius: 6px; width: 100%; box-sizing: border-box; background: #fff; }
+  input.note { margin-top: 6px; } .saved { color: #1f6b3f; font-size: 12px; }
+  @media (max-width: 1000px) { .funnel { grid-template-columns: repeat(2, 1fr); } table, tbody, tr, td { display: block; } thead { display: none; } td { border: 0; padding: 6px 12px; } tr { border-bottom: 1px solid #ece8de; padding: 8px 0; } }
+</style></head>
+<body>
+  <AdminTopNav />
+  <main class="dt">
+    <h1>Demo tracker</h1>
+    <p class="sub">Every agent demo, from pitch to customer. Activity counts start from your latest pitch to them.</p>
+
+    <div class="funnel">
+      {STEPS.map((t, i) => <div><span>{t}</span><b>{counts[i]}</b></div>)}
+    </div>
+
+    <div class="tools"><label><input type="checkbox" id="showAll" /> Show demo sites not pitched yet ({rows.filter((r) => !r.p).length})</label></div>
+
+    <table>
+      <thead><tr><th style="width:19%">Agent</th><th style="width:13%">Pitch</th><th style="width:15%">Login</th><th style="width:19%">Since the pitch</th><th style="width:18%">Stage · next step</th><th style="width:16%">Status · notes</th></tr></thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr class:list={[{ nop: !r.p }]} hidden={!r.p} data-unpitched={r.p ? undefined : "1"}>
+            <td class="who"><b>{r.s.site_name || r.s.domain}</b><a href={`https://${r.s.domain}`} target="_blank" rel="noopener">{r.s.domain} ↗</a></td>
+            <td class="small">
+              {r.p ? <>
+                <b>{day(r.p.sent_at)}</b> · {r.p.channel || "email"}{r.pitches > 1 ? ` · ${r.pitches} sent` : ""}<br />
+                {r.p.channel === "manual" ? "Sent another way" : r.p.opened_at ? <>Opened{r.p.open_count > 1 ? ` ${r.p.open_count}×` : ""} {ago(r.p.opened_at)}</> : (r.p.clicked_at || r.p.demo_visits) ? "Opened (tracking blocked)" : "Not opened yet"}<br />
+                {r.p.clicked_at && <>Clicked {ago(r.p.clicked_at)}<br /></>}
+                {r.p.demo_visits ? <>CRM demo {r.p.demo_visits}× · {ago(r.p.last_demo_at)}</> : null}
+              </> : <>—</>}
+            </td>
+            <td class="small">
+              {r.demoLogin ? <>Demo login<br /><span>not handed over</span></> : r.signedIn ? <><b>Signed in {ago(r.signedIn)}</b><br />{r.loginEmail}</> : <>Invite sent, not set up<br />{r.loginEmail}</>}
+            </td>
+            <td class="small">
+              {r.used || r.a.visitors ? <>
+                {r.a.pages ? <><b>{r.a.pages}</b> page edit{r.a.pages > 1 ? "s" : ""} · </> : null}
+                {r.a.guides ? <><b>{r.a.guides}</b> guide{r.a.guides > 1 ? "s" : ""} · </> : null}
+                {r.a.cmas ? <><b>{r.a.cmas}</b> CMA{r.a.cmas > 1 ? "s" : ""} · </> : null}
+                {r.a.contacts ? <><b>{r.a.contacts}</b> contact{r.a.contacts > 1 ? "s" : ""} · </> : null}
+                {r.a.crmEmails ? <><b>{r.a.crmEmails}</b> CRM email event{r.a.crmEmails > 1 ? "s" : ""} · </> : null}
+                {r.a.visitors ? <><b>{r.a.visitors}</b> buyer visit{r.a.visitors > 1 ? "s" : ""} on their site</> : null}
+                {r.a.last && <><br />Last change {ago(r.a.last)}</>}
+              </> : <>Nothing yet</>}
+            </td>
+            <td>
+              <div class="steps">{[1, 2, 3, 4, 5].map((n) => <i class:list={[{ on: r.stage >= n }]} />)}</div>
+              <div class:list={["stage", { cust: r.stage === 6, no: r.label === "Not now" }]}>{r.label}</div>
+              <div class="next">{r.p ? r.next : <a href={`/admin/pitch-site?site_id=${r.s.id}`}>Send the pitch →</a>}</div>
+            </td>
+            <td>
+              {r.p ? <>
+                <select data-id={r.p.id} data-kind="status">
+                  {!STAT.includes(String(r.p.status || "")) && <option value="">—</option>}
+                  {STAT.map((v) => <option value={v} selected={String(r.p.status || "sent") === v}>{v}</option>)}
+                </select>
+                <input class="note" data-id={r.p.id} data-kind="notes" value={r.p.notes || ""} placeholder="Add a note" />
+                <span class="saved" data-saved={r.p.id}></span>
+              </> : <span class="small">—</span>}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <p class="small" style="margin-top:12px">Page edits and guide edits count any change since the pitch, including ones you make, so read them alongside "Signed in". Bio and settings changes aren't timestamped, so they don't show here.</p>
+  </main>
+<script is:inline>
+(function () {
+  document.getElementById("showAll").addEventListener("change", function (e) {
+    document.querySelectorAll("[data-unpitched]").forEach(function (tr) { tr.hidden = !e.target.checked; });
+  });
+  function save(el) {
+    var id = el.getAttribute("data-id"), body = { action: "status", id: id };
+    body[el.getAttribute("data-kind") === "notes" ? "notes" : "status"] = el.value;
+    fetch("/admin/api/pitch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { var s = document.querySelector('[data-saved="' + id + '"]'); if (s) { s.textContent = j.ok ? "Saved" : (j.error || "Not saved"); setTimeout(function () { s.textContent = ""; }, 2000); } });
+  }
+  document.querySelectorAll("select[data-id]").forEach(function (el) { el.addEventListener("change", function () { save(el); }); });
+  document.querySelectorAll("input.note").forEach(function (el) { el.addEventListener("change", function () { save(el); }); });
+})();
+</script>
+</body>
+</html>
