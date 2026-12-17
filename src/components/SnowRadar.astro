@@ -1,0 +1,386 @@
+---
+// SnowRadar.astro
+// Live storm radar (ECCC MSC GeoMet: snow + rain layers, past ~2h + ~1h extrapolation)
+// plus a 48h snowfall outlook from Open-Meteo (Canadian GEM model).
+// Usage: <SnowRadar />  or  <SnowRadar lat={49.46} lon={-115.09} label="Fernie Alpine Resort" />
+interface Props {
+  lat?: number;
+  lon?: number;
+  zoom?: number;
+  label?: string;
+  compact?: boolean; // small looping preview card that links to `href`
+  href?: string;
+  full?: boolean;    // tall map for a full-screen page
+}
+const jawg = import.meta.env.PUBLIC_JAWG_ACCESS_TOKEN || '';
+const { lat = 49.4627, lon = -115.0873, zoom = 7, label = 'Fernie Alpine Resort', compact = false, href = '', full = false } = Astro.props;
+const cls = 'snow-radar' + (compact ? ' sr-compact' : '') + (full ? ' sr-full' : '');
+---
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+<section class={cls} data-compact={compact ? "1" : undefined} data-lat={lat} data-lon={lon} data-zoom={zoom} data-label={label} data-jawg={jawg}>
+  <div class="sr-head">
+    <h2>Storm Radar</h2>
+    <div class="sr-keys">
+      <span class="sr-key sr-key-snow">Snow</span>
+      <span class="sr-key sr-key-rain">Rain</span>
+      <span class="sr-key sr-key-model">Model precip</span>
+    </div>
+  </div>
+
+  <div class="sr-map"></div>
+
+  {compact ? (
+    <a class="sr-open" href={href} aria-label="Open the full-screen storm radar">
+      <span class="sr-time">Loading radar…</span>
+      <span class="sr-open-btn">Full screen &#8599;</span>
+    </a>
+  ) : (<>
+  <div class="sr-controls">
+    <button class="sr-play" type="button" aria-label="Play or pause">&#9654;</button>
+    <input class="sr-slider" type="range" min="0" max="0" value="0" aria-label="Radar time" />
+    <span class="sr-time">Loading radar…</span>
+  </div>
+
+  <div class="sr-outlook">
+    <div class="sr-summary">Loading snowfall forecast…</div>
+    <div class="sr-bars"></div>
+    <div class="sr-days"></div>
+  </div>
+
+  </>)}
+  <p class="sr-credit">
+    Radar: <a href="https://eccc-msc.github.io/open-data/" target="_blank" rel="noopener">Environment and Climate Change Canada</a>
+    · Forecast: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>
+  </p>
+</section>
+
+<script is:inline src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script is:inline>
+(function () {
+  var WMS = 'https://geo.weather.gc.ca/geomet';
+  var PAST = { snow: 'RADAR_1KM_RSNO', rain: 'RADAR_1KM_RRAI' };
+  var FUTURE = { snow: 'Radar_1km_SnowPrecipRate-Extrapolation', rain: 'Radar_1km_RainPrecipRate-Extrapolation' };
+  var MODEL = 'HRDPS.CONTINENTAL_RT'; // HRDPS model precip rate (transparent where dry) after the radar runs out
+  var MODEL_HOURS = 24;
+  var MODEL_STEP_H = 2;
+  var STEP_MIN = 12;      // show one frame every 12 min (radar updates every 6)
+  var PAST_MIN = 120;     // how far back to animate
+  var FUTURE_MIN = 60;    // how far ahead (extrapolation)
+  var OPACITY = 0.85;
+
+  function iso(ms) { return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'); }
+
+  // Expand "start/end/PT6M" (or comma list) into an array of ISO times
+  function expand(s) {
+    s = s.trim();
+    if (s.indexOf('/') === -1) return s.split(',').map(function (x) { return x.trim(); });
+    var parts = s.split('/');
+    var m = /PT(?:(\d+)H)?(?:(\d+)M)?/.exec(parts[2] || '');
+    var step = ((m && (+(m[1] || 0) * 60 + +(m[2] || 0))) || 6) * 60000;
+    var out = [];
+    for (var t = Date.parse(parts[0]); t <= Date.parse(parts[1]); t += step) out.push(iso(t));
+    return out;
+  }
+
+  function getTimes(layer) {
+    var url = WMS + '?service=WMS&version=1.3.0&request=GetCapabilities&layer=' + encodeURIComponent(layer);
+    return fetch(url).then(function (r) { return r.text(); }).then(function (txt) {
+      var xml = new DOMParser().parseFromString(txt, 'text/xml');
+      var dims = xml.getElementsByTagName('Dimension');
+      for (var i = 0; i < dims.length; i++) {
+        if (dims[i].getAttribute('name') === 'time') return expand(dims[i].textContent);
+      }
+      throw new Error('no time dimension');
+    });
+  }
+
+  // Fallback if GetCapabilities fails: assume 6-min frames, ~12 min latency
+  function guessPast() {
+    var step = 6 * 60000;
+    var end = Math.floor((Date.now() - 12 * 60000) / step) * step;
+    var out = [];
+    for (var t = end - 3 * 3600000; t <= end; t += step) out.push(iso(t));
+    return out;
+  }
+
+  // Keep every STEP_MIN frame within the window, always including the last one
+  function thin(times, fromMs, toMs) {
+    var keep = times.filter(function (t) {
+      var ms = Date.parse(t);
+      return ms >= fromMs && ms <= toMs;
+    });
+    var last = keep[keep.length - 1];
+    var out = keep.filter(function (t) { return (Date.parse(last) - Date.parse(t)) % (STEP_MIN * 60000) === 0; });
+    return out;
+  }
+
+  function fmtTime(ms) {
+    return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  function fmtDayHour(ms) {
+    return new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric' });
+  }
+
+  function init(root) {
+    if (root.dataset.init) return;
+    root.dataset.init = '1';
+
+    var lat = parseFloat(root.dataset.lat);
+    var lon = parseFloat(root.dataset.lon);
+    var zoom = parseInt(root.dataset.zoom, 10) || 7;
+    var label = root.dataset.label || '';
+    var compact = !!root.dataset.compact;
+
+    var map = L.map(root.querySelector('.sr-map'), {
+      center: [lat, lon],
+      zoom: zoom,
+      minZoom: 4,
+      maxZoom: 10,
+      scrollWheelZoom: false,
+      zoomControl: !compact,
+      dragging: !compact,
+      doubleClickZoom: !compact,
+      touchZoom: !compact,
+      boxZoom: !compact,
+      keyboard: !compact,
+    });
+
+    var jawg = root.dataset.jawg || '';
+    L.tileLayer(jawg
+      ? 'https://tile.jawg.io/jawg-dark/{z}/{x}/{y}{r}.png?access-token=' + encodeURIComponent(jawg)
+      : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: jawg ? '&copy; Jawg Maps &copy; OpenStreetMap' : '&copy; OpenStreetMap',
+    }).addTo(map);
+
+    map.createPane('labels');
+    map.getPane('labels').style.zIndex = 650;
+    map.getPane('labels').style.pointerEvents = 'none';
+
+    L.circleMarker([lat, lon], {
+      radius: 6, color: '#fff', weight: 2, fillColor: '#ff5a5f', fillOpacity: 1, pane: 'labels',
+    }).addTo(map).bindTooltip(label, { permanent: false });
+
+    var slider = root.querySelector('.sr-slider');
+    var timeEl = root.querySelector('.sr-time');
+    var playBtn = root.querySelector('.sr-play') || document.createElement('button');
+    slider = slider || document.createElement('input');
+    var frames = [];
+    var current = -1;
+    var timer = null;
+
+    function wmsLayer(name, time) {
+      return L.tileLayer.wms(WMS, {
+        layers: name,
+        format: 'image/png',
+        transparent: true,
+        version: '1.3.0',
+        time: time,
+        tileSize: 512,
+        opacity: 0,
+        zIndex: 400,
+        className: name === MODEL ? 'sr-wms-model' : /snow|rsno/i.test(name) ? 'sr-wms-snow' : 'sr-wms-rain',
+      });
+    }
+
+    function show(i) {
+      if (current >= 0 && frames[current]) frames[current].layers.forEach(function (l) { l.setOpacity(0); });
+      current = i;
+      var f = frames[i];
+      f.layers.forEach(function (l) { l.setOpacity(OPACITY); });
+      slider.value = String(i);
+      timeEl.textContent = (f.model ? 'Model forecast · ' + fmtDayHour(f.ms) : (f.future ? 'Forecast · ' : 'Radar · ') + fmtTime(f.ms));
+      root.classList.toggle('sr-on-model', !!f.model);
+      timeEl.classList.toggle('sr-future', f.future);
+    }
+
+    function lastObserved() {
+      for (var i = frames.length - 1; i >= 0; i--) if (!frames[i].future) return i;
+      return frames.length - 1;
+    }
+
+    function tick() {
+      var next = current + 1;
+      if (next >= frames.length) next = 0;
+      show(next);
+      // linger on the last frame
+      clearTimeout(timer);
+      timer = setTimeout(tick, next === frames.length - 1 ? 1800 : (frames[next].model ? 500 : 650));
+    }
+    function play() { playBtn.innerHTML = '&#10074;&#10074;'; playBtn.dataset.playing = '1'; timer = setTimeout(tick, 650); }
+    function pause() { playBtn.innerHTML = '&#9654;'; delete playBtn.dataset.playing; clearTimeout(timer); timer = null; }
+
+    playBtn.addEventListener('click', function () { playBtn.dataset.playing ? pause() : play(); });
+    slider.addEventListener('input', function () { pause(); show(parseInt(slider.value, 10)); });
+
+    var pastP = getTimes(PAST.snow).catch(guessPast);
+    var futP = getTimes(FUTURE.snow).catch(function () { return []; });
+    var modP = getTimes(MODEL).catch(function () { return []; });
+
+    Promise.all([pastP, futP, modP]).then(function (res) {
+      var past = res[0], fut = res[1], mod = res[2];
+      var lastPast = Date.parse(past[past.length - 1]);
+      var pastTimes = thin(past, lastPast - PAST_MIN * 60000, lastPast);
+      var futTimes = fut.filter(function (t) {
+        var ms = Date.parse(t);
+        return ms > lastPast && ms <= lastPast + FUTURE_MIN * 60000 && (ms - lastPast) % (STEP_MIN * 60000) === 0;
+      });
+
+      pastTimes.forEach(function (t) {
+        frames.push({ ms: Date.parse(t), future: false, layers: [wmsLayer(PAST.rain, t), wmsLayer(PAST.snow, t)] });
+      });
+      futTimes.forEach(function (t) {
+        frames.push({ ms: Date.parse(t), future: true, layers: [wmsLayer(FUTURE.rain, t), wmsLayer(FUTURE.snow, t)] });
+      });
+
+      var lastMs = frames.length ? frames[frames.length - 1].ms : lastPast;
+      mod.filter(function (t) {
+        var ms = Date.parse(t);
+        return ms > lastMs && ms <= Date.now() + MODEL_HOURS * 3600000 && new Date(ms).getUTCHours() % MODEL_STEP_H === 0;
+      }).forEach(function (t) {
+        frames.push({ ms: Date.parse(t), future: true, model: true, layers: [wmsLayer(MODEL, t)] });
+      });
+
+      frames.forEach(function (f) { f.layers.forEach(function (l) { l.addTo(map); }); });
+      slider.max = String(frames.length - 1);
+      show(lastObserved());
+      // give tiles a moment to preload, then animate
+      var pending = 0, started = false;
+      var go = function () { if (!started) { started = true; play(); } };
+      frames.forEach(function (f) { f.layers.forEach(function (l) {
+        pending++;
+        l.once('load', function () { if (--pending <= 0) go(); });
+      }); });
+      timeEl.textContent = 'Loading frames…';
+      setTimeout(go, 8000); // don't wait forever on a slow tile
+      show(lastObserved());
+    }).catch(function () {
+      timeEl.textContent = 'Radar unavailable';
+    });
+
+    if (!compact) loadOutlook(root, lat, lon);
+  }
+
+  function loadOutlook(root, lat, lon) {
+    var summary = root.querySelector('.sr-summary');
+    var bars = root.querySelector('.sr-bars');
+    var days = root.querySelector('.sr-days');
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon +
+      '&hourly=snowfall,rain,temperature_2m,freezing_level_height&forecast_hours=48' +
+      '&models=gem_seamless&timezone=auto&timeformat=unixtime';
+
+    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      var h = d.hourly;
+      var n = h.time.length;
+      var snow = h.snowfall.map(function (v) { return v || 0; });          // cm
+      var rain = h.rain.map(function (v) { return v || 0; });              // mm
+      var sum = function (a, from, to) { var s = 0; for (var i = from; i < Math.min(to, a.length); i++) s += a[i]; return s; };
+
+      var s24 = sum(snow, 0, 24), s48 = sum(snow, 0, 48);
+      var start = -1;
+      for (var i = 0; i < n; i++) if (snow[i] >= 0.2) { start = i; break; }
+      var flMax = Math.max.apply(null, h.freezing_level_height.filter(function (v) { return v != null; }));
+
+      var parts = [];
+      parts.push('<strong>' + s24.toFixed(0) + ' cm</strong> next 24h');
+      parts.push('<strong>' + s48.toFixed(0) + ' cm</strong> next 48h');
+      if (start === 0) parts.push('Snowing now');
+      else if (start > 0) parts.push('Snow starts ~' + fmtDayHour(h.time[start] * 1000));
+      else parts.push('No snow in the next 48h');
+      if (isFinite(flMax)) parts.push('Freezing level up to ' + Math.round(flMax).toLocaleString() + ' m');
+      summary.innerHTML = parts.join(' <span class="sr-dot">·</span> ');
+
+      var peak = Math.max(1, Math.max.apply(null, snow), Math.max.apply(null, rain));
+      var html = '', dayHtml = '';
+      for (var j = 0; j < n; j++) {
+        var ms = h.time[j] * 1000;
+        var sh = (snow[j] / peak) * 100;
+        var rh = (rain[j] / peak) * 100;
+        var hr = new Date(ms).getHours();
+        var tip = fmtDayHour(ms) + ': ' + snow[j].toFixed(1) + ' cm snow' +
+          (rain[j] > 0 ? ', ' + rain[j].toFixed(1) + ' mm rain' : '') +
+          ', ' + Math.round(h.temperature_2m[j]) + '°C';
+        html += '<div class="sr-bar' + (hr === 0 ? ' sr-midnight' : '') + '" title="' + tip + '">' +
+          '<span class="sr-rain" style="height:' + rh.toFixed(1) + '%"></span>' +
+          '<span class="sr-snow" style="height:' + sh.toFixed(1) + '%"></span></div>';
+        if (j === 0 || hr === 0) {
+          dayHtml += '<span style="left:' + (j / n * 100).toFixed(2) + '%">' +
+            new Date(ms).toLocaleDateString([], { weekday: 'short' }) + '</span>';
+        }
+      }
+      bars.innerHTML = html;
+      days.innerHTML = dayHtml;
+    }).catch(function () {
+      summary.textContent = 'Snowfall forecast unavailable';
+    });
+  }
+
+  function boot() { document.querySelectorAll('.snow-radar').forEach(init); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+  document.addEventListener('astro:page-load', boot);
+})();
+</script>
+
+<style is:global>
+  .snow-radar {
+    --sr-bg: #0f1720;
+    --sr-panel: #16212d;
+    --sr-text: #e6edf3;
+    --sr-muted: #8b9bab;
+    --sr-snow: #7cc4ff;
+    --sr-rain: #4ade80;
+    background: var(--sr-bg);
+    color: var(--sr-text);
+    border-radius: 14px;
+    padding: 16px;
+    font-family: inherit;
+  }
+  .snow-radar .sr-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .snow-radar h2 { margin: 0; font-size: 1.15rem; }
+  .snow-radar .sr-keys { display: flex; gap: 12px; font-size: 0.8rem; color: var(--sr-muted); }
+  .snow-radar .sr-key::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .snow-radar .sr-key-snow::before { background: var(--sr-snow); }
+  .snow-radar .sr-key-rain::before { background: var(--sr-rain); }
+  .snow-radar .sr-key-model::before { background: #c084fc; }
+  .snow-radar .sr-wms-model img { filter: grayscale(1) brightness(1.8) sepia(1) hue-rotate(230deg) saturate(3.5); }
+  .snow-radar .sr-map { height: 420px; border-radius: 10px; overflow: hidden; background: #0b1118; }
+  .snow-radar .sr-controls { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .snow-radar .sr-play {
+    width: 38px; height: 38px; border-radius: 50%; border: 0; cursor: pointer;
+    background: var(--sr-snow); color: #0b1118; font-size: 0.9rem; flex: none;
+  }
+  .snow-radar .sr-slider { flex: 1; accent-color: var(--sr-snow); }
+  .snow-radar .sr-time { min-width: 140px; text-align: right; font-variant-numeric: tabular-nums; font-size: 0.9rem; }
+  .snow-radar .sr-time.sr-future { color: #fbbf24; }
+  .snow-radar .sr-outlook { background: var(--sr-panel); border-radius: 10px; padding: 12px; margin-top: 12px; }
+  .snow-radar .sr-summary { font-size: 0.92rem; margin-bottom: 10px; line-height: 1.5; }
+  .snow-radar .sr-dot { color: var(--sr-muted); margin: 0 4px; }
+  .snow-radar .sr-bars { display: flex; align-items: flex-end; gap: 1px; height: 70px; }
+  .snow-radar .sr-bar { flex: 1; height: 100%; display: flex; flex-direction: column-reverse; position: relative; }
+  .snow-radar .sr-bar.sr-midnight { box-shadow: -1px 0 0 rgba(255,255,255,0.15); }
+  .snow-radar .sr-snow { background: var(--sr-snow); border-radius: 2px 2px 0 0; }
+  .snow-radar .sr-rain { background: var(--sr-rain); }
+  .snow-radar .sr-days { position: relative; height: 16px; margin-top: 4px; font-size: 0.72rem; color: var(--sr-muted); }
+  .snow-radar .sr-days span { position: absolute; top: 0; }
+  .snow-radar .sr-credit { font-size: 0.72rem; color: var(--sr-muted); margin: 10px 0 0; }
+  .snow-radar .sr-credit a { color: var(--sr-muted); }
+  /* recolour ECCC palettes so snow reads blue and rain reads green */
+  .snow-radar .sr-wms-snow img { filter: grayscale(1) brightness(1.15) sepia(1) hue-rotate(175deg) saturate(5); }
+  .snow-radar .sr-wms-rain img { filter: grayscale(1) sepia(1) hue-rotate(75deg) saturate(5); }
+  .snow-radar.sr-full .sr-map { height: calc(100vh - 330px); min-height: 380px; }
+  .snow-radar.sr-compact { position: relative; padding: 12px; }
+  .snow-radar.sr-compact .sr-map { height: 340px; }
+  .snow-radar.sr-compact .sr-open {
+    position: absolute; inset: 0; z-index: 1000; display: flex; align-items: flex-end; justify-content: space-between;
+    padding: 0 24px 46px; text-decoration: none; color: #fff;
+  }
+  .snow-radar.sr-compact .sr-open .sr-time { background: rgba(11,17,24,.75); padding: 4px 8px; border-radius: 6px; min-width: 0; }
+  .snow-radar.sr-compact .sr-open-btn { background: var(--sr-snow); color: #0b1118; font-weight: 600; font-size: .85rem; padding: 6px 12px; border-radius: 999px; }
+  .snow-radar.sr-compact .sr-open:hover .sr-open-btn { filter: brightness(1.1); }
+  @media (max-width: 600px) {
+    .snow-radar .sr-map { height: 320px; }
+    .snow-radar .sr-time { min-width: 110px; font-size: 0.8rem; }
+  }
+</style>
