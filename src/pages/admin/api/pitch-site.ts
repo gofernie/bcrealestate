@@ -41,7 +41,7 @@ function checklist(x: any) {
     { ok: !!(site.agent_photo || site.agent_photo_url || agent?.photo_url || site.headshot_url), label: "Photo", note: "Headshot on the agent card" },
     { ok: !!String(site.about_text || "").trim(), label: "Bio", note: "Settings → Bio" },
     { ok: !!String(site.agent_phone || site.phone || agent?.phone || "").trim(), label: "Phone", note: site.agent_phone || site.phone || agent?.phone || "Missing" },
-    { ok: collections.length >= 4, label: "Collections", note: `${collections.length} published${collections.length < 4 ? " (aim for 4+)" : ""}` },
+    { ok: collections.length >= 8, label: "Collections", note: `${collections.length} published${collections.length < 8 ? " (8 fills the home page grid)" : ""}` },
     { ok: EMAIL.test(realEmail), label: "Agent's real email", note: realEmail || "Not on file, type it below" },
     { ok: !!env("DEMO_ACCESS_CODE"), label: "Demo access code", note: env("DEMO_ACCESS_CODE") ? "Set" : "DEMO_ACCESS_CODE is not set" },
   ];
