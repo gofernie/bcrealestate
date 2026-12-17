@@ -79,7 +79,9 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
     `<rect x="${x + w * .72}" y="${y - w * .46}" width="${w * .16}" height="${w * .13}" fill="${bg}" stroke="${ink}" stroke-width="1.5"/>`;
   const tree = (x: number, y: number, s = 1, fill = mid) =>
     `<rect x="${x - 2.5}" y="${y - 12 * s}" width="5" height="${12 * s}" fill="${ink}"/><path d="M${x} ${y - 58 * s} L${x + 18 * s} ${y - 12 * s} H${x - 18 * s}Z" fill="${fill}" stroke="${ink}" stroke-width="2"/>`;
-  const sky = `<rect width="${W}" height="${H}" fill="${bg}"/><circle cx="${sunX}" cy="78" r="38" fill="${hillTone}"/>`;
+  /* sun-glow-v1: the sun is a soft lit disc with a faint halo, not a flat circle */
+  const sid = "sg" + Math.abs(Math.round(seed * 7919 + sunX)) % 100000;
+  const sky = `<defs><radialGradient id="${sid}" cx=".42" cy=".38" r=".62"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".55" stop-color="${hillTone}" stop-opacity="1"/><stop offset="1" stop-color="${hillTone}" stop-opacity=".85"/></radialGradient><radialGradient id="${sid}h"><stop offset=".45" stop-color="${hillTone}" stop-opacity=".35"/><stop offset="1" stop-color="${hillTone}" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="${bg}"/><circle cx="${sunX}" cy="78" r="84" fill="url(#${sid}h)"/><circle cx="${sunX}" cy="78" r="38" fill="url(#${sid})"/>`;
   // ground-vary-v2: every page gets its own rolling ground line (stable per page), rolling across the whole width with no flat runs;
   // dips stay above the stats band so the band always meets a curve
   let rs = (seed * 2654435761 + [...kind].reduce((t, c) => t * 31 + c.charCodeAt(0), 7)) >>> 0;
@@ -117,7 +119,10 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
     `<path d="M-345 95 L-330 75 L-316 92 L-328 88Z M-298 82 L-285 60 L-272 84 L-285 78Z M-250 96 L-238 80 L-226 98 L-238 93Z" fill="#fff" opacity=".9"/>`;
   const far = `<g class="far">${clouds}${fernieMtns}<path d="${roll(G - 62, 26, 6)} V${H} H-9000Z" fill="${farTone}"/>${groves}${farHouses}${birds}</g>`;
   const midTrees = `<g class="far">${Array.from({ length: 15 }, () => tri(Math.round(-3300 + tr() * 3900), G - 22 - Math.round(tr() * 10), 0.42 + tr() * 0.3, midTree)).join("")}</g>`;
-  const ground = `<path d="${roll(G, 14, 3)} V${H} H-9000Z" fill="${ink}"/>`;
+  /* ground-gradient-v1: the foreground ground fades from the ink colour at its crest to a softer tint at the bottom edge, instead of a flat block */
+  const gd = `${roll(G, 14, 3)} V${H} H-9000Z`;
+  const gid = "hg" + Math.abs(Math.round(seed * 9973 + G)) % 100000;
+  const ground = `<defs><linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="0" y1="${G - 24}" x2="0" y2="${H}"><stop offset="0" stop-color="${ink}"/><stop offset=".55" stop-color="${ink}" stop-opacity=".82"/><stop offset="1" stop-color="${ink}" stop-opacity=".5"/></linearGradient><radialGradient id="${gid}r" gradientUnits="userSpaceOnUse" cx="${W * .62}" cy="${G - 10}" r="${W * .55}"><stop offset="0" stop-color="#fff" stop-opacity=".14"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><path d="${gd}" fill="url(#${gid})"/><path d="${gd}" fill="url(#${gid}r)"/>`;
   const land = { pale, mid, deep }; /* indy-colours-v1: buildings use fixed heritage palettes, independent of the accent; landscape stays accent-tinted */ const BLD = [["#c9b79c", "#7d8f86", "#a0645a"], ["#d3c6ad", "#b59a7a", "#9a5f55"], ["#c9b79c", "#7f93a0", "#a0645a"], ["#d3c6ad", "#6f8279", "#b0705a"]];
   let fg = "";
   { const BLD_OK = BLD.filter((_, i) => !((h >= 70 && h <= 170 && (i === 0 || i === 3)) || (h >= 180 && h <= 250 && i === 2))); /* indy-contrast-v1: skip palettes that blend with the accent */ const [pale, mid, deep] = BLD_OK[(seed + kind.length) % BLD_OK.length]; switch (kind) {
@@ -190,9 +195,10 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
       break;
     }
     default: // area / neighbourhood
-      fg = house(540, G, 100, deep) + house(670, G, 130, pale) + `<rect x="830" y="${G - 140}" width="110" height="140" fill="${mid}" stroke="${ink}" stroke-width="2.5"/>` +
-        Array.from({ length: 4 }, (_, r) => `<rect x="842" y="${G - 126 + r * 30}" width="86" height="10" fill="${ink}" opacity=".35"/>`).join("") + house(970, G, 110, pale) +
-        tree(510, G + 2, 1.1) + tree(810, G + 2, .9) + tree(1110, G + 2, 1.3) + tree(1160, G + 2, 1);
+      /* house-fit-v1: group moved left so the last house ends inside the frame (the group is translated +150) */
+      fg = house(470, G, 100, deep) + house(600, G, 130, pale) + `<rect x="760" y="${G - 140}" width="110" height="140" fill="${mid}" stroke="${ink}" stroke-width="2.5"/>` +
+        Array.from({ length: 4 }, (_, r) => `<rect x="772" y="${G - 126 + r * 30}" width="86" height="10" fill="${ink}" opacity=".35"/>`).join("") + house(900, G, 110, pale) +
+        tree(440, G + 2, 1.1) + tree(740, G + 2, .9) + tree(1032, G + 2, 1.1);
   } }
   // fernie-scene-v1: Fernie area pages swap the generic houses for the heritage downtown - fixed heritage colours, independent of the accent
   if (isFernie && (kind === "area" || /^downtown$/i.test(String(areaSlug)))) {

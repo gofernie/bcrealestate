@@ -132,6 +132,18 @@ const CSS = `<style>
 .hero-peek span:not(.is-ready) em,.hero-peek span:not(.is-ready) small,.hero-peek span:not(.is-ready) a.hp-go{visibility:hidden}
 .hero-peek small{position:absolute;right:6px;bottom:5px;font:500 10px/1.2 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px;pointer-events:auto}
 .hero-peek small a{color:#fff;text-decoration:none}
+.hero-peek .hp-zoom{position:absolute;top:8px;right:8px;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font:600 17px/1 system-ui,sans-serif;cursor:zoom-in;pointer-events:none;opacity:0;transition:opacity .2s}
+.hero-peek span.is-open.is-ready .hp-zoom{opacity:1;pointer-events:auto}
+.hero-peek .hp-zoom:hover{background:rgba(0,0,0,.75)}
+.hero-peek span:not(:has(a.hp-go)) img{cursor:zoom-in}
+.hp-box{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:4vh 4vw;background:rgba(10,12,14,.88);opacity:0;transition:opacity .2s}
+.hp-box.on{opacity:1}
+.hp-box figure{margin:0;position:relative;max-width:92vw;max-height:88vh}
+.hp-box img{display:block;max-width:92vw;max-height:84vh;width:auto;height:auto;border-radius:4px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.hp-box figcaption{margin-top:8px;font:500 12px/1.3 system-ui,sans-serif;color:rgba(255,255,255,.75)}
+.hp-box figcaption a{color:#fff}
+.hp-box .hp-x{position:fixed;top:14px;right:18px;width:42px;height:42px;border:0;border-radius:50%;background:rgba(255,255,255,.12);color:#fff;font:400 28px/1 system-ui,sans-serif;cursor:pointer}
+.hp-box .hp-x:hover{background:rgba(255,255,255,.25)}
 @media (max-width:1100px){.hero-peek span:nth-child(n+5){display:none}}
 @media (hover:none){.hero-peek{display:none}}
 @media (prefers-reduced-motion:reduce){.hero-peek span{transition:none}}
@@ -163,6 +175,19 @@ hero.addEventListener("pointerleave",shut);
    so the first hover is as smooth as the second. Phones never fetch them. */
 if(window.matchMedia&&matchMedia("(hover:hover) and (pointer:fine)").matches){var idle=function(){(window.requestIdleCallback||function(f){setTimeout(f,1)})(function(){if(!loaded){peek.querySelectorAll("img[data-src]").forEach(function(i){i.fetchPriority="low";});load();}});};
 if(document.readyState==="complete")setTimeout(idle,2500);else addEventListener("load",function(){setTimeout(idle,2500);},{once:true});}
+/* hero-peek-lightbox-v1: the expand button (or a click on a photo with no link) opens the photo large */
+function big(raw){if(/^https:\\/\\/images\\.unsplash\\.com\\//.test(raw))return raw.replace(/&w=\\d+&h=\\d+/,"&w=2000");var cdn=/^https:\\/\\/cdn\\.repliers\\.io\\//.test(raw);
+if(!local&&(cdn||/\\.supabase\\.co\\//.test(raw)))return "/.netlify/images?url="+encodeURIComponent(raw)+"&w=2000&fm=webp&q=82";if(cdn)return raw+(raw.indexOf("?")>-1?"&":"?")+"class=large";return raw;}
+function zoom(t){var im=t.querySelector("img");if(!im)return;var box=document.createElement("div");box.className="hp-box";box.setAttribute("role","dialog");box.setAttribute("aria-modal","true");box.setAttribute("aria-label","Photo");
+var cr=t.querySelector("small"),go=t.querySelector("a.hp-go");box.innerHTML='<button class="hp-x" type="button" aria-label="Close">&times;</button><figure><img alt=""/><figcaption></figcaption></figure>';
+var bi=box.querySelector("img");bi.src=im.currentSrc||im.src;var hi=new Image();hi.onload=function(){bi.src=hi.src;};hi.src=big(im.getAttribute("data-src")||im.src);
+var cap=box.querySelector("figcaption");if(cr)cap.innerHTML=cr.innerHTML;if(go){var l=document.createElement("a");l.href=go.href;l.textContent=(cr?"  \\u00b7  ":"")+(go.getAttribute("aria-label")||"View listing")+" \\u2192";l.style.marginLeft="6px";cap.appendChild(l);}
+function close(){box.classList.remove("on");document.removeEventListener("keydown",key);setTimeout(function(){box.remove();},200);}
+function key(e){if(e.key==="Escape")close();}
+box.addEventListener("click",function(e){if(e.target===box||e.target.closest(".hp-x"))close();});document.addEventListener("keydown",key);
+document.body.appendChild(box);requestAnimationFrame(function(){box.classList.add("on");});box.querySelector(".hp-x").focus();shut();}
+peek.addEventListener("click",function(e){var z=e.target.closest&&e.target.closest(".hp-zoom");var sp=e.target.closest&&e.target.closest("span");
+if(z||(sp&&e.target.tagName==="IMG"&&!e.target.closest("a"))){e.preventDefault();e.stopPropagation();zoom(z?z.closest("span"):sp);}});
 peek.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a.hp-go[data-mls]");if(!a)return;var m=a.getAttribute("data-mls");
 if(typeof window.__lhLoadModal!=="function")return;e.preventDefault();shut();
 window.__lhLoadModal().then(function(){if(typeof window.__openListingById==="function")window.__openListingById(m);else location.href=a.href;});});});})();
@@ -186,5 +211,5 @@ export function heroPeekHtml(items: PeekPhoto[]): string {
   };
   const credit = (i: number) => { const p: any = items[i]; return p && typeof p === "object" && p.credit ? `<small>Photo: <a href="${esc(p.href || "https://unsplash.com")}?utm_source=locus&utm_medium=referral" target="_blank" rel="noopener">${esc(p.credit)}</a> / <a href="https://unsplash.com/?utm_source=locus&utm_medium=referral" target="_blank" rel="noopener">Unsplash</a></small>` : ""; };
   return CSS + `<div class="hero-peek" data-hero-peek>` +
-    urls.map((u, i) => `<span>${wrap(i, `<img alt="" decoding="async" data-src="${esc(sized(u))}"/>`)}${credit(i)}</span>`).join("") + "</div>" + JS;
+    urls.map((u, i) => `<span>${wrap(i, `<img alt="" decoding="async" data-src="${esc(sized(u))}"/>`)}${credit(i)}<button class="hp-zoom" type="button" aria-label="View larger" title="View larger">&#10530;</button></span>`).join("") + "</div>" + JS;
 }
