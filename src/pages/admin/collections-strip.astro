@@ -14,7 +14,7 @@ const me = await getAdminUser(Astro.cookies);
 if (!me) return Astro.redirect("/login");
 const allowed = await allowedSiteIds(supabase, me);
 let siteId = String(Astro.url.searchParams.get("site") || "");
-let pageKey = String(Astro.url.searchParams.get("page") || "default").toLowerCase().replace(/[^a-z0-9/-]/g, "").slice(0, 160) || "default";
+let pageKey = String(Astro.url.searchParams.get("page") || "homepage") /* opens on the home page grid */.toLowerCase().replace(/[^a-z0-9/-]/g, "").slice(0, 160) || "default";
 let msg = String(Astro.url.searchParams.get("msg") || "");
 
 if (Astro.request.method === "POST") {
@@ -243,22 +243,42 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
         b.addEventListener("click", async function () {
           var site = b.dataset.site, city = b.dataset.city, label = b.dataset.cityLabel;
           var picked = (b.dataset.picked || "").split(",").filter(Boolean), slugs = (b.dataset.slugs || "").split(",");
-          var have = function (frag) { return slugs.some(function (x) { return x.indexOf(frag) > -1; }); };
+          var hit1 = function (x, key) { return key instanceof RegExp ? key.test(x) : x.indexOf(key) > -1; };
+          var have = function (frag) { return slugs.some(function (x) { return hit1(x, frag); }); };
+          /* fill-v2: first use collections the site already has but aren't on the grid */
+          var outRows = [].slice.call(document.querySelectorAll('[data-list="out"] .row')).map(function (r) { return r.getAttribute("data-id"); });
+          var useExisting = outRows.slice(0, Math.max(0, 8 - picked.length));
+          if (useExisting.length && picked.length + useExisting.length >= 8) {
+            b.disabled = true; b.textContent = "Adding to the grid…";
+            await fetch("/admin/collections-strip", { method: "POST", body: new URLSearchParams({ site: site, page: "homepage", order: picked.concat(useExisting).slice(0, 8).join(",") }), credentials: "same-origin" });
+            location.href = "/admin/collections-strip?site=" + encodeURIComponent(site) + "&page=homepage&msg=" + encodeURIComponent("Added " + useExisting.length + " of your collections to the home page grid.");
+            return;
+          }
+          picked = picked.concat(useExisting);
           var list = [
             { t: "first_time_buyers", key: "first-time", nav: "First-Time Buyers", hero: "First-Time Buyer Homes in " + label },
             { t: "homes_with_suites", key: "suites", nav: "Homes with Suites", hero: label + " Homes with Suites" },
             { t: "downsizers", key: "downsiz", nav: "Downsizer Homes", hero: "Downsizer-Friendly Homes in " + label },
             COASTAL.test(city) ? { t: "ocean_view_homes", key: "ocean-view", nav: "Ocean View Homes", hero: label + " Ocean View Homes" } : { t: "waterfront", sub: "waterfront", key: "waterfront", nav: "Waterfront Homes", hero: label + " Waterfront Homes" },
-            { t: "walkable_homes", key: "walkable", nav: "Walkable Homes", hero: "Walkable Homes in " + label }
+            { t: "walkable_homes", key: "walkable", nav: "Walkable Homes", hero: "Walkable Homes in " + label },
+            /* fill-v2: basic home-type pages when the goal pages run out */
+            { cat: "house", key: new RegExp("^(" + city + "-)?homes$"), nav: "Homes", hero: label + " Homes for Sale" },
+            { cat: "condo", key: "condo", nav: "Condos", hero: label + " Condos for Sale" },
+            { cat: "townhouse", key: "townho", nav: "Townhomes", hero: label + " Townhomes for Sale" },
+            { cat: "mobile", key: "mobile", nav: "Mobile Homes", hero: label + " Mobile Homes for Sale" },
+            { cat: "land", key: /(^|-)land(-|$)/, nav: "Land", hero: label + " Land for Sale" }
           ].filter(function (x) { return !have(x.key); });
           var room = 8 - picked.length;
-          if (!list.length) { alert("This site already has all the starter collections. Add them from the right-hand list."); return; }
+          if (!list.length) {
+            if (useExisting.length) { await fetch("/admin/collections-strip", { method: "POST", body: new URLSearchParams({ site: site, page: "homepage", order: picked.join(",") }), credentials: "same-origin" }); location.reload(); return; }
+            alert("Every starter collection is already on the grid. To reach 8, create a new collection (Your pages → New page)."); return;
+          }
           b.disabled = true; var orig = b.textContent;
           try {
             var made = list.slice(0, Math.max(room, 0) || list.length);
             for (var i = 0; i < made.length; i++) {
               b.textContent = "Creating " + made[i].nav + "…";
-              var fd = new URLSearchParams({ city: city, page_type: "intent", template: made[i].t, default_sort: "newest" });
+              var fd = made[i].cat ? new URLSearchParams({ city: city, page_type: "category", property_type: made[i].cat, default_sort: "newest" }) : new URLSearchParams({ city: city, page_type: "intent", template: made[i].t, default_sort: "newest" });
               if (made[i].sub) fd.set("waterfront_subtype", made[i].sub);
               await fetch("/admin/intent-pages/new?site_id=" + encodeURIComponent(site), { method: "POST", body: fd, credentials: "same-origin" });
             }
@@ -270,7 +290,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
             for (var j = 0; j < links.length - 1; j++) { var m = /\/([^\/?#]+)\/?$/.exec(links[j].getAttribute("href") || ""); var e = links[j + 1].getAttribute("href") || ""; if (links[j].textContent.trim() === "Open" && m && /\/admin\/intent-pages\/[^/]+\/edit/.test(e)) pairs.push([m[1], e.split("?")[0]]); }
             var newIds = [];
             for (var k = 0; k < made.length; k++) {
-              var hit = pairs.find(function (pr) { return pr[0].indexOf(made[k].key) > -1 && slugs.indexOf(pr[0]) < 0; });
+              var hit = pairs.find(function (pr) { return hit1(pr[0], made[k].key) && slugs.indexOf(pr[0]) < 0; });
               if (!hit) continue;
               var doc = new DOMParser().parseFromString(await (await fetch(hit[1], { credentials: "same-origin" })).text(), "text/html");
               var nl = doc.querySelector('[name="nav_label"]'); if (!nl) continue;
