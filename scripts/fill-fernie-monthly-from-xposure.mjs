@@ -40,7 +40,7 @@ function stats(m) {
     sales: s.length,
     median_sold_price: median(s.map((r) => r.price)),
     median_single_family_sold_price: median(sfd.map((r) => r.price)),
-    average_sale_to_list_ratio: ratios.length ? Math.round((ratios.reduce((a, b) => a + b, 0) / ratios.length) * 10000) / 10000 : null,
+    average_sale_to_list_ratio: ratios.length ? Math.round((ratios.reduce((a, b) => a + b, 0) / ratios.length) * 10000) / 100 : null, // ratio-pct-v1: stored as a percent (97.62), like the rest of the table
     median_days_on_market: median(s.map((r) => r.dom)),
   };
 }
