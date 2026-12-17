@@ -117,7 +117,7 @@ export function forbiddenPage(message: string) {
 }
 
 // admin-api-guard-v1: agents can only read/write data that belongs to their own site(s).
-const PLATFORM_ONLY_API = /^\/(api\/admin\/(area-boundary|imported-boundary-lines)|api\/create-agent|api\/prospect-pages\/|admin\/api\/(create-demo|demo-scrape|press))(\/|$)/; /* press-portal v1 */
+const PLATFORM_ONLY_API = /^\/(api\/admin\/(area-boundary|imported-boundary-lines)|api\/create-agent|api\/prospect-pages\/|admin\/api\/(create-demo|demo-scrape|press|pitch-site))(\/|$)/; /* press-portal v1 */
 // Endpoints that check ownership themselves or touch no site data.
 const SELF_CHECKED_API = /^\/(admin\/api\/(generate-guide|guide-[a-z-]+|intent-autofill)|api\/auth\/)(\/|$)/;
 

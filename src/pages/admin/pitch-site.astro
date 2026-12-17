@@ -1,0 +1,152 @@
+---
+// pitch-site-v1: simple agent pitch. Pick a demo site → checklist + drafted email with their site card and a
+// "set up your login" link → preview → send (moves the demo login to their real email). Platform admins only.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { createClient } from "@supabase/supabase-js";
+export const prerender = false;
+const access: any = (Astro.locals as any).adminAccess || null;
+if (!access?.isPlatformAdmin) return Astro.redirect("/admin");
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+const { data: sites } = await sb.from("sites").select("id, site_name, domain").ilike("domain", "%.bc.realestate").order("site_name");
+const { data: pitches } = await sb.from("agent_pitches").select("site_id, sent_at").order("sent_at", { ascending: false }).limit(1000);
+const lastSent = new Map<string, string>();
+for (const p of pitches || []) if (p.site_id && !lastSent.has(p.site_id)) lastSent.set(p.site_id, String(p.sent_at || "").slice(0, 10));
+const want = String(Astro.url.searchParams.get("site_id") || access?.currentSiteId || "");
+---
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex, nofollow" /><title>Pitch builder · Locus Admin</title>
+<style is:inline>
+  body { margin: 0; background: #f6f4ef; }
+  .ps { max-width: 1100px; margin: 0 auto; padding: 28px 20px 70px; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a2a; }
+  .ps h1 { margin: 0 0 4px; } .ps .sub { color: #5d6868; margin: 0 0 22px; }
+  .ps-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+  .pc { background: #fff; border: 1px solid #e4e0d6; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .pc h2 { font-size: 13px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .06em; color: #5d6868; }
+  .ps label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; color: #5d6868; margin-bottom: 12px; }
+  .ps input, .ps select, .ps textarea { font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid #d6d1c4; border-radius: 8px; box-sizing: border-box; color: #1f2a2a; width: 100%; background: #fff; }
+  .ps textarea { min-height: 420px; line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .btn { background: #2f6f73; color: #fff; border: 0; border-radius: 8px; padding: 11px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+  .btn.ghost { background: #eef3f2; color: #1f2a2a; } .btn[disabled] { opacity: .55; cursor: wait; }
+  .chk { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .chk li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; font-size: 14px; }
+  .chk li b { display: block; } .chk li span { color: #6b746f; font-size: 13px; }
+  .chk .i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff; background: #c2410c; }
+  .chk .ok .i { background: #2f6f73; }
+  .state { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: #f3f8f7; border: 1px solid #c9d9d7; font-size: 13.5px; }
+  .hint { font-size: 12.5px; color: #6b746f; margin: -4px 0 12px; line-height: 1.45; }
+  .msg { font-size: 14px; margin: 12px 0 0; } .err { color: #a12f2f; } .ok { color: #1f6b3f; font-weight: 700; }
+  .cols { display: flex; flex-wrap: wrap; gap: 6px; } .cols span { font-size: 12px; background: #f1efe8; border-radius: 999px; padding: 4px 9px; }
+  iframe { width: 100%; height: 760px; border: 1px solid #e4e0d6; border-radius: 10px; background: #fff; }
+  #pv[hidden] { display: none; }
+  .tick { display: flex !important; grid-template-columns: none; align-items: center; gap: 8px; font-weight: 500; color: #1f2a2a; }
+  .tick input { width: auto; }
+  @media (max-width: 900px) { .ps-grid { grid-template-columns: 1fr; } }
+</style></head>
+<body>
+  <AdminTopNav />
+  <main class="ps">
+    <h1>Pitch builder</h1>
+    <p class="sub">Pick an agent's demo site, check it's ready, tweak the email and send. Sending also hands them their admin login.</p>
+
+    <div class="ps-grid">
+      <div>
+        <div class="pc">
+          <label>Agent's demo site
+            <select id="site">
+              <option value="">Choose a site…</option>
+              {(sites || []).map((s: any) => <option value={s.id} selected={s.id === want}>{s.site_name || s.domain} ({s.domain}){lastSent.has(s.id) ? ` · pitched ${lastSent.get(s.id)}` : ""}</option>)}
+            </select>
+          </label>
+          <label>Send to (agent's real email)
+            <input id="to" type="email" placeholder="agent@example.com" autocomplete="off" />
+          </label>
+          <p class="hint">Their admin login moves to this address when you send, and the email includes a "Set up your login" link (good for 30 days) where they pick their own password. Send it to yourself first for a test: tests never move their login.</p>
+          <label>Subject <input id="subject" /></label>
+          <label>Message
+            <textarea id="body" spellcheck="true"></textarea>
+          </label>
+          <p class="hint"><b>[[SITE]]</b> = their site card with link and access code · <b>## Heading</b> = section · <b>• Label: text</b> = feature row · <b>&#123;&#123;LOGIN&#125;&#125;</b> = their login set-up link · <b>---</b> = sign-off.</p>
+          <div class="btns">
+            <button class="btn ghost" id="preview" type="button">Preview</button>
+            <button class="btn ghost" id="test" type="button">Send test to me</button>
+            <button class="btn" id="send" type="button">Send to agent</button>
+            <label class="tick"><input type="checkbox" id="bcc" checked /> BCC me</label>
+          </div>
+          <p class="msg" id="m"></p>
+        </div>
+        <div class="pc" id="pv" hidden><h2>Preview</h2><iframe id="pvf" title="Email preview"></iframe></div>
+      </div>
+
+      <aside>
+        <div class="pc">
+          <h2>Ready to send?</h2>
+          <ul class="chk" id="chk"><li><span class="i">·</span><span>Choose a site to check it.</span></li></ul>
+          <div class="state" id="state" hidden></div>
+          <p class="hint" id="view" style="margin:12px 0 0"></p>
+        </div>
+        <div class="pc">
+          <h2>Their collections</h2>
+          <div class="cols" id="cols"><span>—</span></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+<script is:inline>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; };
+  var api = function (body) { return fetch("/admin/api/pitch-site", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }); };
+  var me = "";
+  function msg(t, cls) { $("m").innerHTML = t ? '<span class="' + (cls || "") + '">' + t + "</span>" : ""; }
+  function busy(b, on, label) { b.disabled = on; if (label) b.textContent = label; }
+  function prepare() {
+    var id = $("site").value; if (!id) return;
+    msg("Loading…");
+    api({ action: "prepare", site_id: id }).then(function (j) {
+      if (!j.ok) { msg(esc(j.error), "err"); return; }
+      msg("");
+      $("chk").innerHTML = j.items.map(function (it) { return '<li class="' + (it.ok ? "ok" : "") + '"><span class="i">' + (it.ok ? "✓" : "!") + "</span><span><b>" + esc(it.label) + "</b><span>" + esc(it.note) + "</span></span></li>"; }).join("");
+      $("state").hidden = false; $("state").textContent = "Login: " + j.loginState;
+      $("view").innerHTML = '<a href="https://' + esc(j.domain) + '" target="_blank" rel="noopener">Open ' + esc(j.domain) + " ↗</a>";
+      $("cols").innerHTML = j.collections.length ? j.collections.map(function (c) { return "<span>" + esc(c) + "</span>"; }).join("") : "<span>None yet</span>";
+      if (!$("to").value || $("to").dataset.auto === "1") { $("to").value = j.realEmail || ""; $("to").dataset.auto = "1"; }
+      $("subject").value = j.subject; $("body").value = j.body;
+      $("send").textContent = "Send to agent"; $("send").disabled = false;
+      $("pv").hidden = true;
+    }).catch(function (e) { msg(esc(e.message), "err"); });
+  }
+  $("site").addEventListener("change", prepare);
+  $("to").addEventListener("input", function () { $("to").dataset.auto = "0"; });
+  $("preview").onclick = function () {
+    if (!$("site").value) { msg("Choose a site first.", "err"); return; }
+    api({ action: "preview", site_id: $("site").value, subject: $("subject").value, body: $("body").value }).then(function (j) {
+      if (!j.ok) { msg(esc(j.error), "err"); return; }
+      $("pv").hidden = false;
+      $("pvf").srcdoc = '<!doctype html><html><head><meta charset="utf-8"><base target="_blank"></head><body style="margin:0;padding:20px;background:#f6f7f9">' + j.html + "</body></html>";
+      $("pv").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+  function send(to, button, label) {
+    if (!$("site").value) { msg("Choose a site first.", "err"); return; }
+    busy(button, true, "Sending…"); msg("");
+    api({ action: "send", site_id: $("site").value, to: to, subject: $("subject").value, body: $("body").value, bcc_me: $("bcc").checked }).then(function (j) {
+      if (!j.ok) { busy(button, false, label); msg(esc(j.error), "err"); return; }
+      busy(button, false, label);
+      msg("Sent to " + esc(j.to) + " from " + esc(j.from) + (j.login === "moved" ? ". Their admin login now uses this address." : j.login === "test" ? ". Test only: their login wasn't changed." : "."), "ok");
+      if (j.login === "moved") { button.textContent = "Sent ✓"; prepare(); }
+    }).catch(function (e) { busy(button, false, label); msg(esc(e.message), "err"); });
+  }
+  $("test").onclick = function () { send("__me__", $("test"), "Send test to me"); };
+  $("send").onclick = function () {
+    var to = $("to").value.trim();
+    if (!to) { msg("Enter the agent's email.", "err"); return; }
+    if (!confirm("Send this to " + to + "?\n\nTheir admin login will move to this email address.")) return;
+    send(to, $("send"), "Send to agent");
+  };
+  if ($("site").value) prepare();
+})();
+</script>
+</body>
+</html>
