@@ -12,7 +12,9 @@ const page = (title: string, text: string, status = 200) => new Response(
   { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 
 export const GET: APIRoute = async ({ url }) => {
-  const p = readLoginSetup(url.searchParams.get("t"));
+  const t = url.searchParams.get("t");
+  if (t === "test-only" || t === "preview") return page("Test link: works in the real email", "This was a test send, so the login link is a placeholder and nobody's login was changed. In the email the agent gets, this button opens a page where they choose their own password, then they're signed in to their admin.");
+  const p = readLoginSetup(t);
   if (!p) return page("This link has expired", "Your login set-up link is no longer valid. Reply to the email you got it in and we'll send a fresh one.", 410);
   const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
   const { data: u } = await sb.auth.admin.getUserById(p.u);
