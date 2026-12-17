@@ -29,7 +29,13 @@ if (Astro.request.method === "POST") {
   const ids = new Set((rows || []).map((r: any) => r.id));
   const picked = order.filter((id) => ids.has(id));
   let err: any = null;
-  if (pageKey === "default") {
+  if (pageKey === "homepage") {
+    /* home-grid-v1: the homepage 8-card grid uses featured_rank (same as Your pages' drag order) */
+    const top = picked.slice(0, 8); const topSet = new Set(top);
+    const ups: any[] = [];
+    for (const id of ids) ups.push(supabase.from("intent_pages").update({ featured_rank: topSet.has(id) ? top.indexOf(id) + 1 : null }).eq("id", id).eq("site_id", s.id));
+    err = (await Promise.all(ups)).find((r: any) => r.error)?.error || null;
+  } else if (pageKey === "default") {
     const pickedSet = new Set(picked);
     const ups: any[] = [];
     for (const id of ids) ups.push(supabase.from("intent_pages").update({ strip_rank: pickedSet.has(id) ? picked.indexOf(id) + 1 : null }).eq("id", id).eq("site_id", s.id));
@@ -42,7 +48,7 @@ if (Astro.request.method === "POST") {
   if (err) msg = /strip_rank|collection_strips/.test(String(err.message)) ? "One-time setup needed: run the two collection strip migrations in the Supabase SQL editor (see the note above)." : "Save failed: " + err.message;
   else {
     purgeCityCache(supabase, String(s.city || ""), s.id).catch((e: any) => console.error("strip purge failed", e));
-    msg = pageKey === "default"
+    msg = pageKey === "homepage" ? (picked.length ? `Saved the home page grid: ${Math.min(picked.length, 8)} card${picked.length === 1 ? "" : "s"}.` : "Saved. Nothing picked, so the home page shows your biggest collections.") : pageKey === "default"
       ? (picked.length ? `Saved the default: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "Saved. No default picks, so pages without their own use the automatic mix.")
       : (picked.length ? `Saved for this page: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "This page now uses the default strip.");
   }
@@ -68,7 +74,7 @@ const photoOf = (p: any) => {
   if (u) used.add(u);
   return u;
 };
-const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, photo: photoOf(p) }));
+const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, hrank: Number(p.featured_rank) || 0, photo: photoOf(p) }));
 const { data: stripRows, error: stripErr } = site ? await supabase.from("collection_strips").select("page_key,picks").eq("site_id", site.id) : { data: [], error: null };
 const noTable = !!stripErr && /collection_strips/.test(String(stripErr.message));
 const overrides = new Map<string, string[]>((stripRows || []).map((r: any) => [r.page_key, Array.isArray(r.picks) ? r.picks : []]));
@@ -76,7 +82,8 @@ const { data: areaRows } = site ? await supabase.from("area_boundaries").select(
 const TYPE_RE = /^(homes|houses|condos|condo|townhomes|townhouses|mobile-homes|mobiles|land|lots)$/;
 const bare = (slug: string) => (slug.startsWith(cityKey + "-") ? slug.slice(cityKey.length + 1) : slug);
 const pageGroups: { title: string; items: { key: string; label: string }[] }[] = site ? [
-  { title: "Default", items: [{ key: "default", label: "All pages (default)" }] },
+  { title: "Home page", items: [{ key: "homepage", label: "Home page grid (8 cards)" }] },
+  { title: "Footer strip: default", items: [{ key: "default", label: "All pages (default)" }] },
   { title: "Main pages", items: [
     { key: "areas", label: "Areas" }, { key: "buildings", label: "Buildings" }, { key: "guides", label: "Guides" },
     { key: "market-intelligence", label: "Market Intel" }, ...(cityKey === "fernie" ? [{ key: "ski-conditions", label: "Ski conditions" }] : []),
@@ -87,13 +94,14 @@ const pageGroups: { title: string; items: { key: string; label: string }[] }[] =
 ] : [];
 const pageItem = pageGroups.flatMap((g) => g.items).find((i) => i.key === pageKey) || { key: "default", label: "All pages (default)" };
 if (pageItem.key !== pageKey) pageKey = "default";
-const isDefault = pageKey === "default";
-const pickIds: string[] = isDefault ? all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.rank - b.rank).map((c: any) => c.id) : (overrides.get(pageKey) || []);
+const isHome = pageKey === "homepage";
+const isDefault = pageKey === "default" || isHome; /* homepage behaves like a page-wide list, not a per-page override */
+const pickIds: string[] = isHome ? all.filter((c: any) => c.hrank > 0).sort((a: any, b: any) => a.hrank - b.hrank).slice(0, 8).map((c: any) => c.id) : isDefault ? all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.rank - b.rank).map((c: any) => c.id) : (overrides.get(pageKey) || []);
 const byId = new Map(all.map((c: any) => [c.id, c]));
 const picked = pickIds.map((id) => byId.get(id)).filter(Boolean) as any[];
 const rest = all.filter((c: any) => !pickIds.includes(c.id) && c.slug !== pageKey).sort((a: any, b: any) => a.title.localeCompare(b.title));
 const items = all;
-const pageCount = (k: string) => (k === "default" ? all.filter((c: any) => c.rank > 0).length : (overrides.get(k) || []).length);
+const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: any) => c.hrank > 0).length) : k === "default" ? all.filter((c: any) => c.rank > 0).length : (overrides.get(k) || []).length);
 ---
 <html lang="en">
   <head>
@@ -173,15 +181,15 @@ const pageCount = (k: string) => (k === "default" ? all.filter((c: any) => c.ran
         )}
 
         {site && (
-          <form method="POST" class="card" id="strip-form">
+          <form method="POST" class="card" id="strip-form" data-mode={isHome ? "home" : "strip"}>
             <input type="hidden" name="site" value={site.id} />
             <input type="hidden" name="page" value={pageKey} />
             <p class="editing">Editing: <b>{pageItem.label}</b>{!isDefault && (overrides.has(pageKey) ? <span> · has its own strip</span> : <span> · using the default until you save picks here</span>)}</p>
             <input type="hidden" name="order" value={picked.map((p: any) => p.id).join(",")} />
             <div class="cols">
               <div>
-                <h2>In the strip{!isDefault && " on this page"}</h2>
-                <p class="hint">Top to bottom is left to right. Use ↑ ↓ to reorder.</p>
+                <h2>{isHome ? "On the home page" : <Fragment>In the strip{!isDefault && " on this page"}</Fragment>}</h2>
+                <p class="hint">{isHome ? "Up to 8, in rows of 4: 1–4 is the top row, 5–8 the second row. Use ↑ ↓ to reorder." : "Top to bottom is left to right. Use ↑ ↓ to reorder."}</p>
                 <ul class:list={["list", { empty: !picked.length }]} data-list="in">
                   {picked.map((p: any) => (
                     <li class="row" data-id={p.id}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{p.slug}</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
@@ -198,7 +206,7 @@ const pageCount = (k: string) => (k === "default" ? all.filter((c: any) => c.ran
                 </ul>
               </div>
             </div>
-            <div class="bar"><span class="hint" style="margin:0" data-count></span><span>{!isDefault && overrides.has(pageKey) && <button class="btn ghost" type="submit" name="order" value="" formnovalidate onclick="this.form.querySelector('input[name=order]').disabled=true">Use the default instead</button>} <button class="btn" type="submit">Save strip</button></span></div>
+            <div class="bar"><span class="hint" style="margin:0" data-count></span><span>{!isDefault && overrides.has(pageKey) && <button class="btn ghost" type="submit" name="order" value="" formnovalidate onclick="this.form.querySelector('input[name=order]').disabled=true">Use the default instead</button>} <button class="btn" type="submit">{isHome ? "Save home page grid" : "Save strip"}</button></span></div>
           </form>
         )}
       </main>
@@ -213,12 +221,13 @@ const pageCount = (k: string) => (k === "default" ? all.filter((c: any) => c.ran
           [].slice.call(outL.children).forEach(function (r) { r.querySelector(".n").textContent = ""; r.querySelector("[data-up]").hidden = true; r.querySelector("[data-down]").hidden = true; r.querySelector("[data-toggle]").textContent = "Add"; });
           inL.classList.toggle("empty", !rows.length);
           order.value = rows.map(function (r) { return r.getAttribute("data-id"); }).join(",");
-          count.textContent = rows.length ? rows.length + " picked" + (rows.length > 4 ? " (each page shows 4 of them)" : "") : "None picked: automatic mix";
+          var home = f.getAttribute("data-mode") === "home";
+          count.textContent = home ? (rows.length ? rows.length + " of 8 · " + (rows.length > 4 ? "2 rows" : "1 row") : "None picked: home page shows your biggest collections") : (rows.length ? rows.length + " picked" + (rows.length > 4 ? " (each page shows 4 of them)" : "") : "None picked: automatic mix");
         }
         f.addEventListener("click", function (e) {
           var b = e.target.closest("button[type=button]"); if (!b) return;
           var r = b.closest(".row");
-          if (b.hasAttribute("data-toggle")) (r.parentElement === inL ? outL : inL).appendChild(r);
+          if (b.hasAttribute("data-toggle")) { if (r.parentElement !== inL && f.getAttribute("data-mode") === "home" && inL.children.length >= 8) { count.textContent = "The home page holds 8 — remove one first"; return; } (r.parentElement === inL ? outL : inL).appendChild(r); }
           else if (b.hasAttribute("data-up") && r.previousElementSibling) r.parentElement.insertBefore(r, r.previousElementSibling);
           else if (b.hasAttribute("data-down") && r.nextElementSibling) r.parentElement.insertBefore(r.nextElementSibling, r);
           sync();
