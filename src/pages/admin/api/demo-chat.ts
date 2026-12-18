@@ -24,10 +24,14 @@ export const POST: APIRoute = async ({ request, locals, url }) => {
       if (cur?.last_seen && new Date(cur.last_seen).getTime() > Date.now()) seen = cur.last_seen;
     }
     await sb.from("chat_presence").upsert({ user_id: access.userId, last_seen: seen, away: !!b.away });
+    // chat-light-v1: after the first load the page sends the newest id it has, and only newer messages come back
+    const after = Math.max(0, Math.floor(Number(b.after) || 0));
     const since = new Date(Date.now() - 14 * 864e5).toISOString();
-    let q = sb.from("demo_chat_messages").select("id, created_at, site_id, host, visitor_id, sender, body, page").gte("created_at", since).order("id", { ascending: true }).limit(3000);
+    let q = sb.from("demo_chat_messages").select("id, created_at, site_id, host, visitor_id, sender, body, page").order("id", { ascending: true });
+    q = after ? q.gt("id", after).limit(500) : q.gte("created_at", since).limit(3000);
     if (!all) q = q.in("site_id", mine);
     const { data } = await q;
+    if (after) return json({ ok: true, delta: true, messages: data || [] });
     const threads: Record<string, any> = {};
     for (const m of data || []) {
       const k = (m.site_id || m.host) + "|" + m.visitor_id;
