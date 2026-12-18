@@ -8,6 +8,7 @@ import { PLATFORM_ADMIN_IDS } from "./lib/guideAccess";
 import { readCrmDemo, crmDemoBlock, CRM_DEMO_COOKIE } from "./lib/crmDemo";
 import { injectDemoFeedback } from "./lib/demoFeedback";
 import { siteHandedOver, chatHost } from "./lib/demoChat";
+import { redirectFor } from "./lib/siteRedirects";
 import { readDemoShot } from "./lib/demoShot";
 import { hoistBodyStyles } from "./lib/hoistStyles";
 
@@ -395,6 +396,13 @@ async function withSiteChat(context: any, res: Response, mode: "demo" | "public"
 }
 
 const handleRequest = defineMiddleware(async (context, next) => {
+  /* site-redirects-v1: the site's own old addresses (Settings → Redirects) go to their new page, before anything else */
+  if (context.request.method === "GET" && !/^\/(admin|api|_astro|_image|js|css|img|images|fonts)(\/|$)/.test(context.url.pathname)) {
+    const local = /(^|\.)localhost$|^127\.0\.0\.1$/.test(context.url.hostname);
+    const rHost = local ? (context.url.searchParams.get("siteDomain") || "") : context.url.hostname;
+    const to = rHost ? await redirectFor(rHost, context.url.pathname).catch(() => null) : null;
+    if (to) return new Response(null, { status: 301, headers: { Location: local && to.startsWith("/") ? to + (to.includes("?") ? "&" : "?") + "siteDomain=" + encodeURIComponent(rHost) : to, "Cache-Control": "public, max-age=3600" } });
+  }
   const demoHost = demoHostOf(context.url.hostname);
   const code = String(import.meta.env.DEMO_ACCESS_CODE || "");
   if (!demoHost || !code) return withSiteChat(context, await mainHandler(context, next), demoHost && !(await siteHandedOver(chatHost(context.url)).catch(() => false)) ? "demo" : "public"); // site-chat-v1 (chat-handover-v1)

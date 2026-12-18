@@ -327,6 +327,12 @@ export const POST: APIRoute = async ({ request }) => {
         if (hErr) console.error("hero_text_by_city save failed (run migration 20261208000000?)", hErr.message);
       }
     } catch (e) { console.error("hero text parse failed", e); }
+    /* site-redirects-v1: old addresses → new pages, saved on its own (needs the sites.redirects column) */
+    if (typeof data.redirectsText === "string") {
+      const { parseRedirects, clearRedirectMemo } = await import("../../lib/siteRedirects");
+      const { error: rErr } = await supabase.from("sites").update({ redirects: parseRedirects(data.redirectsText) }).eq("id", siteId);
+      if (rErr) console.error("redirects save failed (add the sites.redirects column)", rErr.message); else clearRedirectMemo();
+    }
     /* colour-mode-v1: banner colour mode, saved on its own so a missing column cannot block the main save */
     try {
       const cm = String(data.colourMode || "").toLowerCase();
