@@ -369,6 +369,7 @@ export const GET: APIRoute = async ({ request }) => {
       : city === "comox"
         ? ["comox", "courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"]
         : Array.from(new Set([city, city.replace(/-/g, " ")]));
+  const listingCityKeys = cityDatabaseKeys.includes("nanaimo") ? [...cityDatabaseKeys, "lantzville"] : cityDatabaseKeys; // lantzville-in-nanaimo-v1
 
   const facetsOnly = url.searchParams.get("facets") === "1";
   const id = String(url.searchParams.get("id") || "").trim();
@@ -447,7 +448,7 @@ export const GET: APIRoute = async ({ request }) => {
     .from("listing_rows")
     .select(facetsOnly ? facetColumns : "*")
     .eq("status", "A")
-    .in("normalized_city", cityDatabaseKeys)
+    .in("normalized_city", listingCityKeys)
     .limit(1000);
 
   if (styles.length) query = query.in("home_style", styles);
