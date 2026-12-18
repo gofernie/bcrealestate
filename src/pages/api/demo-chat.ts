@@ -39,9 +39,9 @@ async function thread(sb: any, siteId: string, host: string, v: string) {
   return (data || []).filter((m: any) => !m.site_id || m.site_id === siteId).map(({ site_id, ...m }: any) => m);
 }
 
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async ({ url, request }) => {
   const sb = sbChat();
-  const site = await chatSiteFor(sb, chatHost(url)).catch(() => null);
+  const site = await chatSiteFor(sb, chatHost(url, request.headers.get("referer"))).catch(() => null);
   if (!site) return json({ online: false, messages: [] });
   const v = url.searchParams.get("v");
   const online = (await siteOnline(sb, site).catch(() => false)) || (await repliedRecently(sb, site.host, String(v || "")).catch(() => false));
@@ -53,7 +53,7 @@ export const GET: APIRoute = async ({ url }) => {
 
 export const POST: APIRoute = async ({ request, url }) => {
   const sb = sbChat();
-  const site = await chatSiteFor(sb, chatHost(url)).catch(() => null);
+  const site = await chatSiteFor(sb, chatHost(url, request.headers.get("referer"))).catch(() => null);
   if (!site) return json({ error: "Not available here" }, 404);
   const b: any = await request.json().catch(() => ({}));
   const v = String(b.v || ""), body = String(b.message || "").trim().slice(0, 2000);

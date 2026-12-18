@@ -8,24 +8,47 @@ export const sbChat = () => createClient(env("PUBLIC_SUPABASE_URL"), env("SUPABA
 export const ONLINE_MS = 150_000; // /admin/chat heartbeats every 4s (background tabs can slow to once a minute)
 
 export const isDemoHost = (h: string) => /^[a-z0-9-]+\.bc\.realestate$/.test(h);
-export function chatHost(url: URL) {
+export function chatHost(url: URL, referer?: string | null) {
   const h = url.hostname.replace(/^www\./, "").toLowerCase();
-  if (h === "localhost" || h === "127.0.0.1") return "bc.realestate";
+  if (h === "localhost" || h === "127.0.0.1") {
+    /* chat-local-v1: localhost:4321/?siteDomain=fernie.homes chats as fernie.homes (the page's ?siteDomain rides on the Referer) */
+    try { const d = new URL(String(referer || "")).searchParams.get("siteDomain") || url.searchParams.get("siteDomain"); if (d && /^[a-z0-9.-]+$/i.test(d)) return d.replace(/^www\./, "").toLowerCase(); } catch {}
+    return "bc.realestate";
+  }
   return h.replace(/\.localhost$/, ".bc.realestate");
 }
 
-export type ChatSite = { id: string; host: string; agentId: string; demo: boolean; chrisAnswers: boolean; name: string; agentName: string; agentEmail: string };
+export type ChatSite = { id: string; host: string; agentId: string; demo: boolean; chrisAnswers: boolean; name: string; agentName: string; agentEmail: string; city?: string };
+
+// chat-handover-v1: once a demo's login is handed to the agent (their real email, not @demo.bc.realestate), the site's chat is theirs
+const handed = (agentId: string, email: string) => !!agentId && !PLATFORM_ADMIN_IDS.has(agentId) && /@/.test(email) && !/@demo\.bc\.realestate$/i.test(email);
+const hoMemo = new Map<string, { v: boolean; t: number }>();
+export async function siteHandedOver(host: string): Promise<boolean> {
+  const m = hoMemo.get(host); if (m && Date.now() - m.t < 300_000) return m.v;
+  let v = false;
+  try {
+    const sb = sbChat();
+    const { data } = await sb.from("sites").select("agent_id").in("domain", [host, "www." + host]).order("created_at", { ascending: true }).limit(1);
+    const agentId = String(data?.[0]?.agent_id || "");
+    if (agentId) { const { data: a } = await sb.from("agents").select("email").eq("id", agentId).maybeSingle(); v = handed(agentId, String(a?.email || "")); }
+  } catch {}
+  hoMemo.set(host, { v, t: Date.now() });
+  return v;
+}
 
 export async function chatSiteFor(sb: any, host: string): Promise<ChatSite | null> {
-  const { data } = await sb.from("sites").select("id, agent_id, domain").in("domain", [host, "www." + host]).order("created_at", { ascending: true }).limit(1);
+  let { data } = await sb.from("sites").select("*").in("domain", [host, "www." + host]).order("created_at", { ascending: true }).limit(1);
+  /* chat-local-v1: locally fernie.localhost reads as fernie.bc.realestate; if no site has that, use the one named fernie.* (fernie.homes) */
+  if (!data?.length && /\.bc\.realestate$/.test(host)) ({ data } = await sb.from("sites").select("*").like("domain", host.split(".")[0] + ".%").order("created_at", { ascending: true }).limit(1));
   const s = data?.[0]; if (!s) return null;
-  const agentId = String(s.agent_id || ""), demo = isDemoHost(host);
+  const agentId = String(s.agent_id || "");
   let name = "", agentEmail = "";
   if (agentId) { const { data: a } = await sb.from("agents").select("name, email").eq("id", agentId).maybeSingle(); name = String(a?.name || ""); agentEmail = String(a?.email || ""); }
+  const demo = isDemoHost(host) && !handed(agentId, agentEmail);
   const chrisAnswers = demo || PLATFORM_ADMIN_IDS.has(agentId) || !agentId;
   // name = who answers live; agentName = whose site it is (what the assistant calls the agent; on a demo, the demo agent)
   const agentFirst = name.split(/\s+/)[0] || "";
-  return { id: String(s.id), host, agentId, demo, chrisAnswers, name: chrisAnswers ? "Chris" : (agentFirst || "us"), agentName: (demo ? agentFirst : (chrisAnswers ? "Chris" : agentFirst)) || "us", agentEmail };
+  return { id: String(s.id), host, agentId, demo, chrisAnswers, name: chrisAnswers ? "Chris" : (agentFirst || "us"), agentName: (demo ? agentFirst : (chrisAnswers ? "Chris" : agentFirst)) || "us", agentEmail, city: String(s.primary_city || s.city || "").toLowerCase().replace(/\s+/g, "-") }; /* bot-city-v1 */
 }
 
 const fresh = (r: any) => !!(r && !r.away && r.last_seen && Date.now() - new Date(r.last_seen).getTime() < ONLINE_MS);

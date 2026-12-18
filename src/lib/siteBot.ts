@@ -240,7 +240,10 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
 
 export async function botReply(sb: any, o: { site: any; history: { sender: string; body: string; page?: string }[]; page: string; origin: string; asAgent?: boolean; agentOnline?: boolean }): Promise<string | null> {
   const key = env("ANTHROPIC_API_KEY"); if (!key) return null;
-  const city = (String(o.page || "").split("/")[1] || "nanaimo").toLowerCase().replace(/[^a-z-]/g, "") || "nanaimo";
+  /* bot-city-v1: the page's city if the path starts with one (/nanaimo/...), else the site's own city (fernie.homes → fernie) */
+  const seg = (String(o.page || "").split(/[?#]/)[0].split("/")[1] || "").toLowerCase().replace(/[^a-z-]/g, "");
+  const segIsCity = !!seg && !!(await sb.from("listing_rows").select("mls_number").eq("normalized_city", seg).limit(1).then((r: any) => r.data?.length, () => 0));
+  const city = (segIsCity ? seg : String(o.site.city || "")) || "nanaimo";
   const agent = o.site.name === "us" ? "the agent" : o.site.name;
   const ctx: any = { city, host: o.site.host, origin: o.origin, page: o.page, siteId: o.site.id, agent, agentEmail: o.site.agentEmail || "" };
   const system = `You are the automated assistant on ${o.site.host}, a real estate website for ${agent}, a licensed REALTOR® in British Columbia. The visitor is browsing ${o.page || "the site"} (city: ${titleCity(city)}). Today is ${new Date().toISOString().slice(0, 10)}.

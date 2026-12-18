@@ -7,6 +7,7 @@ import { resolveAdminAccess, checkApiAccess, forbiddenPage, isUuid, VIEW_AS_COOK
 import { PLATFORM_ADMIN_IDS } from "./lib/guideAccess";
 import { readCrmDemo, crmDemoBlock, CRM_DEMO_COOKIE } from "./lib/crmDemo";
 import { injectDemoFeedback } from "./lib/demoFeedback";
+import { siteHandedOver, chatHost } from "./lib/demoChat";
 import { readDemoShot } from "./lib/demoShot";
 import { hoistBodyStyles } from "./lib/hoistStyles";
 
@@ -396,7 +397,7 @@ async function withSiteChat(context: any, res: Response, mode: "demo" | "public"
 const handleRequest = defineMiddleware(async (context, next) => {
   const demoHost = demoHostOf(context.url.hostname);
   const code = String(import.meta.env.DEMO_ACCESS_CODE || "");
-  if (!demoHost || !code) return withSiteChat(context, await mainHandler(context, next), demoHost ? "demo" : "public"); // site-chat-v1
+  if (!demoHost || !code) return withSiteChat(context, await mainHandler(context, next), demoHost && !(await siteHandedOver(chatHost(context.url)).catch(() => false)) ? "demo" : "public"); // site-chat-v1 (chat-handover-v1)
   const { pathname, search } = context.url;
   if (pathname === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "Content-Type": "text/plain", "X-Robots-Tag": "noindex" } });
   if (pathname === "/__demo-access" && context.request.method === "POST") {
@@ -420,7 +421,7 @@ const handleRequest = defineMiddleware(async (context, next) => {
   if (res.status >= 500 && isPublicPage(context) && (res.headers.get("content-type") || "").includes("text/html")) return busyPage();
   // demo-feedback-v1: Feedback button on every HTML page of a demo site
   if (!shotOk && res.status === 200 && context.request.method === "GET" && (res.headers.get("content-type") || "").includes("text/html")) {
-    try { const h = new Headers(res.headers); h.delete("content-length"); res = new Response(injectDemoFeedback(await res.text()), { status: res.status, statusText: res.statusText, headers: h }); } catch {}
+    try { const h = new Headers(res.headers); h.delete("content-length"); res = new Response(injectDemoFeedback(await res.text(), (await siteHandedOver(chatHost(context.url)).catch(() => false)) ? "public" : "demo"), { status: res.status, statusText: res.statusText, headers: h }); } catch {}
   }
   try {
     res.headers.set("X-Robots-Tag", "noindex, nofollow");
