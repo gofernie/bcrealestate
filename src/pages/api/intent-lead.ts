@@ -342,6 +342,9 @@ const message = [
       }
     }
 
+    // lead-alert-name-v1: no matched site (e.g. a bc.realestate city with no site row) -> name the domain instead of "your real estate site"
+    if (siteName === "your real estate site") siteName = cleanHost(request) || siteName;
+
     // Primary alert: send Chris an SMS for every new lead.
     const leadSmsTo = String(import.meta.env.AGENT_PHONE_NUMBER || "").trim();
     const twilioAccountSid = String(import.meta.env.TWILIO_ACCOUNT_SID || "").trim();
@@ -356,6 +359,8 @@ const message = [
         `Name: ${name || "Not provided"}`,
         `Email: ${email || "Not provided"}`,
         `Phone: ${phone || "Not provided"}`,
+        lead.source ? `Type: ${String(lead.source).replace(/_/g, " ")}` : "", // lead-alert-name-v1
+        lead.city && lead.slug ? `Page: /${lead.city}/${lead.slug}` : "",
         question ? `Question: ${question}` : "",
         body.address ? `Property: ${body.address}` : "",
         body.mls_number ? `MLS: ${body.mls_number}` : "",

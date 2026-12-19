@@ -26,6 +26,11 @@
       if (url.indexOf("/api/intent") !== -1 && url.indexOf(ENDPOINT) === -1 && init && typeof init.body === "string") {
         const b = JSON.parse(init.body);
         if (b && b.session_id) remember(b.session_id);
+        /* lead-session-v1: contact forms (homepage, agent strip, about, chat, saved search...) don't send a session id; add this visitor's so the lead links to their browsing activity */
+        else if (b && url.indexOf("/api/intent-lead") !== -1) {
+          const s = getSid();
+          if (s) { b.session_id = s; init = Object.assign({}, init, { body: JSON.stringify(b) }); }
+        }
       }
     } catch {}
     return nativeFetch(input, init);
@@ -53,6 +58,16 @@
 
   function getSid() {
     if (!sid) { const s = scanStorage(); if (s) remember(s); }
+    /* lead-session-v1: start a session on the first visit instead of waiting for a listing to be opened, so every visitor's activity is recorded; shared with the listing sheet via the same localStorage key */
+    if (!sid) {
+      let v = "";
+      try { v = localStorage.getItem("intent_session_id") || ""; } catch {}
+      if (!v) {
+        v = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+        try { localStorage.setItem("intent_session_id", v); } catch {}
+      }
+      remember(v);
+    }
     return sid;
   }
 
