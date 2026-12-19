@@ -266,7 +266,7 @@ const decisionClass =
       : "";
 
 const refinedPrice = listing.price
-  ? `$${Number(listing.price).toLocaleString()}`
+  ? (Number.isFinite(Number(listing.price)) ? `$${Number(listing.price).toLocaleString()}` : String(listing.price))
   : listing.price_text || "";
 
 const refinedCityRaw =
