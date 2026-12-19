@@ -19,6 +19,19 @@
     try { sessionStorage.setItem(SID_KEY, v); } catch {}
   }
 
+  /* alert-session-v1: a link from a saved-search alert carries the buyer's lead session (?vs=); adopt it so this visit shows on their lead, then tidy the URL */
+  try {
+    const qp = new URLSearchParams(location.search);
+    const vs = String(qp.get("vs") || "").trim();
+    if (UUIDISH.test(vs)) {
+      try { localStorage.setItem("intent_session_id", vs); } catch {}
+      remember(vs);
+      qp.delete("vs");
+      const q = qp.toString();
+      history.replaceState(history.state, "", location.pathname + (q ? "?" + q : "") + location.hash);
+    }
+  } catch {}
+
   // Learn the real session id from the site's own /api/intent-* calls.
   window.fetch = function (input, init) {
     try {
@@ -81,6 +94,7 @@
   }
 
   function flush(beacon) {
+    readLabel();
     const s = getSid();
     if (!s || !queue.length) return;
     const body = JSON.stringify({ session_id: s, host: location.hostname, path: location.pathname, events: queue });
@@ -128,7 +142,19 @@
   function startListing(id) {
     cur = { id, acc: 0, since: document.hidden ? null : Date.now(), photos: new Set(), total: 0, sentPhotos: 0 };
     push("listing_open", id);
+    cur.openEv = queue[queue.length - 1]; /* viewed-list-v1: address/price filled in once the sheet shows them, before the event is sent */
     readPhoto();
+    readLabel();
+  }
+
+  function readLabel() {
+    const ev = cur && cur.openEv;
+    if (!ev || ev.meta.address) return;
+    const addr = ($("sheet-address")?.textContent || "").trim();
+    if (!addr) return;
+    ev.meta.address = addr.slice(0, 120);
+    const price = ($("sheet-price")?.textContent || "").trim();
+    if (price) ev.meta.price = price.slice(0, 40);
   }
 
   function endListing() {
@@ -156,7 +182,7 @@
   function schedule() {
     if (pending) return;
     pending = true;
-    requestAnimationFrame(() => { pending = false; sync(); readPhoto(); });
+    requestAnimationFrame(() => { pending = false; sync(); readPhoto(); readLabel(); });
   }
 
   // ---- clicks ----

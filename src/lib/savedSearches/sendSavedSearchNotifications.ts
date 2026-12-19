@@ -133,6 +133,17 @@ export async function sendSavedSearchNotifications(
       ""
     ).replace(/\/$/, "");
 
+  /* alert-session-v1: alert links carry the buyer's lead session (vs=) so what they do after clicking shows on their lead. vs is not a cache key, so the warmed pages still serve. */
+  let vs = "";
+  try {
+    const leadId = String(savedSearch.filters?.lead_id || "").trim();
+    if (leadId) {
+      const { data: leadRow } = await supabase.from("intent_leads").select("session_id").eq("id", leadId).maybeSingle();
+      vs = String(leadRow?.session_id || "").trim();
+    }
+  } catch {}
+  const vsQ = vs ? `vs=${encodeURIComponent(vs)}` : "";
+
   const cityLabel =
     savedSearch.city
       .replace(/-/g, " ")
@@ -174,9 +185,9 @@ export async function sendSavedSearchNotifications(
     const newMatchesUrl =
       siteUrl &&
       encodedEmailNewMatches
-        ? `${siteUrl}/${savedSearch.city}?new=${encodedEmailNewMatches}#new-matches`
+        ? `${siteUrl}/${savedSearch.city}?new=${encodedEmailNewMatches}${vsQ ? `&${vsQ}` : ""}#new-matches`
         : siteUrl
-          ? `${siteUrl}/${savedSearch.city}#new-matches`
+          ? `${siteUrl}/${savedSearch.city}${vsQ ? `?${vsQ}` : ""}#new-matches`
           : "#";
 
     /* cache-warm-v2: render the alert pages (all matches + each home) into the CDN before the buyer clicks */
@@ -223,7 +234,7 @@ export async function sendSavedSearchNotifications(
               mlsNumber
                 ? `${siteUrl}/${savedSearch.city}/?listing_id=${encodeURIComponent(
                     mlsNumber
-                  )}`
+                  )}${vsQ ? `&${vsQ}` : ""}`
                 : "#";
 
             return `
@@ -503,6 +514,7 @@ if (newMlsNumbers.length > 0) {
   );
 }
 
+if (vs) searchParams.set("vs", vs); // alert-session-v1
 const searchQuery =
   searchParams.toString();
 

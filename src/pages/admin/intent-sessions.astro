@@ -141,27 +141,50 @@ const leadListingByAddress = new Map(
   ])
 );
 
+/* merge-by-email-v1: one person = one report. Sessions whose leads share an email
+   (phone + laptop, different browsers) fold into the session of their newest lead. */
+const sessionAlias = new Map();
+{
+  const canonByEmail = new Map();
+  const byNewest = [...(leads || [])].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+  for (const lead of byNewest) {
+    const email = String(lead.email || "").trim().toLowerCase();
+    if (!email || !lead.session_id) continue;
+    if (!canonByEmail.has(email)) canonByEmail.set(email, lead.session_id);
+    if (!sessionAlias.has(lead.session_id)) sessionAlias.set(lead.session_id, canonByEmail.get(email));
+  }
+}
+const canonSession = (id) => sessionAlias.get(id) || id;
+const sessionIdsFor = (id) => {
+  const out = new Set([id]);
+  sessionAlias.forEach((canon, sid) => { if (canon === id) out.add(sid); });
+  return [...out];
+};
+
 const leadBySessionId = new Map();
 
 (leads || []).forEach((lead) => {
   if (!lead.session_id) return;
-  const existing = leadBySessionId.get(lead.session_id);
+  const key = canonSession(lead.session_id);
+  const existing = leadBySessionId.get(key);
   if (!existing || new Date(lead.created_at).getTime() > new Date(existing.created_at).getTime()) {
-    leadBySessionId.set(lead.session_id, lead);
+    leadBySessionId.set(key, lead);
   }
 });
 
 const sessionMap = rows.reduce((acc, row) => {
-  const key = row.session_id;
+  const key = canonSession(row.session_id);
   if (!acc[key]) {
     acc[key] = {
-      session_id: row.session_id,
+      session_id: key,
       slug: row.slug,
       city: row.city || "nanaimo",
       last_activity: row.created_at,
       first_activity: row.created_at,
       reactions: [],
-      lead: leadBySessionId.get(row.session_id) || null,
+      lead: leadBySessionId.get(key) || null,
     };
   }
   acc[key].reactions.push(row);
@@ -492,8 +515,9 @@ function getBuyerProfile(reactions) {
   };
 }
 
-const requestedSession =
+const requestedSessionRaw =
   Astro.url.searchParams.get("session");
+const requestedSession = requestedSessionRaw ? canonSession(requestedSessionRaw) : requestedSessionRaw;
 
 const selectedSession =
   requestedSession &&
@@ -528,11 +552,12 @@ const activeSessionId = selectedSession || sessions[0]?.session_id || null;
 const { data: activityRows } = activeSessionId
   ? await supabase
       .from("intent_listing_events")
-      .select("listing_id, event, value, meta, created_at")
-      .eq("session_id", activeSessionId)
-      .order("created_at", { ascending: true })
+      .select("listing_id, event, value, meta, path, created_at")
+      .in("session_id", sessionIdsFor(activeSessionId))
+      .order("created_at", { ascending: false })
       .limit(5000)
   : { data: [] };
+activityRows?.reverse(); /* newest 5000, oldest first */
 
 const activityByListing = new Map();
 const activityTotals = { dwell: 0, photos: 0, floorplans: 0, brochures: 0, partner: 0 };
@@ -591,6 +616,36 @@ const hiddenInterest = [...activityByListing.values()]
   )
   .sort((x, y) => interestScore(y) - interestScore(x))
   .slice(0, 8);
+
+/* viewed-list-v1: every home opened this session, newest first, so quick looks (other cities too) aren't lost */
+const viewedMap = new Map();
+for (const e of activityRows || []) {
+  if (!e.listing_id) continue;
+  const id = String(e.listing_id);
+  const v = viewedMap.get(id) || { id, last: "", address: "", price: "", path: "" };
+  if (String(e.created_at) > v.last) v.last = String(e.created_at);
+  if (e.meta?.address && !v.address) v.address = String(e.meta.address);
+  if (e.meta?.price && !v.price) v.price = String(e.meta.price);
+  if (e.path && e.event === "listing_open") v.path = String(e.path);
+  viewedMap.set(id, v);
+}
+const recentViewed = [...viewedMap.values()].sort((x, y) => (x.last < y.last ? 1 : -1)).slice(0, 15);
+for (const v of recentViewed) {
+  const i = v.path.indexOf("/listing/");
+  v.href = i >= 0
+    ? v.path.slice(0, i) + "/listing/" + encodeURIComponent(v.id)
+    : v.path ? v.path + "?listing_id=" + encodeURIComponent(v.id) : "";
+}
+const needInfo = recentViewed.filter((v) => !v.address).map((v) => v.id);
+const { data: viewedRows } = needInfo.length
+  ? await supabase.from("listing_rows").select("*").in("mls_number", needInfo)
+  : { data: [] };
+for (const row of viewedRows || []) {
+  const v = viewedMap.get(String(row.mls_number));
+  if (!v) continue;
+  v.address = row.address || v.address;
+  if (!v.price) { const pr = parsePrice(row.price || row.list_price); if (pr > 0) v.price = formatMoney(pr); }
+}
 
 const hiddenIds = hiddenInterest.map((a) => a.id);
 const { data: hiddenRows } = hiddenIds.length
@@ -1764,6 +1819,21 @@ const pageSlug =
                             </div>
                           );
                         })}
+                      </div>
+                    )}
+
+                    {recentViewed.length > 0 && (
+                      <div class="card">
+                        <h3>Recently viewed</h3>
+                        <p>Homes opened this session, newest first</p>
+                        {recentViewed.map((v) => (
+                          <div class="listing-item">
+                            <strong>{v.address || `Listing ${v.id}`}</strong>
+                            {v.price && <span>{v.price}</span>}
+                            <span style="color:var(--ink);font-weight:600;">{fmtDateShort(v.last)} · {activityLine({ listing_id: v.id })}</span>
+                            <a class="listing-open" href={v.href || `/${city}/${pageSlug}?listing_id=${encodeURIComponent(v.id)}`} target="_blank">Open →</a>
+                          </div>
+                        ))}
                       </div>
                     )}
 

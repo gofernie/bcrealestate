@@ -280,6 +280,23 @@ const message = [
       }
     }
 
+    /* lead-sign-off-v1: a lead with no matched site (bc.realestate cities without their own site row) signs off as the main site's agent, not "Your agent / your real estate site" */
+    if (!siteId) {
+      const h = cleanHost(request);
+      const dom = h && h !== "localhost" && h !== "127.0.0.1" ? h : "bc.realestate";
+      try {
+        const { data: fb } = await supabase.from("sites").select("agent_id").eq("domain", dom).not("agent_id", "is", null).limit(1);
+        const fbAgent = String(fb?.[0]?.agent_id || "").trim();
+        if (fbAgent) {
+          const { data: ag } = await supabase.from("agents").select("name, email").eq("id", fbAgent).maybeSingle();
+          if (ag?.name) agentName = String(ag.name).trim();
+          if (ag?.email && !agentEmail) agentEmail = String(ag.email).trim();
+        }
+      } catch {}
+      if (agentName === "Your agent") agentName = String(import.meta.env.DEFAULT_AGENT_NAME || "Chris Crump").trim();
+      if (siteName === "your real estate site") siteName = dom;
+    }
+
     // saved-search-welcome-v1: confirm the alert to the buyer (email, or text if no email)
     if (savedAlert) {
       const origin = new URL(request.url).origin;
