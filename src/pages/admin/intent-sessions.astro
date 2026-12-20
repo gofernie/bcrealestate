@@ -652,6 +652,87 @@ const { data: hiddenRows } = hiddenIds.length
   ? await supabase.from("listing_rows").select("*").in("mls_number", hiddenIds)
   : { data: [] };
 const hiddenInfo = new Map((hiddenRows || []).map((row) => [String(row.mls_number), row]));
+
+/* offmarket-cards-v1: which card listings are no longer active, and a stored photo for them */
+function rowImage(row) {
+  if (!row) return "";
+  let images = row.images;
+  if (typeof images === "string") { try { images = JSON.parse(images); } catch { images = []; } }
+  images = Array.isArray(images) ? images : [];
+  const first = images[0];
+  const raw = String(row.image_url || (typeof first === "string" ? first : "") || first?.highRes || first?.mediumRes || first?.lowRes || first?.url || "");
+  if (!raw) return "";
+  return raw.startsWith("/") ? `https://cdn.repliers.io${raw}` : raw.startsWith("vreb/") || raw.startsWith("crea2/") ? `https://cdn.repliers.io/${raw}` : raw;
+}
+const cardIds = [...new Set([
+  ...recentViewed.map((v) => v.id),
+  ...hiddenInterest.map((a) => a.id),
+  ...((activeSessionObj?.reactions || []).map((r) => String(r.listing_id || r.mls_number || ""))),
+].filter(Boolean))];
+const cardRows = [];
+for (let i = 0; i < cardIds.length; i += 200) {
+  const { data } = await supabase.from("listing_rows").select("mls_number, status, image_url, images").in("mls_number", cardIds.slice(i, i + 200));
+  cardRows.push(...(data || []));
+}
+const cardMeta = new Map();
+for (const row of cardRows) {
+  const id = String(row.mls_number);
+  const prev = cardMeta.get(id);
+  const active = String(row.status || "") === "A";
+  cardMeta.set(id, { off: !(active || prev?.off === false), img: prev?.img || rowImage(row) });
+}
+const isOff = (id) => (cardMeta.get(String(id || ""))?.off ?? true);
+/* offmarket-status-v1: say why it's off — sold, pending, expired, cancelled — from the board history table */
+const offIds = cardIds.filter((id) => isOff(id));
+const boardStatus = new Map();
+for (let i = 0; i < offIds.length; i += 200) {
+  const { data } = await supabase.from("board_listings").select("mls_number, last_status, off_date").in("mls_number", offIds.slice(i, i + 200));
+  for (const b of data || []) boardStatus.set(String(b.mls_number), b);
+}
+/* pending-check-v1: the nightly job only pulls sold/expired/cancelled, so a listing that went conditional shows as "gone".
+   Ask Repliers for the real last status of those (and any not in the board table), and save it back. */
+{
+  const unknown = offIds.filter((id) => { const b = boardStatus.get(id); return !b || b.last_status === "gone" || b.last_status === "A"; }).slice(0, 100);
+  const key = String(import.meta.env.REPLIERS_API_KEY || "");
+  const base = String(import.meta.env.REPLIERS_BASE_URL || "https://api.repliers.io");
+  if (unknown.length && key) {
+    try {
+      const u = new URL(`${base}/listings`);
+      u.searchParams.append("status", "A");
+      u.searchParams.append("status", "U");
+      u.searchParams.set("fields", "mlsNumber,boardId,status,lastStatus,timestamps.unavailableDate,soldDate");
+      u.searchParams.set("resultsPerPage", "100");
+      for (const id of unknown) u.searchParams.append("mlsNumber", id);
+      const ctl = new AbortController(); const tmr = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch(u, { headers: { "REPLIERS-API-KEY": key }, signal: ctl.signal }).finally(() => clearTimeout(tmr));
+      if (r.ok) {
+        const j: any = await r.json();
+        for (const l of j?.listings || []) {
+          const id = String(l?.mlsNumber || ""); const st = String(l?.lastStatus || "");
+          if (!id || !st) continue;
+          const off = String(l?.timestamps?.unavailableDate || l?.soldDate || "").slice(0, 10) || boardStatus.get(id)?.off_date || null;
+          boardStatus.set(id, { mls_number: id, last_status: st, off_date: off });
+          await supabase.from("board_listings").update({ last_status: st, off_date: off }).eq("mls_number", id);
+        }
+      } else console.warn("pending-check: Repliers", r.status);
+    } catch (e) { console.warn("pending-check failed", (e as any)?.message || e); }
+  }
+}
+const OFF_LABELS = { Sld: "Sold", Sc: "Pending", Pnd: "Pending", Pc: "Pending", Exp: "Expired", Ter: "Cancelled", Sus: "Suspended", A: "Off market", gone: "Off market" };
+const offLabel = (id) => {
+  const b = boardStatus.get(String(id || ""));
+  const label = (b && OFF_LABELS[String(b.last_status)]) || "Off market";
+  const when = b?.off_date ? new Date(String(b.off_date) + "T12:00:00").toLocaleDateString("en-CA", { month: "short", day: "numeric" }) : "";
+  return when ? `${label} · ${when}` : label;
+};
+const offKind = (id) => {
+  const l = offLabel(id);
+  return l.startsWith("Sold") ? "sold" : l.startsWith("Pending") ? "pending" : "other";
+};
+const offImg = (id) => cardMeta.get(String(id || ""))?.img || "";
+const activeFirst = (list, idOf) => [...list.filter((x) => !isOff(idOf(x))), ...list.filter((x) => isOff(idOf(x)))];
+recentViewed.splice(0, recentViewed.length, ...activeFirst(recentViewed, (v) => v.id));
+hiddenInterest.splice(0, hiddenInterest.length, ...activeFirst(hiddenInterest, (a) => a.id));
 // session-enquiry-tidy
 const leadEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const leadClean = (m?: string | null, q?: string | null) => String(m || "").split("\n").filter((l) => !/^\s*Criteria:/.test(l) && !(q && /^\s*Question:/.test(l))).join("\n");
@@ -1243,6 +1324,21 @@ const telDigits = (p?: string | null) => String(p || "").replace(/[^\d+]/g, "");
       .rv-addr { font-size:.82rem; font-weight:600; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .rv-specs { font-size:.76rem; color:var(--muted, #777); margin-top:2px; min-height:1em; }
       .rv-act { font-size:.74rem; font-weight:600; margin-top:6px; color:var(--ink); }
+      .rv-img { position:relative; }
+      .rv-badge { display:none; position:absolute; top:8px; left:8px; background:rgba(17,17,16,.78); color:#fff; font-size:.68rem; font-weight:700; letter-spacing:.02em; padding:3px 8px; border-radius:999px; }
+      .rv-off .rv-badge { display:block; }
+      .rv-badge--sold { background:#a4161a; }
+      .rv-badge--pending { background:#b45309; }
+      .rv-off .rv-img img { filter:grayscale(.85); }
+      .rv-off .rv-price, .rv-off .rv-addr { color:var(--muted, #777); }
+      .rx-head { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding-top:6px; }
+      .rx-pill { display:inline-flex; align-items:center; gap:8px; font-size:1.05rem; font-weight:700; padding:7px 14px; border-radius:999px; }
+      .rx-pill b { font-size:.85rem; font-weight:700; background:rgba(255,255,255,.75); padding:1px 9px; border-radius:999px; }
+      .rx-sub { font-size:.82rem; color:var(--muted, #777); }
+      .rx-love .rx-pill { background:#fde8e8; color:#a4161a; }
+      .rx-like .rx-pill { background:#e6f0fb; color:#1d4e89; }
+      .rx-pass .rx-pill { background:#efefed; color:#4a4a46; }
+      .rx-group + .rx-group { border-top:1px solid var(--border); padding-top:18px; }
       .rx-group { margin-top:22px; }
       .rx-group:first-of-type { margin-top:0; }
       .rx-group .rv-grid { margin-top:10px; }
@@ -1478,9 +1574,10 @@ const telDigits = (p?: string | null) => String(p || "").replace(/[^\d+]/g, "");
               );
             }
 
-            const loves = byDecision(session.reactions, "love");
-            const maybes = byDecision(session.reactions, "maybe");
-            const passes = byDecision(session.reactions, "pass");
+            const rid = (r) => String(r.listing_id || r.mls_number || "");
+            const loves = activeFirst(byDecision(session.reactions, "love"), rid);
+            const maybes = activeFirst(byDecision(session.reactions, "maybe"), rid);
+            const passes = activeFirst(byDecision(session.reactions, "pass"), rid);
             const city = session.city || "nanaimo";
           const cleanSlug = (value) => {
   const slug = String(value || "").trim();
@@ -1830,8 +1927,8 @@ const pageSlug =
                           const seen = viewedMap.get(a.id);
                           const href = (recentViewed.find((v) => v.id === a.id)?.href) || (seen?.path ? (seen.path.includes("/listing/") ? seen.path.slice(0, seen.path.indexOf("/listing/")) + "/listing/" + encodeURIComponent(a.id) : seen.path + "?listing_id=" + encodeURIComponent(a.id)) : `/${city}/${pageSlug}?listing_id=${encodeURIComponent(a.id)}`);
                           return (
-                            <a class="rv-card" data-rv-id={a.id} href={href} target="_blank">
-                              <div class="rv-img"><img alt="" loading="lazy" /></div>
+                            <a class={`rv-card${isOff(a.id) ? " rv-off" : ""}`} data-rv-id={a.id} data-img={isOff(a.id) ? offImg(a.id) : undefined} href={href} target="_blank">
+                              <div class="rv-img"><img alt="" loading="lazy" /><span class={`rv-badge rv-badge--${offKind(a.id)}`}>{offLabel(a.id)}</span></div>
                               <div class="rv-body">
                                 <div class="rv-price">{price > 0 ? formatMoney(price) : (seen?.price || "")}</div>
                                 <div class="rv-addr">{info.address || seen?.address || `Listing ${a.id}`}</div>
@@ -1852,8 +1949,8 @@ const pageSlug =
                         {/* viewed-cards-v1: photo cards, filled from /api/listing-detail */}
                         <div class="rv-grid">
                           {recentViewed.map((v) => (
-                            <a class="rv-card" data-rv-id={v.id} href={v.href || `/${city}/${pageSlug}?listing_id=${encodeURIComponent(v.id)}`} target="_blank">
-                              <div class="rv-img"><img alt="" loading="lazy" /></div>
+                            <a class={`rv-card${isOff(v.id) ? " rv-off" : ""}`} data-rv-id={v.id} data-img={isOff(v.id) ? offImg(v.id) : undefined} href={v.href || `/${city}/${pageSlug}?listing_id=${encodeURIComponent(v.id)}`} target="_blank">
+                              <div class="rv-img"><img alt="" loading="lazy" /><span class={`rv-badge rv-badge--${offKind(v.id)}`}>{offLabel(v.id)}</span></div>
                               <div class="rv-body">
                                 <div class="rv-price">{v.price || ""}</div>
                                 <div class="rv-addr">{v.address || `Listing ${v.id}`}</div>
@@ -1895,9 +1992,9 @@ const pageSlug =
   </div>
 
   {/* reaction-cards-v1 */}
-  {[["Loved", loves], ["Liked", maybes], ["Passed", passes]].map(([label, list]) => (
-    <div class="rx-group">
-      <div class="listing-col-head">{label} ({list.length})</div>
+  {[["love", "❤️", "Loved", "Homes they'd seriously consider", loves], ["like", "👍", "Liked", "Maybe — worth a second look", maybes], ["pass", "👎", "Passed", "Not for them — what to avoid", passes]].map(([kind, icon, label, sub, list]) => (
+    <div class={`rx-group rx-${kind}`}>
+      <div class="rx-head"><span class="rx-pill">{icon} {label} <b>{list.length}</b></span><span class="rx-sub">{sub}</span></div>
       {list.length ? (
         <div class="rv-grid">
           {list.slice(0, 200).map((r, i) => {
@@ -1905,8 +2002,8 @@ const pageSlug =
             const rSlug = r.slug || pageSlug;
             const href = `/${r.city || city}${rSlug && rSlug !== "homepage" ? "/" + rSlug : ""}?listing_id=${encodeURIComponent(lid || r.address || "")}`;
             return (
-              <a class={`rv-card${i >= 8 ? " rx-more" : ""}`} data-rv-id={lid || undefined} href={href} target="_blank">
-                <div class="rv-img"><img alt="" loading="lazy" /></div>
+              <a class={`rv-card${i >= 8 ? " rx-more" : ""}${isOff(lid) ? " rv-off" : ""}`} data-rv-id={lid || undefined} data-img={isOff(lid) ? (offImg(lid) || imageByAddress.get(String(r.address || "").trim().toLowerCase()) || undefined) : undefined} href={href} target="_blank">
+                <div class="rv-img"><img alt="" loading="lazy" /><span class={`rv-badge rv-badge--${offKind(lid)}`}>{offLabel(lid)}</span></div>
                 <div class="rv-body">
                   <div class="rv-price">{r.price}</div>
                   <div class="rv-addr">{r.address}</div>
@@ -2536,10 +2633,13 @@ document.getElementById("save-note-btn")?.addEventListener("click", async () => 
   const money=(n)=>n?("$"+Number(n).toLocaleString()):"";
   function fill(card){
     const id=card.getAttribute("data-rv-id");
-    fetch("/api/listing-detail?id="+encodeURIComponent(id)).then(r=>r.ok?r.json():null).then(function(j){
-      if(!j) return;
-      const l=j.listing||{}; const im=(j.images||[])[0]; const url=im&&(typeof im==="string"?im:(im.url||im.mediumRes||im.highRes));
+    const pre=card.getAttribute("data-img"), pimg=card.querySelector(".rv-img img");
+    if(pre&&pimg&&!pimg.getAttribute("src")){ pimg.onload=function(){pimg.classList.add("on")}; pimg.src=pre; }
+    fetch("/api/listing-detail?id="+encodeURIComponent(id)).then(r=>r.ok?r.json():null).catch(function(){return null}).then(function(j){
+      const l=(j&&j.listing)||{}; const im=((j&&j.images)||[])[0]; const url=im&&(typeof im==="string"?im:(im.url||im.mediumRes||im.highRes));
       const img=card.querySelector(".rv-img img");
+      const stored=card.getAttribute("data-img");
+      if(!url&&stored){ img.onload=function(){img.classList.add("on")}; img.src=stored; }
       if(url){ img.onload=function(){img.classList.add("on")}; img.src=url.replace(/(\?.*)?$/,"?class=medium"); }
       if(l.price) card.querySelector(".rv-price").textContent=money(l.price);
       if(l.address) card.querySelector(".rv-addr").textContent=l.address;
@@ -2548,7 +2648,7 @@ document.getElementById("save-note-btn")?.addEventListener("click", async () => 
     }).catch(function(){});
   }
   /* card-modal-v1: open listing cards in a preview over the report instead of a new tab */
-  const st=document.createElement("style"); st.textContent=`.rv-ov { position:fixed; inset:0; z-index:9999; background:rgba(17,17,16,.55); display:flex; align-items:center; justify-content:center; padding:24px; } .rv-ov-box { width:min(1180px,100%); height:min(92vh,1000px); background:#fff; border-radius:14px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 20px 60px rgba(0,0,0,.3); } .rv-ov-bar { display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:8px 10px; border-bottom:1px solid var(--border); } .rv-ov-tab { font-size:.8rem; font-weight:600; color:inherit; text-decoration:none; } .rv-ov-x { border:0; background:#f3f3f1; width:32px; height:32px; border-radius:50%; font-size:20px; line-height:1; cursor:pointer; } .rv-ov iframe { flex:1; width:100%; border:0; }`; document.head.appendChild(st);
+  const st=document.createElement("style"); st.textContent=`.rv-ov { position:fixed; inset:0; z-index:9999; background:rgba(17,17,16,.55); display:flex; align-items:center; justify-content:center; padding:24px; } .rv-ov-box { width:min(1180px,100%); height:min(92vh,1000px); background:#fff; border-radius:14px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 20px 60px rgba(0,0,0,.3); } .rv-ov-bar { display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:8px 10px; border-bottom:1px solid var(--border); } .rv-ov-tab { font-size:.8rem; font-weight:600; color:inherit; text-decoration:none; } .rv-ov-x { border:0; background:#f3f3f1; width:32px; height:32px; border-radius:50%; font-size:20px; line-height:1; cursor:pointer; } .rv-ov iframe { flex:1; width:100%; border:0; } .om-body { flex:1; overflow:auto; background:#f6f6f4; } .om-load { padding:40px; text-align:center; color:#777; } .om-photos { display:flex; gap:6px; overflow-x:auto; padding:10px; background:#fff; scroll-snap-type:x mandatory; } .om-photos img { height:300px; width:auto; border-radius:8px; flex:none; scroll-snap-align:start; filter:grayscale(.35); } .om-main { padding:22px 28px 32px; max-width:980px; } .om-head { display:flex; justify-content:space-between; gap:20px; align-items:flex-start; } .om-head h2 { margin:8px 0 2px; font-size:1.7rem; } .om-loc { margin:0; color:#666; text-transform:capitalize; } .om-price { font-size:1.6rem; font-weight:800; white-space:nowrap; } .om-badge { display:inline-block; background:rgba(17,17,16,.8); color:#fff; font-size:.75rem; font-weight:700; padding:4px 10px; border-radius:999px; } .om-badge.rv-badge--sold { background:#a4161a; } .om-badge.rv-badge--pending { background:#b45309; } .om-specs { margin:12px 0 0; font-weight:600; } .om-facts { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:10px; margin:18px 0; } .om-facts div { background:#fff; border:1px solid #e6e5e1; border-radius:10px; padding:10px 12px; } .om-facts span { display:block; font-size:.75rem; color:#777; } .om-facts b { font-size:.95rem; } .om-main h3 { margin:20px 0 6px; } .om-desc { line-height:1.6; margin:0; } .om-court { margin-top:16px; font-size:.8rem; color:#777; }`; document.head.appendChild(st);
   let ov=null;
   function closeOv(){ if(!ov) return; ov.remove(); ov=null; document.documentElement.style.overflow=""; }
   function openOv(url){
@@ -2570,6 +2670,32 @@ document.getElementById("save-note-btn")?.addEventListener("click", async () => 
     document.documentElement.style.overflow="hidden";
   }
   document.addEventListener("keydown",function(e){ if(e.key==="Escape") closeOv(); });
+  /* offmarket-preview-v1: sold / pending / expired homes open a details view from stored data (the listing page only shows active homes) */
+  function esc(v){ return String(v==null?"":v).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]}); }
+  function fdate(v){ if(!v) return ""; const d=new Date(String(v).slice(0,10)+"T12:00:00"); return isNaN(d)?"":d.toLocaleDateString("en-CA",{month:"short",day:"numeric",year:"numeric"}); }
+  function openOff(card,id){
+    closeOv();
+    ov=document.createElement("div"); ov.className="rv-ov";
+    const badge=(card.querySelector(".rv-badge")||{}).textContent||"Off market";
+    const act=(card.querySelector(".rv-act")||{}).textContent||"";
+    ov.innerHTML='<div class="rv-ov-box"><div class="rv-ov-bar"><button type="button" class="rv-ov-x" aria-label="Close">×</button></div><div class="om-body"><p class="om-load">Loading…</p></div></div>';
+    ov.addEventListener("click",function(e){ if(e.target===ov||e.target.closest(".rv-ov-x")) closeOv(); });
+    document.body.appendChild(ov); document.documentElement.style.overflow="hidden";
+    const body=ov.querySelector(".om-body");
+    fetch("/admin/api/session-offmarket?mls="+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){
+      if(!d||d.error){ body.innerHTML='<p class="om-load">'+esc((d&&d.error)||"No details on file for this home.")+'</p>'; return; }
+      const money=function(n){return n?"$"+Number(n).toLocaleString():""};
+      const specs=[d.beds?d.beds+" bd":"",d.baths?d.baths+" ba":"",d.sqft?Number(d.sqft).toLocaleString()+" sqft":"",d.lot?(d.lot>=43560?(d.lot/43560).toFixed(2)+" acres":Number(d.lot).toLocaleString()+" sqft lot"):"",d.year?"Built "+d.year:"",d.type||""].filter(Boolean).join(" · ");
+      const facts=[["Status",badge],["List price",money(d.listPrice)],d.originalPrice&&d.originalPrice!==d.listPrice?["Original price",money(d.originalPrice)]:null,d.soldPrice?["Sold price",money(d.soldPrice)]:null,["Listed",fdate(d.listDate)],[d.soldPrice?"Sold":"Off market",fdate(d.offDate)],["MLS®",d.mls],act?["Their activity",act]:null].filter(function(x){return x&&x[1]});
+      body.innerHTML=
+        '<div class="om-photos">'+(d.images||[]).map(function(u){return '<img src="'+esc(u)+'" alt="" loading="lazy">'}).join("")+'</div>'+
+        '<div class="om-main"><div class="om-head"><div><span class="om-badge '+(card.querySelector(".rv-badge")||{className:""}).className.replace("rv-badge","")+'">'+esc(badge)+'</span><h2>'+esc(d.address||"")+'</h2><p class="om-loc">'+esc([d.area,d.city].filter(Boolean).join(", "))+'</p></div><div class="om-price">'+esc(money(d.soldPrice||d.listPrice))+'</div></div>'+
+        (specs?'<p class="om-specs">'+esc(specs)+'</p>':'')+
+        '<div class="om-facts">'+facts.map(function(f){return '<div><span>'+esc(f[0])+'</span><b>'+esc(f[1])+'</b></div>'}).join("")+'</div>'+
+        (d.description?'<h3>About this property</h3><p class="om-desc">'+esc(d.description)+'</p>':'')+
+        (d.brokerage?'<p class="om-court">Listing courtesy of '+esc(d.brokerage)+'</p>':'')+'</div>';
+    }).catch(function(){ body.innerHTML='<p class="om-load">Couldn\'t load this home.</p>'; });
+  }
   document.addEventListener("click",function(e){
     const card=e.target.closest&&e.target.closest(".rv-card");
     if(!card||e.ctrlKey||e.metaKey||e.shiftKey||e.button!==0) return;
@@ -2577,6 +2703,7 @@ document.getElementById("save-note-btn")?.addEventListener("click", async () => 
     const href=card.getAttribute("href")||"";
     const seg=(href.split("/")[1]||"").split("?")[0];
     e.preventDefault();
+    if(card.classList.contains("rv-off")&&id){ openOff(card,id); return; }
     openOv(id&&seg?("/"+seg+"/listing/"+encodeURIComponent(id)):href);
   });
   const io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){io.unobserve(e.target);fill(e.target);}})},{rootMargin:"400px"});
