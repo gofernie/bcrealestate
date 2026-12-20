@@ -1,5 +1,7 @@
 (() => {
   if (window.__intentActivityInit) return;
+  /* admin-frame-v1: listing opened in the admin lead report's preview — don't record the agent's own clicks */
+  try { if (window.top !== window && window.top.location.pathname.indexOf("/admin") === 0) return; } catch {}
   window.__intentActivityInit = true;
 
   const ENDPOINT = "/api/intent-event";
