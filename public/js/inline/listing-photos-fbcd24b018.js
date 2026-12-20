@@ -74,6 +74,10 @@
     return b;
   }
   /* wrap: element holding the img; id: listing id; localImages: photos already on the page */
+  var lastWrap = null;
+  var offscreen = "IntersectionObserver" in window ? new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (!e.isIntersecting && e.target.__lpReset) e.target.__lpReset(); });
+  }) : null;
   function attach(wrap, img, id, localImages) {
     var prev = btn("\u2039", "Previous photo", "lp-prev");
     var next = btn("\u203A", "Next photo", "lp-next");
@@ -151,7 +155,19 @@
       preload(after);
       if (after !== photos[0]) trim(after);
     }
+    /* photo-reset-v1: once they've moved on, the card goes back to its first photo so they can recognise it again */
+    function reset() {
+      if (i === 0) return;
+      seq++; i = 0;
+      img.removeAttribute("srcset"); img.removeAttribute("sizes");
+      img.__pbz = null; img.src = photos[0];
+      wrap.classList.remove("lp-moved");
+      show();
+    }
+    wrap.__lpReset = reset;
     function go(d) {
+      if (lastWrap && lastWrap !== wrap && lastWrap.__lpReset) lastWrap.__lpReset();
+      lastWrap = wrap;
       ensure();
       if (photos.length > 1) { step(d); return; }
       ready.then(function () { if (photos.length > 1) step(d); });
@@ -197,8 +213,10 @@
     var local = []; try { local = JSON.parse(el.dataset.images || "[]"); } catch (e) {}
     var ensure = attach(wrap, img, id, local);
     var t = null;
-    el.addEventListener("mouseenter", function () { t = setTimeout(ensure, 250); });
-    el.addEventListener("mouseleave", function () { clearTimeout(t); });
+    var leave = null;
+    el.addEventListener("mouseenter", function () { clearTimeout(leave); t = setTimeout(ensure, 250); });
+    el.addEventListener("mouseleave", function () { clearTimeout(t); leave = setTimeout(function () { if (wrap.__lpReset) wrap.__lpReset(); }, 2500); });
+    if (offscreen) offscreen.observe(wrap);
   }
   var css = document.createElement("style");
   css.textContent =
