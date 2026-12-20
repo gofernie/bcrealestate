@@ -39,8 +39,11 @@ const DEMO_FEEDBACK_WIDGET = `
 @keyframes lfb-swap{0%,100%{background-color:#16a34a}12%{background-color:#0d9488}25%{background-color:#2563eb}37%{background-color:#4f46e5}50%{background-color:#9333ea}62%{background-color:#db2777}75%{background-color:#dc2626}87%{background-color:#ea580c}}
 @keyframes lfb-dot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(1.35)}}
 @keyframes lfb-glowg{0%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,.6)}70%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 16px rgba(22,163,74,0)}100%{box-shadow:0 4px 16px rgba(22,163,74,.45),0 0 0 0 rgba(22,163,74,0)}}
-#lfb-tip{position:fixed;left:16px;bottom:66px;z-index:2147483000;background:#fff;color:#1a1a1a;border-radius:10px;padding:9px 12px;font:600 13px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.18);max-width:240px;display:none;cursor:pointer}
-#lfb-tip:after{content:"";position:absolute;left:22px;bottom:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#fff}
+#lfb-tip{position:fixed;left:16px;bottom:72px;z-index:2147483000;background:#f3f2ef;color:#1a1a1a;border-radius:8px;padding:16px 18px 16px 40px;font:400 15px/1.4 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.12);width:min(300px,calc(100vw - 32px));display:none;cursor:pointer}
+#lfb-tip b{font-weight:700}
+#lfb-tip .lfb-tipdot{position:absolute;left:16px;top:21px;width:12px;height:12px;border-radius:50%;background:#ffd9d1}
+#lfb-tip.is-live .lfb-tipdot{background:#3ee07a;box-shadow:0 0 0 3px rgba(62,224,122,.25)}
+#lfb-tipx{position:absolute;right:-6px;top:-44px;width:36px;height:36px;border-radius:50%;border:1px solid #e4e2dd;background:#fff;color:#333;font:400 20px/1 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.12);cursor:pointer}
 #lfb-tip.on{display:block;animation:lfb-tipin .25s ease-out}
 @keyframes lfb-tipin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){#lfb-btn.lfb-hop,#lfb-btn.live,#lfb-btn.live .lfb-dot{animation:none}}
@@ -80,7 +83,7 @@ const DEMO_FEEDBACK_WIDGET = `
 @media print{#lfb-btn,#lfb-panel,#lfc-panel{display:none!important}}
 </style>
 <button id="lfb-btn" type="button" aria-expanded="false" aria-controls="lfb-panel"><span class="lfb-dot"></span><span class="lfb-t">Feedback</span><span class="lfb-n"></span></button>
-<div id="lfb-tip" role="status">🟢 Chris is online now. Got a question? Chat live.</div>
+<div id="lfb-tip" role="status"><button id="lfb-tipx" type="button" aria-label="Dismiss">×</button><span class="lfb-tipdot"></span><span class="lfb-tiptx"><b>Got a question?</b> Chat with Chris.</span></div>
 <div id="lfc-panel" role="dialog" aria-label="Chat with Chris"><div id="lfc-head"><div><b>Chat with Chris</b><span id="lfc-sub">Online now</span></div><button id="lfc-x" type="button">Close</button></div><div id="lfc-msgs"></div><form id="lfc-form"><textarea id="lfc-in" maxlength="2000" placeholder="Type a message…"></textarea><button id="lfc-go" type="submit">Send</button></form></div>
 <div id="lfb-panel" role="dialog" aria-label="Send feedback">
   <h3>Questions or feedback?</h3>
@@ -146,13 +149,14 @@ var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random(
     var tip=document.getElementById("lfb-tip");
     if(live&&!wasLive){b.classList.remove("lfb-hop");void b.offsetWidth;b.classList.add("lfb-hop");
       var tipSeen=false;try{tipSeen=sessionStorage.getItem("lfb_tip_seen")==="1";}catch(_){} /* chat-tip-once-v1: once per visit, 5s, never over the content again */
-      if(tip&&!tipSeen&&!cp.classList.contains("open")){try{sessionStorage.setItem("lfb_tip_seen","1");}catch(_){}tip.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tip.classList.remove("on");},5000);}}
-    if(!live&&tip)tip.classList.remove("on");
+      if(tip&&!tipSeen&&!PUB&&!cp.classList.contains("open")){try{sessionStorage.setItem("lfb_tip_seen","1");}catch(_){}tip.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tip.classList.remove("on");},5000);}}
+    if(!live&&!PUB&&tip)tip.classList.remove("on");
     wasLive=live;
     document.body.classList.toggle("lfc-live",live); // demo sites: the separate Feedback button steps aside while live chat is on
     b.classList.toggle("live",live);b.querySelector(".lfb-t").textContent=live?"Chat with "+who:(PUB?"Ask a question":"Feedback");
     var hb=document.querySelector("#lfc-head b");if(hb)hb.textContent=bot?"Ask a question":"Chat with "+who;
-    if(tip)tip.textContent="🟢 "+(who==="us"?"We're":who+" is")+" online now. Got a question? Chat live.";
+    /* soft-tip-v1: Article-style soft prompt; says live when the agent is online */
+    if(tip){var ttx=tip.querySelector(".lfb-tiptx");if(ttx)ttx.innerHTML=live?"<b>"+(who==="us"?"We're":who+" is")+" online now.</b> Got a question? Chat live.":"<b>Got a question?</b> "+(who==="us"?"Send us a message.":"Ask "+who+".");tip.classList.toggle("is-live",live);}
     window.__lfc.live=live||PUB;
     if(!live&&!PUB&&cp.classList.contains("open")){cp.classList.remove("open");b.setAttribute("aria-expanded","false");}
   }
@@ -187,7 +191,29 @@ var vid="";try{vid=localStorage.getItem("lfc_vid")||"";if(!vid){vid=Math.random(
         setTimeout(function(){if(!cp.classList.contains("open"))window.__lfc.toggle();box.scrollTop=keep;},150);}});mo.observe(sh,{attributes:true,attributeFilter:["class"]});}
     }).catch(go);
   });
-  var tipEl=document.getElementById("lfb-tip");if(tipEl)tipEl.onclick=function(){tipEl.classList.remove("on");if(!cp.classList.contains("open"))window.__lfc.toggle();};
+  var tipEl=document.getElementById("lfb-tip");if(tipEl)tipEl.onclick=function(e){tipEl.classList.remove("on");if(e.target&&e.target.id==="lfb-tipx"){try{sessionStorage.setItem("lfb_tip_seen","1");}catch(_){}return;}if(!cp.classList.contains("open"))window.__lfc.toggle();};
+  /* soft-tip-v2: public sites show the soft prompt once per visit, when it fits what the buyer is doing:
+     - they spent 20s+ on a home and closed it  -> "Questions about <address>?"
+     - they've opened 3 homes                    -> "Narrowing it down?"
+     - 30s on a single listing page              -> "Questions about this home?"
+     - 45s browsing and scrolled halfway down    -> "Got a question?" */
+  if(PUB&&tipEl)(function(){
+    var who1=function(){return who==="us"?"us":who;};
+    function show(html){var s1=false;try{s1=sessionStorage.getItem("lfb_tip_seen")==="1";}catch(_){}if(s1||cp.classList.contains("open")||tipEl.classList.contains("on"))return;
+      try{sessionStorage.setItem("lfb_tip_seen","1");}catch(_){}var tx=tipEl.querySelector(".lfb-tiptx");if(tx)tx.innerHTML=html;tipEl.classList.toggle("is-live",live);
+      tipEl.classList.add("on");clearTimeout(tipT);tipT=setTimeout(function(){tipEl.classList.remove("on");},15000);}
+    var ask=function(){return live?" Chat with "+who1()+" now.":" Ask "+(who1()==="us"?"us":who1())+".";};
+    var esc=function(t){return String(t||"").replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});};
+    var sh=document.getElementById("preview-sheet"),openedAt=0,opens=0,addr="";
+    if(sh)new MutationObserver(function(){var open=sh.classList.contains("open")||sh.getAttribute("aria-hidden")==="false";
+      if(open&&!openedAt){openedAt=Date.now();opens++;}
+      else if(open){var a=(document.getElementById("sheet-address")||{}).textContent;if(a)addr=a.trim();}
+      else if(!open&&openedAt){var secs=(Date.now()-openedAt)/1000;openedAt=0;
+        setTimeout(function(){if(secs>=20&&addr)show("<b>Questions about "+esc(addr)+"?</b>"+ask());else if(opens>=3)show("<b>Narrowing it down?</b> "+(who1()==="us"?"We":who1())+" can send you homes like these.");},900);}
+    }).observe(sh,{attributes:true,attributeFilter:["class","aria-hidden"]});
+    if(location.pathname.indexOf("/listing/")>=0)setTimeout(function(){var h=document.querySelector("h1");show("<b>Questions about "+esc(h?h.textContent.trim():"this home")+"?</b>"+ask());},30000);
+    else setTimeout(function(){var d=document.documentElement;if((window.scrollY+innerHeight)/Math.max(1,d.scrollHeight)>=.5&&!openedAt)show("<b>Got a question?</b>"+ask());},45000);
+  })();
   b.addEventListener("click",function(){if(tipEl)tipEl.classList.remove("on");});
   document.getElementById("lfc-form").onsubmit=function(e){e.preventDefault();var t=inp.value.trim();if(!t)return;inp.value="";msgs.push({id:1e15,sender:"agent",body:t});typing=PUB&&!live;paint();box.scrollTop=box.scrollHeight;
     fetch("/api/demo-chat",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({v:vid,message:t,page:lfcPage()})}).then(function(r){return r.json();}).then(function(j){typing=false;if(j.thumbs)for(var tk in j.thumbs)thumbs[tk]=j.thumbs[tk];if(j.messages){msgs=j.messages;paint();box.scrollTop=box.scrollHeight;}}).catch(function(){typing=false;paint();});};
