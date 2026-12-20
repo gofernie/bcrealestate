@@ -98,6 +98,17 @@ function stripRootCity(body: string, city: string, host: string, cities: string[
 
 const mainHandler = defineMiddleware(async (context, next) => {
   const { pathname, search } = context.url;
+  // slug-normalize-v1: /campbell%20river/... or /Campbell-River/... 301 to /campbell-river/...
+  {
+    const segs = pathname.split("/");
+    const first = segs[1] || "";
+    if (first && !first.startsWith("_") && /%20|\+|[A-Z]/.test(first) && !/\.[a-z0-9]{2,5}$/i.test(pathname)) {
+      let clean = first;
+      try { clean = decodeURIComponent(first.replace(/\+/g, " ")); } catch {}
+      segs[1] = clean.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      if (segs[1] && segs[1] !== first) return new Response(null, { status: 301, headers: { Location: segs.join("/") + search } });
+    }
+  }
   // streetindex-host-v1: streetindex.io serves /streetindex pages (same MarketTicker as bc.realestate)
   {
     const reqHost = context.url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();

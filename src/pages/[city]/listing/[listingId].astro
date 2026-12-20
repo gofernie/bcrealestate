@@ -57,8 +57,16 @@ if (!listing && listingId) {
 
 // expired-listing-redirect-v1: off-market or unknown listings 301 to a live page instead of a dead end
 const slugifyArea = (v: unknown) => String(v || "").trim().toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+// gone-410-v1: off-market/unknown listings return 410 Gone (noindex) with a link, instead of mass 301s to /homes
+const goneEsc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c]);
+const goneResponse = (href: string, addr = "") => {
+  const cityName = city.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+  const what = addr ? goneEsc(addr) : "This listing";
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, follow"><title>${what} is no longer for sale | bc.realestate</title><style>body{font-family:system-ui,sans-serif;max-width:560px;margin:15vh auto;padding:0 20px;color:#222;line-height:1.5}a.btn{display:inline-block;margin-top:16px;padding:12px 20px;background:#1f4d3a;color:#fff;border-radius:8px;text-decoration:none}</style></head><body><h1>${what} is no longer for sale</h1><p>It has sold or come off the market.</p><a class="btn" href="${href}">See ${goneEsc(cityName)} homes for sale</a></body></html>`;
+  return new Response(html, { status: 410, headers: { "Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex, follow", "Cache-Control": "public, max-age=0, must-revalidate" } });
+};
 if (!listing) {
-  return Astro.redirect(`/${city}/homes`, 301);
+  return goneResponse(`/${city}/homes`);
 }
 const listingStatusCode = String(listing.status || "").toUpperCase();
 if (listingStatusCode !== "A" && listingStatusCode !== "I") {
@@ -75,7 +83,7 @@ if (listingStatusCode !== "A" && listingStatusCode !== "I") {
     if (typeof v === "string" && !v.trim().startsWith("{")) return v.trim();
     try { const o = typeof v === "string" ? JSON.parse(v) : v; return [o.streetNumber, o.streetName || o.streetAddress, o.streetSuffix].filter(Boolean).join(" ").trim(); } catch { return ""; }
   })();
-  return Astro.redirect(goneAddress ? `${target}?gone=${encodeURIComponent(goneAddress)}` : target, 301);
+  return goneResponse(target, goneAddress); // gone-410-v1
 }
 
 const titleCase = (value: string) =>
