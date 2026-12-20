@@ -35,7 +35,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const areaName = String(area.area_name || area.area_slug);
   const shared = [area.intro_copy, area.neighbourhood_copy, area.seo_long].filter(Boolean).join("\n\n");
   const voice = isPortal
-    ? "Write in a neutral, factual third-person voice for a real estate data portal. No first person, no opinions presented as the writer's own; turn the answers into plain statements of fact."
+    ? "Write in the voice of Chris Crump, a REALTOR with 15 years selling on Vancouver Island and in the Kootenays, who writes these area pages himself. Use first person where it comes from the answers (\"buyers I work with often...\", \"I'd check...\"), keep his plain, direct way of talking, and keep honest downsides as he said them. Stay about the area, not about Chris. No marketing phrases, no filler like \"nestled\", \"vibrant\" or \"something for everyone\", and nothing that isn't in the answers or the shared notes." // first-person-portal-v1
     : `Write in the voice of the local REALTOR who runs ${site.site_name || site.domain}. First person is fine where it comes from the answers ("buyers I work with often…"), but keep it about the area, not the agent, and don't overdo it.`;
   const prompt = [
     `Write the copy for an area page about ${areaName}, a neighbourhood in ${cityName}, British Columbia, on ${site.domain}.`,
