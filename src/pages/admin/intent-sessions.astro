@@ -473,24 +473,28 @@ function getWhatWeLearned(reactions) {
 }
 
 function getConversationStarters(reactions, areas) {
+  /* starters-v2: built from what this buyer actually did, written to send as-is */
   const starters = [];
   const loves = byDecision(reactions, "love");
+  const passes = byDecision(reactions, "pass");
   const tags = getTopTags(reactions);
+  const pretty = (t) => String(t || "").split("_").join(" ").split("-").join(" ").split(" ").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
   const topArea = areas.strong[0];
-  const topTag = tags[0]?.[0];
-  const loveAvg = avgPrice(loves);
+  const prices = loves.map((r) => parsePrice(r.price)).filter((n) => n > 0).sort((a, b) => a - b);
+  const short = (n) => n >= 1000000 ? "$" + String(Math.round(n / 10000) / 100) + "M" : "$" + Math.round(n / 1000) + "K";
 
-  if (topArea && topTag) {
-    starters.push(`You seemed to love homes with ${topTag.replace("_", " ")} in ${topArea}. Are ${topTag.replace("_", " ")}s the top priority for you?`);
+  if (topArea) starters.push("I noticed you keep coming back to homes in " + pretty(topArea) + ". Is that where you\u2019d most like to be, or are you open to nearby areas too?");
+  if (prices.length >= 3) {
+    const lo = prices[Math.floor(prices.length * 0.2)], hi = prices[Math.floor(prices.length * 0.8)];
+    if (lo && hi && hi > lo) starters.push("Most of the homes you\u2019ve loved are between " + short(lo) + " and " + short(hi) + ". Is that the range you\u2019re comfortable with?");
   }
-  starters.push(`You passed on a few homes due to price. What's your ideal price range to stay comfortable?`);
-  if (tags.some(([t]) => t === "modern" || t === "updated")) {
-    starters.push(`You prefer move-in ready homes. How important is a renovated kitchen or bathrooms?`);
-  } else {
-    starters.push(`What would make you fall in love with the next home you see?`);
-  }
-
-  return starters.slice(0, 3);
+  const offLoved = loves.filter((r) => isOff(String(r.listing_id || r.mls_number || ""))).length;
+  if (offLoved >= 2) starters.push("A few of the homes you loved have since sold or gone pending. Want me to send you new ones like them the day they list?");
+  const topTag = tags[0] ? tags[0][0] : "";
+  if (topTag) starters.push(pretty(topTag) + " keeps showing up in the homes you like. Is that a must-have for you?");
+  if (passes.length >= 3) starters.push("You\u2019ve passed on a few homes. What\u2019s been missing from them so far?");
+  starters.push("What would make you fall in love with the next home you see?");
+  return starters.slice(0, 5);
 }
 
 function getNextMove(reactions) {
@@ -604,6 +608,24 @@ function activityLine(r) {
 }
 
 const activeSessionObj = sessions.find((s) => s.session_id === activeSessionId);
+/* person-link-v1: leads from cities with no site of their own have no site_id, so Email / Follow up had nowhere to go.
+   Use the main bc.realestate site (the same one the lead emails sign off from) and file those leads under it. */
+const { data: fbSiteRows } = await supabase.from("sites").select("id").eq("domain", "bc.realestate").not("agent_id", "is", null).limit(1);
+const fallbackSiteId = String(fbSiteRows?.[0]?.id || "");
+function starterEmailHref(session, text) {
+  const first = String(session.lead?.name || "").trim().split(" ")[0] || "";
+  const msg = (first ? "Hi " + first + ",\n\n" : "") + text;
+  const site = session.lead?.site_id || requestedSiteId || fallbackSiteId;
+  return "/admin/person?site_id=" + encodeURIComponent(site) + "&key=" + encodeURIComponent("e:" + String(session.lead.email).trim().toLowerCase()) + "&email=1&msg=" + encodeURIComponent(msg);
+}
+if (fallbackSiteId && activeSessionObj?.lead && !activeSessionObj.lead.site_id) {
+  const em = String(activeSessionObj.lead.email || "").trim();
+  try {
+    if (em) await supabase.from("intent_leads").update({ site_id: fallbackSiteId }).is("site_id", null).ilike("email", em);
+    else await supabase.from("intent_leads").update({ site_id: fallbackSiteId }).eq("id", activeSessionObj.lead.id);
+    activeSessionObj.lead.site_id = fallbackSiteId;
+  } catch {}
+}
 const reactedIds = new Set(
   (activeSessionObj?.reactions || []).map((r) => String(r.listing_id || r.mls_number || ""))
 );
@@ -1237,6 +1259,9 @@ const telDigits = (p?: string | null) => String(p || "").replace(/[^\d+]/g, "");
         padding-left: 28px;
       }
 
+      .starter-acts { display:flex; gap:6px; margin-top:8px; }
+      .starter-btn { border:1px solid var(--border); background:#fff; border-radius:999px; padding:3px 11px; font:inherit; font-size:.72rem; font-weight:600; color:var(--ink); cursor:pointer; text-decoration:none; }
+      .starter-btn:hover { background:var(--ink); color:#fff; }
       .starter::before {
         content: "\201C";
         position: absolute;
@@ -1657,7 +1682,7 @@ const pageSlug =
                  <div class="detail-topbar-actions">
                     {session.lead?.phone && <a class="btn" href={`sms:${telDigits(session.lead.phone)}`}>Text</a>}
                     {session.lead?.phone && <a class="btn" href={`tel:${telDigits(session.lead.phone)}`}>Call</a>}
-                    {session.lead?.email && <a class="btn btn-primary" href={`/admin/person?site_id=${encodeURIComponent((session as any).site_id || requestedSiteId)}&key=${encodeURIComponent("e:" + String(session.lead.email).trim().toLowerCase())}&email=1`}>Email</a>}
+                    {session.lead?.email && <a class="btn btn-primary" href={`/admin/person?site_id=${encodeURIComponent(session.lead?.site_id || (session as any).site_id || requestedSiteId || fallbackSiteId)}&key=${encodeURIComponent("e:" + String(session.lead.email).trim().toLowerCase())}&email=1`}>Email</a>}
                     {!session.lead?.email && !session.lead?.phone && (
                       <span style="font-size:0.8rem;color:var(--muted);">No contact info captured yet</span>
                     )}
@@ -1706,7 +1731,7 @@ const pageSlug =
                     <div class="next-step-text">{getNextMove(session.reactions)}</div>
                   </div>
                   {(session.lead?.email || session.lead?.phone) && (
-                    <a class="btn btn-primary" href={session.lead?.email ? `/admin/person?site_id=${encodeURIComponent((session as any).site_id || requestedSiteId)}&key=${encodeURIComponent("e:" + String(session.lead.email).trim().toLowerCase())}&email=1` : `sms:${telDigits(session.lead?.phone)}`}>Follow up</a>
+                    <a class="btn btn-primary" href={session.lead?.email ? `/admin/person?site_id=${encodeURIComponent(session.lead?.site_id || (session as any).site_id || requestedSiteId || fallbackSiteId)}&key=${encodeURIComponent("e:" + String(session.lead.email).trim().toLowerCase())}&email=1` : `sms:${telDigits(session.lead?.phone)}`}>Follow up</a>
                   )}
                 </div>
                 {/* Stats bar */}
@@ -2095,8 +2120,17 @@ const pageSlug =
                     <div class="sidebar-card">
                       <div class="sidebar-card-label">Conversation starters</div>
                       <p>Use these insights to start the right conversation.</p>
-                      {starters.map((s) => <div class="starter">{s}</div>)}
-                      <a class="btn" href="#" style="width:100%;justify-content:center;margin-top:8px;font-size:0.78rem;">View all talking points</a>
+                      {/* starters-v2: each one can be copied, texted or emailed */}
+                      {starters.map((st) => (
+                        <div class="starter">
+                          {st}
+                          <div class="starter-acts">
+                            <button type="button" class="starter-btn" data-copy={st}>Copy</button>
+                            {session.lead?.phone && <a class="starter-btn" href={`sms:${telDigits(session.lead.phone)}?&body=${encodeURIComponent(st)}`}>Text</a>}
+                            {session.lead?.email && <a class="starter-btn" href={starterEmailHref(session, st)}>Email</a>}
+                          </div>
+                        </div>
+                      ))}
                     </div>
 
                     {/* Top loved homes */}
@@ -2670,6 +2704,7 @@ document.getElementById("save-note-btn")?.addEventListener("click", async () => 
     document.documentElement.style.overflow="hidden";
   }
   document.addEventListener("keydown",function(e){ if(e.key==="Escape") closeOv(); });
+  document.addEventListener("click",function(e){ const b=e.target.closest&&e.target.closest("[data-copy]"); if(!b) return; const t=b.getAttribute("data-copy"); (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){ b.textContent="Copied \u2713"; setTimeout(function(){b.textContent="Copy"},1500); }).catch(function(){ window.prompt("Copy this:",t); }); });
   /* offmarket-preview-v1: sold / pending / expired homes open a details view from stored data (the listing page only shows active homes) */
   function esc(v){ return String(v==null?"":v).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]}); }
   function fdate(v){ if(!v) return ""; const d=new Date(String(v).slice(0,10)+"T12:00:00"); return isNaN(d)?"":d.toLocaleDateString("en-CA",{month:"short",day:"numeric",year:"numeric"}); }

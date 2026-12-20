@@ -3,7 +3,7 @@ import type { APIRoute } from "astro";
 import { sbAdmin, loadPeople } from "../../../lib/crm";
 import { getMarketPulse } from "../../../lib/marketPulse";
 import { siteBase, mapListing, listingUrl, fmtPrice } from "../../../lib/sessionHomes";
-import { RATES } from "../../../lib/rates";
+import { getRates } from "../../../lib/rates";
 import { unsubUrl, replyTo } from "../../../lib/unsub";
 import { closeDripSend } from "../../../lib/crm";
 export const prerender = false;
@@ -344,12 +344,12 @@ export const GET: APIRoute = async ({ url, locals, request }) => {
     }
 
     {
-      const R: any = RATES;
+      const R: any = await getRates(); /* live-rates-v1 */
       const verb = R.lastChange === "up" ? `raised its policy rate by ${R.changePoints} points to ${R.policyRate}%` : R.lastChange === "down" ? `cut its policy rate by ${R.changePoints} points to ${R.policyRate}%` : `held its policy rate at ${R.policyRate}%`;
       const varLine = R.lastChange === "up" ? "Variable-rate mortgages and lines of credit follow prime, so those payments go up." : R.lastChange === "down" ? "Variable-rate mortgages and lines of credit follow prime, so those payments come down." : "Variable-rate payments stay where they are for now.";
       ideas.push({ id: "rates", icon: "🏦", label: "Rates and financing", why: `Bank of Canada ${R.lastChange === "hold" ? "held" : R.lastChange === "up" ? "raised" : "cut"} on ${nice(R.announcedOn)}`,
         subject: R.lastChange === "hold" ? "Rates are on hold: what it means for you" : `Rates just went ${R.lastChange}: what it means for you`,
-        body: `${hi}\n\nA quick heads-up on rates. On ${nice(R.announcedOn)} the Bank of Canada ${verb}.${R.note ? ` ${R.note}` : ""}\n\nWhat it means for you:\n\u2022 ${varLine}\n\u2022 Fixed rates follow bond yields, not the Bank's rate, so they don't move in lockstep. It's worth checking current offers before you commit.\n\u2022 ${owner ? "If your mortgage renews in the next year, it's a good time to start comparing options." : "If you have a pre-approval, check when it expires. Most hold a rate for 90 to 120 days."}\n\nThe next decision is ${nice(R.nextDecision)}. If it helps, I can connect you with a mortgage broker for a quick, no-obligation rate check.` });
+        body: `${hi}\n\nA quick heads-up on rates. On ${nice(R.announcedOn)} the Bank of Canada ${verb}.${R.note ? ` ${R.note}` : ""}${R.prime ? ` The big banks' prime rate is now ${R.prime.toFixed(2)}%.` : ""}\n\nWhat it means for you:\n\u2022 ${varLine}\n\u2022 Fixed rates follow bond yields, not the Bank's rate, so they don't move in lockstep. It's worth checking current offers before you commit.\n\u2022 ${owner ? "If your mortgage renews in the next year, it's a good time to start comparing options." : "If you have a pre-approval, check when it expires. Most hold a rate for 90 to 120 days."}\n\nThe next decision is ${nice(R.nextDecision)}. If it helps, I can connect you with a mortgage broker for a quick, no-obligation rate check.` });
     }
 
     if (seller) {

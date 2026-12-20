@@ -165,6 +165,13 @@ const message = [
         (rows.length === 1 ? rows[0] : null);
       siteId = match?.id || null;
     }
+    /* person-link-v1: no site for this city — file the lead under the main bc.realestate site so it shows in Contacts */
+    if (!siteId) {
+      try {
+        const { data: fb } = await supabase.from("sites").select("id").eq("domain", "bc.realestate").not("agent_id", "is", null).limit(1);
+        siteId = fb?.[0]?.id || null;
+      } catch {}
+    }
     const effectiveSessionId = sessionId || crypto.randomUUID();
     const lead = {
       session_id: effectiveSessionId,
