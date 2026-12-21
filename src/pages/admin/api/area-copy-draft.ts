@@ -42,7 +42,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     voice,
     `FACTS: use only facts found in the person's answers and the background notes below. Do not add any fact, name, distance, price, statistic or claim that is not there. If something is unclear, leave it out. No numbers that go out of date (prices, counts).`,
     `ORIGINALITY: the background notes are published elsewhere. Do not reuse their sentences or phrasing; build the page around the person's answers, which are the original part.`,
-    `STYLE: plain, specific Canadian English, short sentences, no hype words (nestled, boasts, vibrant, gem, haven, paradise), no em dashes.`,
+    `STYLE: plain, specific Canadian English, short sentences, no hype words (nestled, boasts, vibrant, gem, haven, paradise), no em dashes. Inside the JSON strings never use double quotes; use single quotes if you need to quote something.`,
     `Return only JSON, no other text: {"intro_copy": "1-2 sentences for under the page heading", "neighbourhood_copy": "3 paragraphs separated by a blank line; paragraph 1 is a short overview", "seo_long": "2-3 more paragraphs separated by a blank line, including what to check before buying if the answers cover it", "meta_description": "about 150 characters", "seo_heading": "${areaName} Area Guide"}`,
     `THE PERSON'S ANSWERS:\n${QUESTIONS.filter(([k]) => answers[k]).map(([k, q]) => `- ${q}\n  ${answers[k]}`).join("\n")}`,
     shared ? `BACKGROUND NOTES (facts only, do not copy wording):\n${shared}` : "",
@@ -53,7 +53,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 2000, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 5000, messages: [{ role: "user", content: prompt }] }),
   }).catch(() => null);
   const o: any = r ? await r.json().catch(() => ({})) : {};
   if (r?.ok) await logAi({ user: me, site_id: site.id, kind: "copy-area", model: o.model, usage: o.usage });
@@ -61,7 +61,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const text = (o.content || []).map((c: any) => c.text || "").join("").trim();
   let draft: any = null;
   try { draft = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch { const m = text.match(/\{[\s\S]*\}/); try { draft = m ? JSON.parse(m[0]) : null; } catch {} }
-  if (!draft) return json({ error: "The draft came back in the wrong shape. Try again." }, 502);
+  if (!draft) return json({ error: `The draft came back in the wrong shape (${o.stop_reason || "unknown"}). Try again. Start: ${text.slice(0, 160)}` }, 502); // draft-shapefix-v1
   const all = [draft.intro_copy, draft.neighbourhood_copy, draft.seo_long].filter(Boolean).join("\n\n");
   return json({ draft, overlap: Math.round(copyOverlap(all, shared) * 100) });
 };
