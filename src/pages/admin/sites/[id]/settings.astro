@@ -1262,6 +1262,136 @@ const siteId = String(Astro.params.id || "");
                   })();
                 </script>
               </fieldset>
+
+              <fieldset class="banner-landmarks" style="border:0;padding:0;margin:26px 0 0;">{/* landmarks-v1 */}
+                <legend class="colour-label" style="margin-bottom:6px;">Landmarks</legend>
+                <p style="margin:0 0 10px;color:#6b7280;font-size:.85rem;">Add the places locals know: a building like The Bastion, or a mountain or ski hill. Describe it, add a photo if you have one, and it gets drawn into your banners in whichever style you pick. Nothing shows on your pages until you approve it.</p>
+                <div id="lmList" style="display:grid;gap:8px;margin-bottom:10px;"></div>
+                <button type="button" id="lmAdd" style="padding:8px 14px;border:1.5px solid #1f2937;border-radius:999px;background:#fff;font-weight:600;cursor:pointer;">+ Add a landmark</button>
+                <div id="lmEditor" hidden style="margin-top:12px;border:1.5px solid #e2e0da;border-radius:12px;padding:14px;background:#fff;">
+                  <div style="display:grid;gap:10px;">
+                    <label style="font-weight:600;font-size:.9rem;">Name<br /><input id="lmName" type="text" maxlength="80" placeholder="The Bastion" style="width:100%;max-width:420px;padding:7px 9px;border:1px solid #d1d5db;border-radius:8px;font-weight:400;" /></label>
+                    <div style="font-size:.9rem;"><strong>What is it?</strong><br />
+                      <label style="margin-right:14px;cursor:pointer;"><input type="radio" name="lmKindPick" value="structure" checked /> A building or structure</label>
+                      <label style="cursor:pointer;"><input type="radio" name="lmKindPick" value="ridge" /> A mountain or ski hill</label>
+                    </div>
+                    <label style="font-weight:600;font-size:.9rem;">Describe it<br /><textarea id="lmDesc" rows="3" maxlength="1000" placeholder="White wooden blockhouse, two storeys, the upper one wider, small cupola on top, red trim" style="width:100%;padding:7px 9px;border:1px solid #d1d5db;border-radius:8px;font-weight:400;"></textarea></label>
+                    <label style="font-weight:600;font-size:.9rem;">Photo <span style="font-weight:400;color:#6b7280;">(optional, a straight-on shot works best)</span><br /><input id="lmPhoto" type="file" accept="image/*" style="font-weight:400;" /></label>
+                    <div><button type="button" id="lmDraw" style="padding:8px 16px;border:0;border-radius:999px;background:#111;color:#fff;font-weight:600;cursor:pointer;">Draw it</button> <span id="lmStatus" style="margin-left:8px;color:#6b7280;font-size:.85rem;"></span></div>
+                    <div id="lmAfter" hidden style="display:grid;gap:10px;">
+                      <div id="lmPrev" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;"></div>
+                      <div style="display:flex;gap:22px;flex-wrap:wrap;font-size:.88rem;">
+                        <label>Position <input id="lmPos" type="range" min="0" max="100" value="35" /></label>
+                        <label>Size <input id="lmSize" type="range" min="50" max="160" value="100" /></label>
+                      </div>
+                      <div style="font-size:.9rem;"><strong>Show it on</strong><br />
+                        <label style="margin-right:14px;cursor:pointer;"><input type="radio" name="lmScope" value="city" checked /> Every banner in my city</label>
+                        <label style="cursor:pointer;"><input type="radio" name="lmScope" value="areas" /> Only these area pages</label>
+                        <div id="lmAreas" hidden style="margin-top:6px;max-height:190px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:8px;columns:2;font-size:.85rem;"></div>
+                      </div>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="button" id="lmApprove" style="padding:8px 16px;border:0;border-radius:999px;background:#166534;color:#fff;font-weight:600;cursor:pointer;">Approve and show it</button>
+                        <button type="button" id="lmDraft" style="padding:8px 14px;border:1.5px solid #1f2937;border-radius:999px;background:#fff;font-weight:600;cursor:pointer;">Save as draft</button>
+                        <button type="button" id="lmCancel" style="padding:8px 14px;border:0;background:none;color:#6b7280;cursor:pointer;">Cancel</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <script is:inline>
+                  (function () {
+                    var site = window.location.pathname.split("/").filter(Boolean)[2] || "";
+                    var $ = function (id) { return document.getElementById(id); };
+                    var state = { id: null, path: "", detail: "", kind: "structure" }, areas = [], rows = [], t;
+                    var accent = function () { return ($("accentColorHex") || {}).value || ($("accentColorPicker") || {}).value || "#2f6f73"; };
+                    var mode = function () { var m = document.querySelector("input[name=colourMode]:checked"); return (m && m.value) || "muted"; };
+                    var kindPick = function () { var k = document.querySelector("input[name=lmKindPick]:checked"); return k ? k.value : "structure"; };
+                    var esc = function (s) { return String(s || "").replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+                    var LABELS = { classic: "Classic", midcentury: "Mid-century", paper: "Layered paper", linework: "Linework", isometric: "Isometric", riso: "Risograph" };
+                    ["lmName", "lmDesc"].forEach(function (id) { var el = $(id); if (el && id === "lmName") el.addEventListener("keydown", function (e) { if (e.key === "Enter") e.preventDefault(); }); });
+                    function list() {
+                      fetch("/admin/api/landmarks?site=" + encodeURIComponent(site) + "&site_id=" + encodeURIComponent(site)).then(function (r) { return r.json(); }).then(function (o) {
+                        if (o.error) { $("lmList").innerHTML = '<p style="color:#b91c1c;font-size:.85rem;margin:0;">' + esc(o.error) + "</p>"; return; }
+                        rows = o.landmarks || []; areas = o.areas || [];
+                        $("lmAreas").innerHTML = areas.map(function (a) { return '<label style="display:block;cursor:pointer;"><input type="checkbox" class="lmArea" value="' + esc(a.slug) + '" /> ' + esc(a.name) + "</label>"; }).join("") || '<span style="color:#6b7280;">No areas set up for this city yet.</span>';
+                        $("lmList").innerHTML = rows.map(function (l) {
+                          var where = l.areas && l.areas.length ? l.areas.length + " area page" + (l.areas.length > 1 ? "s" : "") : "whole city";
+                          return '<div style="display:flex;align-items:center;gap:10px;border:1px solid #e5e7eb;border-radius:10px;padding:8px 10px;background:#fff;"><strong>' + esc(l.name) + '</strong><span style="color:#6b7280;font-size:.82rem;">' + (l.kind === "ridge" ? "Mountain" : "Building") + " · " + where + '</span><span style="margin-left:auto;font-size:.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:' + (l.approved ? "#dcfce7;color:#166534" : "#f3f4f6;color:#6b7280") + '">' + (l.approved ? "Live" : "Draft") + '</span><button type="button" data-lm-edit="' + l.id + '" style="border:0;background:none;text-decoration:underline;cursor:pointer;">Edit</button><button type="button" data-lm-del="' + l.id + '" style="border:0;background:none;color:#b91c1c;cursor:pointer;">Delete</button></div>';
+                        }).join("");
+                      }).catch(function () {});
+                    }
+                    function open(l) {
+                      l = l || {};
+                      state = { id: l.id || null, path: l.path || "", detail: l.detail || "", kind: l.kind || "structure" };
+                      $("lmName").value = l.name || ""; $("lmDesc").value = l.description || ""; $("lmPhoto").value = "";
+                      document.querySelectorAll("input[name=lmKindPick]").forEach(function (r) { r.checked = r.value === state.kind; });
+                      $("lmPos").value = l.pos != null ? l.pos : (state.kind === "ridge" ? 45 : 35); $("lmSize").value = l.size || 100;
+                      var scoped = l.areas && l.areas.length;
+                      document.querySelectorAll("input[name=lmScope]").forEach(function (r) { r.checked = r.value === (scoped ? "areas" : "city"); });
+                      $("lmAreas").hidden = !scoped;
+                      document.querySelectorAll(".lmArea").forEach(function (c) { c.checked = !!(l.areas || []).includes(c.value); });
+                      $("lmStatus").textContent = ""; $("lmEditor").hidden = false; $("lmAfter").hidden = !state.path;
+                      if (state.path) preview();
+                      $("lmEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    }
+                    function preview() {
+                      if (!state.path) return;
+                      var lm = { name: $("lmName").value, kind: state.kind, path: state.path, detail: state.detail, pos: Number($("lmPos").value), size: Number($("lmSize").value) };
+                      fetch("/admin/api/banner-preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site_id: site, accent: accent(), mode: mode(), landmarks: [lm] }) }).then(function (r) { return r.ok ? r.json() : null; }).then(function (o) {
+                        if (!o) return;
+                        $("lmPrev").innerHTML = Object.keys(LABELS).filter(function (k) { return o[k]; }).map(function (k) { return '<div><div class="lmP" style="aspect-ratio:4/1;overflow:hidden;border-radius:6px;background:' + o[k].bg + '">' + o[k].svg + '</div><div style="font-size:.75rem;color:#6b7280;margin-top:3px;">' + LABELS[k] + "</div></div>"; }).join("");
+                        $("lmPrev").querySelectorAll(".lmP svg").forEach(function (s) { s.style.width = "100%"; s.style.height = "100%"; s.style.display = "block"; s.style.overflow = "hidden"; s.setAttribute("preserveAspectRatio", "xMaxYMax slice"); });
+                      }).catch(function () {});
+                    }
+                    function shrink(file) {
+                      return new Promise(function (res) {
+                        if (!file) return res("");
+                        var img = new Image(), url = URL.createObjectURL(file);
+                        img.onload = function () { var s = Math.min(1, 1024 / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL("image/jpeg", 0.85)); };
+                        img.onerror = function () { res(""); }; img.src = url;
+                      });
+                    }
+                    function save(approved) {
+                      var scope = document.querySelector("input[name=lmScope]:checked");
+                      var picked = Array.prototype.slice.call(document.querySelectorAll(".lmArea:checked")).map(function (c) { return c.value; });
+                      if (scope && scope.value === "areas" && !picked.length) { $("lmStatus").textContent = "Tick at least one area, or choose every banner in your city."; return; }
+                      $("lmStatus").textContent = "Saving…";
+                      fetch("/admin/api/landmarks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "save", site: site, site_id: site, id: state.id, name: $("lmName").value, description: $("lmDesc").value, kind: state.kind, path: state.path, detail: state.detail, pos: Number($("lmPos").value), size: Number($("lmSize").value), areas: scope && scope.value === "areas" ? picked : [], approved: approved }) })
+                        .then(function (r) { return r.json(); }).then(function (o) {
+                          if (o.error) { $("lmStatus").textContent = o.error; return; }
+                          $("lmEditor").hidden = true; list();
+                        }).catch(function () { $("lmStatus").textContent = "Couldn't save. Try again."; });
+                    }
+                    $("lmAdd").addEventListener("click", function () { open(null); });
+                    $("lmCancel").addEventListener("click", function () { $("lmEditor").hidden = true; });
+                    $("lmApprove").addEventListener("click", function () { save(true); });
+                    $("lmDraft").addEventListener("click", function () { save(false); });
+                    $("lmDraw").addEventListener("click", function () {
+                      var btn = $("lmDraw"); btn.disabled = true; $("lmStatus").textContent = "Drawing… this takes about 20 seconds";
+                      var k = kindPick();
+                      shrink(($("lmPhoto").files || [])[0]).then(function (image) {
+                        return fetch("/admin/api/landmarks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "draw", site: site, site_id: site, name: $("lmName").value, description: $("lmDesc").value, kind: k, image: image }) });
+                      }).then(function (r) { return r.json(); }).then(function (o) {
+                        btn.disabled = false;
+                        if (o.error) { $("lmStatus").textContent = o.error; return; }
+                        if (state.kind !== o.kind) $("lmPos").value = o.kind === "ridge" ? 45 : 35;
+                        state.path = o.path; state.detail = o.detail; state.kind = o.kind;
+                        $("lmStatus").textContent = "Here it is in every style. Not right? Add detail to the description and press Draw it again.";
+                        btn.textContent = "Draw it again"; $("lmAfter").hidden = false; preview();
+                      }).catch(function () { btn.disabled = false; $("lmStatus").textContent = "The drawing did not come back. Try again."; });
+                    });
+                    ["lmPos", "lmSize"].forEach(function (id) { $(id).addEventListener("input", function () { clearTimeout(t); t = setTimeout(preview, 250); }); });
+                    document.addEventListener("change", function (e) {
+                      if (e.target && e.target.name === "lmScope") $("lmAreas").hidden = e.target.value !== "areas";
+                    });
+                    $("lmList").addEventListener("click", function (e) {
+                      var ed = e.target.closest("[data-lm-edit]"), del = e.target.closest("[data-lm-del]");
+                      if (ed) open(rows.find(function (r) { return r.id === ed.getAttribute("data-lm-edit"); }));
+                      if (del && confirm("Delete this landmark? It comes off your banners right away.")) fetch("/admin/api/landmarks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "delete", site: site, site_id: site, id: del.getAttribute("data-lm-del") }) }).then(list);
+                    });
+                    list();
+                  })();
+                </script>
+              </fieldset>
             </div>
           </div>
 

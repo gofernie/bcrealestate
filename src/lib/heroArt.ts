@@ -1,4 +1,5 @@
 import { palette, styledScene } from "./heroStyles"; // banner-style-v1
+import { injectLandmarks, pickLandmarks } from "./landmarks"; // landmarks-v1
 // hero-art-v1: wide flat illustration for type/area page banners, in the Local News card style (soft monotone sky, sun, hills, ink-outlined buildings).
 // Pure string SVG. Kind picks the scene; the hue drifts per kind so pages feel related but distinct.
 const hsl = (h: number, s: number, l: number) => {
@@ -227,7 +228,7 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
   // fernie-area-scenes-v1: a scene of its own for each Fernie neighbourhood (downtown keeps the heritage block above)
   if (isFernie && kind === "condo" && !areaSlug) { const own = fernieAreaScene("condos", G, ink, tree); if (own) fg = own; }
   if (isFernie && areaSlug) { const own = fernieAreaScene(String(areaSlug).toLowerCase(), G, ink, tree); if (own) fg = own; if (own || /^downtown$/i.test(String(areaSlug))) kind = "area"; }
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}${far}${hills}${midTrees}${ground}<g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}<!--lmb-->${far}${hills}${midTrees}${ground}<!--lmf--><g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
 }
 
 // fernie-area-scenes-v1: each Fernie neighbourhood gets its own foreground (fixed heritage colours, independent of the accent).
@@ -331,7 +332,12 @@ export function fernieAreaScene(slug: string, G: number, ink: string, tree: (x: 
 
 // banner-style-v1: every banner goes through here. No style saved = the classic look, exactly as before.
 // "midcentury" = this file's scenes with the full brand palette; the other styles draw their own scenes (heroStyles.ts).
-export function bannerArt(site: any, kind: string, seed: number, tone: { hue: number; sat: number; exact?: string }, place = "", slug = "") {
+export function bannerArt(site: any, kind: string, seed: number, tone: { hue: number; sat: number; exact?: string }, place = "", slug = "") { // landmarks-v1
+  const out = bannerArtBase(site, kind, seed, tone, place, slug);
+  const lms = pickLandmarks(site?.landmarks, place, slug);
+  return lms.length ? { ...out, svg: injectLandmarks(out.svg, String(site?.banner_style || "").toLowerCase(), kind, String(site?.accent_color || ""), lms) } : out;
+}
+function bannerArtBase(site: any, kind: string, seed: number, tone: { hue: number; sat: number; exact?: string }, place = "", slug = "") {
   const style = String(site?.banner_style || "").toLowerCase();
   const accent = String(site?.accent_color || "");
   if (style && style !== "midcentury") { const s = styledScene(style, kind, seed + ([...kind].reduce((t, c) => t * 31 + c.charCodeAt(0), 0) % 997), accent, place); if (s) return s; }
