@@ -6,7 +6,7 @@ const URL =
   "https://api.open-meteo.com/v1/forecast?latitude=49.504,49.457&longitude=-115.063,-115.105&elevation=1010,1950" +
   "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,is_day" +
   "&hourly=snowfall&daily=weather_code,temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_probability_max" +
-  "&timezone=America%2FEdmonton&forecast_days=6&wind_speed_unit=kmh";
+  "&timezone=Etc%2FGMT%2B6&forecast_days=6&wind_speed_unit=kmh";
 
 export type WxKind = "sun" | "partly" | "cloud" | "fog" | "rain" | "snow" | "storm";
 export type WxNow = { temp: number; feels: number; code: number; label: string; kind: WxKind; wind: number; gust: number; day: boolean };
@@ -60,7 +60,7 @@ function daysOf(p: any): WxDay[] {
     const dt = new Date(t + "T12:00:00");
     return {
       date: t,
-      dow: i === 0 ? "Today" : dt.toLocaleDateString("en-CA", { weekday: "short", timeZone: "America/Edmonton" }),
+      dow: i === 0 ? "Today" : dt.toLocaleDateString("en-CA", { weekday: "short", timeZone: "Etc/GMT+6" }),
       code: Number(d.weather_code?.[i]),
       ...w,
       hi: r0(d.temperature_2m_max?.[i]),
@@ -77,16 +77,16 @@ function snowAhead(p: any, hours: number): number {
   const now = Date.now();
   let sum = 0;
   for (let i = 0; i < h.time.length; i++) {
-    // Open-Meteo local times (no offset); Edmonton is UTC-7 / UTC-6
-    const t = Date.parse(h.time[i] + ":00-07:00");
+    // Open-Meteo local times (no offset), asked for in fixed UTC-6 (fernie-utc6-v1)
+    const t = Date.parse(h.time[i] + ":00-06:00");
     if (t >= now - 3600e3 && t < now + hours * 3600e3) sum += Number(h.snowfall[i]) || 0;
   }
   return r1(sum);
 }
 
 function hoursTo9am(): number {
-  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Edmonton", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
-  const m = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Edmonton", minute: "2-digit" }).format(new Date()));
+  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Etc/GMT+6", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+  const m = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Etc/GMT+6", minute: "2-digit" }).format(new Date()));
   const now = h + m / 60;
   return Math.max(1, now < 9 ? 9 - now : 24 - now + 9);
 }

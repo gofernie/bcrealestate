@@ -11,6 +11,8 @@ import SkiConditions from "../../components/SkiConditions.astro";
 import { getSite } from "../../lib/getSite";
 import { getNavIntentPages } from "../../lib/getNavIntentPages";
 import { skiFernieReport, SKI_SOURCE_URL } from "../../lib/skiFernie";
+import { skiHome } from "../../lib/skiHome"; // ski-home-v1
+import { collectionSized } from "../../lib/collections";
 import WeatherFernie from "../../components/WeatherFernie.astro";
 import SnowRadar from "../../components/SnowRadar.astro";
 import { weatherFernie } from "../../lib/weatherFernie";
@@ -31,7 +33,13 @@ const site: any = { ...(siteRow || {}), city, site_name: siteRow?.site_name || "
 const navIntentPages = await getNavIntentPages(supabase, site?.id);
 const accent = site.accent_color || "#2f6f73";
 
+const home = await skiHome().catch(() => null); // ski-home-v1
 const [r, wx, ron] = await Promise.all([skiFernieReport(), weatherFernie(), ronLakemanForecast()]); // weather-fernie-v1, ron-lakeman-v1
+// ski-evening-v1: before 8:30 am / after 4:30 pm Fernie time (fixed UTC-6) the page leads with what's coming. Dev server only: ?view=evening or ?view=day to preview
+const fernieMins = (() => { const d = new Date(); const p = (o: Intl.DateTimeFormatOptions) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Etc/GMT+6", ...o }).format(d)); return p({ hour: "2-digit", hourCycle: "h23" }) * 60 + p({ minute: "2-digit" }); })();
+const viewQ = import.meta.env.DEV ? Astro.url.searchParams.get("view") : null;
+const evening = viewQ === "evening" ? true : viewQ === "day" ? false : fernieMins < 8 * 60 + 30 || fernieMins >= 16 * 60 + 30;
+const eveningNote = fernieMins >= 16 * 60 + 30 || viewQ === "evening" ? "Lifts are closed for the night." : "Lifts aren't running yet.";
 // ski-alerts-v1: what people can pick (from today's feed; the resort's own names, so they match the alert job)
 const DEFAULT_LIFTS = ["Timber Bowl Express Quad", "White Pass Quad", "Elk Quad Chair", "Great Bear Express Quad", "Polar Peak Chair", "Deer Triple Chair", "Boomerang Triple Chair", "Haul Back T-Bar", "Mighty Moose Platter", "Mini Moose"];
 const DEFAULT_BOWLS = ["Cedar Bowl", "Lizard Bowl", "Currie Bowl", "Polar Peak", "Timber Bowl", "Siberia Bowl", "Lower Mountain"];
@@ -70,7 +78,7 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
 
   <script is:inline>/* groom-fold-v1: toggle lives on <html> so it survives the live block refresh */document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-groom-more]");if(!b)return;var h=document.documentElement;var on=h.classList.toggle("skic-groom-all");if(!on){var s=b.closest(".skic__groomed");if(s)s.scrollIntoView({block:"start",behavior:"smooth"});}});</script>
   <script is:inline>/* ski-app-v1: opened from the home screen (or ?app=1) -> app layout */(function(){try{var sa=(window.matchMedia&&matchMedia("(display-mode: standalone)").matches)||navigator.standalone===true;if(sa||/[?&]app=1/.test(location.search))document.documentElement.classList.add("skic-app");}catch(e){}})();</script>
-  <main class="skic" style={"--skic-accent:" + accent}>
+  <main class={"skic" + (evening ? " skic--evening" : "")} style={"--skic-accent:" + accent}>
     <div class="skapp-bar"><b>Fernie Snow</b><span data-app-age></span><button type="button" class="skapp-share" data-share aria-label="Share Fernie Snow"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Share</span></button></div>
     <header class="skic__head">
       <div>
@@ -91,6 +99,7 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
       </div>
     </header>
 
+    {evening && <p class="skic__mode"><b>{eveningNote}</b> Here is what is coming tonight and tomorrow. <a href="#skic-lifts">Today's lifts and terrain</a> are further down.</p>}
     <section class="skic__alerts" id="skic-alerts" hidden>
       <div class="skic__alerts-head">
         <h2>Ski alerts</h2>
@@ -150,9 +159,55 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
       </div>
       <p class="skic__note">Cameras by <a href={CAM_PAGE} rel="noopener">Fernie Alpine Resort</a>. Stills refresh every 5 minutes while this page is open; tap one for the resort's live video.</p>
     </section>
+    {home && (
+    <a class="skic__section skic__home" href={"/fernie/listing/" + home.mls}>
+      <img class="skic__home-img" src={collectionSized(home.photo, 720, 480)} alt="" loading="lazy" decoding="async" width="720" height="480" />
+      <div class="skic__home-body">
+        <p class="skic__home-kicker">Live by the lifts</p>
+        <h2>{home.walkMin <= 15 ? "Buy this one and walk to the lifts in about " + home.walkMin + " minutes" : "About " + (home.meters / 1000).toFixed(1) + " km from the lifts"}</h2>
+        <p class="skic__home-facts"><b>{"$" + home.price.toLocaleString("en-CA")}</b>{home.beds > 0 && <> &middot; {home.beds} bed</>}{home.baths > 0 && <> &middot; {home.baths} bath</>}{home.sqft > 0 && <> &middot; {home.sqft.toLocaleString("en-CA")} sq ft</>}</p>
+        {(home.address || home.area) && <p class="skic__home-addr">{[home.address, home.area].filter(Boolean).join(", ")}</p>}
+        <span class="skic__home-cta">See the home &rarr;</span>
+        {home.brokerage && <small class="skic__home-credit">Listed by {home.brokerage}</small>}
+      </div>
+    </a>
+    )}
+    <style is:global>
+  /* ski-home-v1 */
+  .skic .skic__home { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); padding: 0; overflow: hidden; color: inherit; text-decoration: none; transition: box-shadow .2s ease, transform .2s ease; }
+  .skic .skic__home:hover { box-shadow: 0 12px 30px rgba(20, 32, 28, .12); transform: translateY(-2px); }
+  .skic .skic__home-img { display: block; width: 100%; height: 100%; min-height: 210px; object-fit: cover; }
+  .skic .skic__home-body { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 20px 24px; }
+  .skic .skic__home-kicker { margin: 0; font: 800 .72rem/1 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--skic-accent); }
+  .skic .skic__home h2 { margin: 2px 0 4px; font: 600 1.35rem/1.2 Fraunces, Georgia, serif; letter-spacing: -.01em; }
+  .skic .skic__home-facts { margin: 0; font-size: .95rem; }
+  .skic .skic__home-addr { margin: 0; font-size: .86rem; color: var(--skic-mute); }
+  .skic .skic__home-cta { margin-top: 6px; font-size: .9rem; font-weight: 700; color: var(--skic-accent); }
+  .skic .skic__home:hover .skic__home-cta { text-decoration: underline; }
+  .skic .skic__home-credit { font-size: .72rem; color: var(--skic-mute); }
+  .skic.skic--evening > .skic__home { order: 7; }
+  @media (max-width: 700px) { .skic .skic__home { grid-template-columns: 104px minmax(0, 1fr); } .skic .skic__home-img { min-height: 0; height: 100%; } .skic .skic__home-body { gap: 3px; padding: 10px 12px; } .skic .skic__home h2 { margin: 0; font-size: 1rem; } .skic .skic__home-facts { font-size: .82rem; } .skic .skic__home-addr, .skic .skic__home-cta { display: none; } .skic .skic__home-kicker { font-size: .6rem; } .skic .skic__home-credit { font-size: .62rem; } }
+    </style>
     <WeatherFernie w={wx} />
     <section class="skic__section skic__radar" aria-label="Storm radar"><SnowRadar compact href="/fernie/ski-conditions/radar" /></section>
     <RonForecast f={ron} mode="detail" />
+    <style is:global>
+  /* ski-evening-v1: evening order - forecast, radar, Ron, cams, then the live report */
+  .skic.skic--evening { display: flex; flex-direction: column; }
+  .skic.skic--evening > * { order: 20; }
+  .skic.skic--evening > .skapp-bar { order: 0; }
+  .skic.skic--evening > .skic__head { order: 1; }
+  .skic.skic--evening > .skic__mode { order: 2; }
+  .skic.skic--evening > .skic__alerts { order: 3; }
+  .skic.skic--evening > .wx { order: 4; }
+  .skic.skic--evening > .skic__radar { order: 5; }
+  .skic.skic--evening > .ron { order: 6; }
+  .skic.skic--evening > .skic__cam { order: 7; }
+  .skic.skic--evening > #skic-live { order: 8; margin-top: 8px; }
+  .skic.skic--evening > .skapp-sharecard, .skic.skic--evening > .skic__foot { order: 30; }
+  .skic .skic__mode { margin: 16px 0 0; padding: 10px 14px; border-radius: 4px; background: color-mix(in srgb, var(--skic-accent) 8%, #fff); font-size: .92rem; line-height: 1.45; }
+  .skic .skic__mode a { color: var(--skic-accent); font-weight: 700; }
+    </style>
 
     <style is:inline>
   /* ski-app-v1 */

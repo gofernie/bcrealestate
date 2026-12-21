@@ -1,5 +1,5 @@
 ---
-/* ski-hours-v1 (Fernie time, lifts closed after hours) + ski-live-v1: the live part of /fernie/ski-conditions. Rendered by the page, and again by /fernie/ski-conditions/live,
+/* ski-terrain-left-v1 (terrain under lifts) + ski-standby-v1 (standby card at the top) + ski-hours-v1 (Fernie time, lifts closed after hours) + ski-live-v1: the live part of /fernie/ski-conditions. Rendered by the page, and again by /fernie/ski-conditions/live,
    which the open page fetches every minute to swap in fresh data. data-k / data-v pairs let the browser spot what changed. */
 import type { SkiReport } from "../lib/skiFernie";
 import { SKI_SOURCE_URL } from "../lib/skiFernie";
@@ -20,7 +20,7 @@ const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 /* ski-hours-v1: Fernie time. The resort's feed keeps saying "open" after the lifts stop for the night, so outside
    9:00 am - 4:30 pm (or before today's lift report is in) the lifts show as closed, with "Ran today" for the ones that ran. */
-const TZ = "America/Edmonton";
+const TZ = "Etc/GMT+6"; // fernie-utc6-v1: Fernie is on permanent UTC-6 (Etc/GMT+6 = UTC-6; the server's America/Edmonton table may still say UTC-7)
 const now = new Date();
 const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, ...o }).format(now);
 const mins = Number(part({ hour: "2-digit", hourCycle: "h23" })) * 60 + Number(part({ minute: "2-digit" }));
@@ -36,6 +36,13 @@ const liftsNow = liftsLive ? r.liftsOpen : 0;
 const ranToday = evening ? r.lifts.filter((l) => l.state === "open").length : 0;
 const liftNote = liftsLive ? "" : evening ? "Closed for the night" : "Waiting for today's lift report";
 const reportToday = dayOf(r.updated.report) === today;
+/* ski-standby-v1: anything under assessment goes in a card at the top - terrain on standby (7am-4:30pm, today's terrain report) and lifts on hold */
+const terrainLive = dayOf(r.updated.terrain) === today && mins >= 7 * 60 && mins < CLOSE_AT;
+// ski-standby-demo-v1: dev server only - add ?standby=demo to the URL to preview the card
+const demoSb = import.meta.env.DEV && Astro.url.searchParams.get("standby") === "demo";
+const heldLifts = demoSb ? [{ name: "White Pass Quad", status: "Wind hold", state: "hold" as const }] : liftsLive ? r.lifts.filter((l) => l.state === "hold") : [];
+const standbyRuns = demoSb ? [{ run: "Polar Chutes", bowl: "Polar Peak" }, { run: "Siberia Ridge", bowl: "Siberia Bowl" }, { run: "Morning Glory", bowl: "Siberia Bowl" }] : terrainLive ? r.bowls.flatMap((b) => b.runs.filter((x) => x.state === "standby").map((x) => ({ run: x.name, bowl: b.name }))) : [];
+const holdWhy = (l: { status: string }) => { const s = String(l.status || "").trim(); return s && !/^(on )?hold$/i.test(s) ? " - " + s.toLowerCase() : ""; };
 ---
 <div id="skic-live" data-ok={r.ok ? "1" : "0"} data-fetched={r.fetchedAt}>
   <p class="skic__status">
@@ -44,10 +51,19 @@ const reportToday = dayOf(r.updated.report) === today;
   </p>
 
   {r.ok && (<>
+    {heldLifts.length + standbyRuns.length > 0 && (
+      <section class="skic__standby" aria-label="On standby now">
+        <div class="skic__standby-head is-standby"><span class="skic__dot" aria-hidden="true" /><h2>On standby now</h2><small>Under assessment, could open or close soon</small></div>
+        <ul>
+          {heldLifts.map((l) => <li data-k={"sb-l-" + key(l.name)} data-v="hold"><b>{l.name}</b><span>Lift on hold{holdWhy(l)}</span></li>)}
+          {standbyRuns.map((x) => <li data-k={"sb-r-" + key(x.bowl) + "-" + key(x.run)} data-v="standby"><b>{x.run}</b><span>{x.bowl}</span></li>)}
+        </ul>
+      </section>
+    )}
     <section class="skic__tiles" aria-label="At a glance">
       <div class="skic__tile skic__tile--hero" data-k="t-snow24" data-v={r.snow.last24}><b>{cm(r.snow.last24)}<small>cm</small></b><span>New snow, 24 hrs</span></div>
       <div class="skic__tile" data-k="t-lifts" data-v={String(liftsNow)}><b>{liftsNow}<small>/{liftsTotal}</small></b><span>{liftsLive ? "Lifts open" : "Lifts open now"}</span>{ranToday > 0 && <em class="skic__tilenote">{ranToday} ran today</em>}</div>
-      <div class="skic__tile" data-k="t-runs" data-v={r.runsOpen}><b>{cm(r.runsOpen)}</b><span>{reportToday ? "Runs open today" : "Runs open (last report)"}</span></div>
+      <div class="skic__tile" data-k="t-runs" data-v={r.runsOpen}><b>{cm(r.runsOpen)}</b><span>{reportToday ? "Runs open today" : "Runs open"}</span>{!reportToday && <em class="skic__tilenote">last report</em>}</div>
       <div class="skic__tile" data-k="t-groomed" data-v={r.runsGroomed}><b>{cm(r.runsGroomed)}</b><span>Runs groomed</span></div>
       <div class="skic__tile" data-k="t-base" data-v={r.snow.base}><b>{cm(r.snow.base)}<small>cm</small></b><span>Base</span></div>
       <div class="skic__tile" data-k="t-season" data-v={r.snow.season}><b>{cm(r.snow.season)}<small>cm</small></b><span>Season total</span></div>
@@ -55,6 +71,7 @@ const reportToday = dayOf(r.updated.report) === today;
     {/* ron-summary-removed-v1: summary card removed; full forecast stays lower on the page */}
 
     <div class="skic__cols">
+      <div class="skic__left">
       <section class="skic__card skic__lifts-card" id="skic-lifts">
         <div class="skic__cardhead"><h2>Lifts</h2><time>{stamp(r.updated.lifts)}</time></div>
         {liftNote && <p class="skic__liftnote">{liftNote}{evening ? ". Lifts run 9:30 am to 4:30 pm." : ". Statuses below are from the last report."}</p>}
@@ -64,6 +81,21 @@ const reportToday = dayOf(r.updated.report) === today;
           ))}
         </ul>
       </section>
+      {bowls.length > 0 && (
+        <section class="skic__section skic__terrain" id="skic-terrain">
+          <div class="skic__cardhead"><h2>Terrain by bowl</h2><time>{stamp(r.updated.terrain)}</time></div>
+          <p class="skic__legend"><span class="is-open"><span class="skic__dot" />Open</span><span class="is-standby"><span class="skic__dot" />Standby</span><span class="is-closed"><span class="skic__dot" />Closed</span></p>
+          <div class="skic__bowls">
+            {bowls.map((b) => (
+              <div class="skic__bowl">
+                <h3>{b.name}<small>{b.open}/{b.runs.length} open</small></h3>
+                <ul>{b.runs.map((x) => <li class={"is-" + x.state} data-k={"r-" + key(b.name) + "-" + key(x.name)} data-v={x.state}><span class="skic__dot" aria-hidden="true" />{x.name}</li>)}</ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      </div>
 
       <div class="skic__stack">
         <section class="skic__card">
@@ -91,21 +123,6 @@ const reportToday = dayOf(r.updated.report) === today;
         </section>
       </div>
     </div>
-
-    {bowls.length > 0 && (
-      <section class="skic__section skic__terrain" id="skic-terrain">
-        <div class="skic__cardhead"><h2>Terrain by bowl</h2><time>{stamp(r.updated.terrain)}</time></div>
-        <p class="skic__legend"><span class="is-open"><span class="skic__dot" />Open</span><span class="is-standby"><span class="skic__dot" />Standby</span><span class="is-closed"><span class="skic__dot" />Closed</span></p>
-        <div class="skic__bowls">
-          {bowls.map((b) => (
-            <div class="skic__bowl">
-              <h3>{b.name}<small>{b.open}/{b.runs.length} open</small></h3>
-              <ul>{b.runs.map((x) => <li class={"is-" + x.state} data-k={"r-" + key(b.name) + "-" + key(x.name)} data-v={x.state}><span class="skic__dot" aria-hidden="true" />{x.name}</li>)}</ul>
-            </div>
-          ))}
-        </div>
-      </section>
-    )}
 
     {r.groomed.length > 0 && (
       <section class="skic__section skic__groomed">
@@ -135,3 +152,30 @@ const reportToday = dayOf(r.updated.report) === today;
     )}
   </>)}
 </div>
+<style is:global>
+  /* ski-standby-v1 */
+  .skic .skic__standby { margin: 16px 0 0; padding: 14px 16px 16px; border: 1px solid color-mix(in srgb, var(--skic-hold, #d29a12) 45%, #fff); border-radius: 6px; background: color-mix(in srgb, var(--skic-hold, #d29a12) 10%, #fff); }
+  .skic .skic__standby-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 0; }
+  .skic .skic__standby-head h2 { margin: 0 12px 0 0; font: 700 1.02rem/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  .skic .skic__standby-head small { font-size: .82rem; color: var(--skic-mute); }
+  .skic .skic__standby ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .skic .skic__standby li { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--skic-hold, #d29a12) 35%, #e3dfd7); border-radius: 4px; background: #fff; }
+  .skic .skic__standby li b { font-size: .92rem; }
+  .skic .skic__standby li span { font-size: .76rem; color: var(--skic-mute); }
+  html.skic-app #skic-live > .skic__standby { order: 0; }
+  /* ski-tiles-compact-v1: phones get a tight 3-across row instead of big 2-across cards */
+  @media (max-width: 700px) {
+    .skic .skic__tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 14px 0; }
+    .skic .skic__tile { padding: 9px 10px 10px; border-radius: 5px; }
+    .skic .skic__tile span { margin: 0 0 5px; font-size: .6rem; line-height: 1.2; letter-spacing: .05em; }
+    .skic .skic__tile b { font-size: 1.35rem; }
+    .skic .skic__tile b small { margin-left: 2px; font-size: .68rem; }
+    .skic .skic__tilenote { margin-top: 2px; font-size: .6rem; }
+  }
+  /* ski-terrain-left-v1: terrain sits under the lifts in the left column; in the app both columns dissolve so the app's own order still applies */
+  .skic .skic__left { display: grid; gap: 16px; align-content: start; min-width: 0; }
+  .skic .skic__left > .skic__terrain { margin-top: 0; }
+  .skic .skic__left .skic__bowls { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  html.skic-app #skic-live .skic__left { display: contents; }
+  html.skic-app #skic-live .skic__terrain { order: 4; margin-top: 16px; }
+</style>
