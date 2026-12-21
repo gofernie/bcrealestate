@@ -43,7 +43,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
 - voice: sounds like a real local agent talking, not marketing or AI writing
 - structure: no repetition between sections, intro and meta description say something specific, paragraphs earn their place`,
     `Then give an overall score from 0 to 100 and a verdict: "Ready to publish", "Good, a few tweaks" or "Needs more local detail".`,
-    `List up to 8 phrases from the page that read as generic, marketing or AI-sounding, quoted exactly as they appear.`,
+    `List up to 8 phrases from the page that read as generic, marketing or AI-sounding, copied exactly as they appear. Inside JSON strings use only single quotes (never double quotes) and keep each tweak under 40 words.`,
     `Give 3 to 5 tweaks, most valuable first. Each must point at a specific sentence or a missing topic. Where a fix needs facts only the agent knows, ask for them as a short question (e.g. "Which streets have the ocean views?"). Never invent facts, names or numbers, and never suggest adding prices or counts that go out of date.`,
     `Also note any spelling or grammar slips briefly in the tweaks if there are several.`,
     `Return only JSON: {"score": 0, "verdict": "", "scores": {"originality": 0, "local_detail": 0, "buyer_usefulness": 0, "voice": 0, "structure": 0}, "generic_phrases": [""], "tweaks": [""], "strength": "one sentence on what the page does best"}`,
@@ -55,7 +55,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 1500, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: pick("GUIDE_MODEL") || "claude-sonnet-5-5", max_tokens: 4000, messages: [{ role: "user", content: prompt }] }),
   }).catch(() => null);
   const o: any = r ? await r.json().catch(() => ({})) : {};
   if (r?.ok) await logAi({ user: me, site_id: site.id, kind: "copy-check", model: o.model, usage: o.usage });
@@ -63,6 +63,6 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const text = (o.content || []).map((c: any) => c.text || "").join("").trim();
   let review: any = null;
   try { review = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch { const m = text.match(/\{[\s\S]*\}/); try { review = m ? JSON.parse(m[0]) : null; } catch {} }
-  if (!review) return json({ error: "The review came back in the wrong shape. Try again." }, 502);
+  if (!review) return json({ error: `The review came back in the wrong shape (${o.stop_reason || "unknown"}). Try again. Start: ${text.slice(0, 160)}` }, 502); // check-shapefix-v1
   return json({ review, overlap, words });
 };
