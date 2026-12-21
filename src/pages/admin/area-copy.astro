@@ -46,6 +46,7 @@ if (Astro.request.method === "POST") {
     } else {
       const row: any = { is_published: true };
       for (const [k] of FIELDS) row[k] = clean(fd.get(k)); // blank = use the shared copy for that field
+      try { const __a = JSON.parse(String(fd.get("answers_json") || "{}")); if (__a && typeof __a === "object" && Object.keys(__a).length) row.answers = __a; } catch {} // answers-db-v1: keep the interview answers with the page
       const { error } = ex ? await supabase.from("site_area_pages").update(row).eq("id", ex.id)
         : await supabase.from("site_area_pages").insert({ ...row, site_id: s.id, area_boundary_id: b.id });
       msg = error ? "Save failed: " + error.message : "Saved this site's version.";
@@ -141,7 +142,7 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
             <p style="margin:0 0 6px;"><strong>Write {isPortal ? "an original version" : "my version"} with AI</strong></p>
             <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Answer a few questions in your own words. The AI turns your answers into the page{isPortal ? " in your own voice" : " in your voice"}, using only your facts and the shared notes, and fills the fields below for you to edit. Nothing is saved until you click Save. Your answers are what make the page original, so be specific.</p>
             {AREA_COPY_QUESTIONS.map(([k, q]) => (
-              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;"></textarea></div>
+              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;">{own?.answers?.[k] || ""}</textarea></div>
             ))}
             <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
               <button type="button" class="btn ghost" id="draft-btn">Write the draft</button>
@@ -174,6 +175,7 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
               </div>
             ))}
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="btn ghost" id="check-btn">Check this page</button><div id="check-out" style="flex-basis:100%;order:9;"></div>
               <button class="btn" name="_action" value="save">Save this site's version</button>
               {own && <button class="btn danger" name="_action" value="delete" onclick="return confirm('Remove this site\'s version and go back to the shared copy?')">Remove site version</button>}
             </div>
@@ -188,7 +190,7 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
         var st = document.getElementById("draft-status");
         var form = document.querySelector('form[method="POST"].card');
         var key = "areaCopyAnswers:" + form.querySelector('[name=site]').value + ":" + form.querySelector('[name=area]').value;
-        var boxes = document.querySelectorAll("[data-answer]");
+        var boxes = document.querySelectorAll("[data-answer]"); form.addEventListener("submit", function () { var a = {}; boxes.forEach(function (x) { if (x.value.trim()) a[x.dataset.answer] = x.value; }); var h = form.querySelector("[name=answers_json]"); if (!h) { h = document.createElement("input"); h.type = "hidden"; h.name = "answers_json"; form.appendChild(h); } h.value = JSON.stringify(a); }); // answers-db-v1
         try { var saved = JSON.parse(localStorage.getItem(key) || "{}"); boxes.forEach(function (b) { if (saved[b.dataset.answer]) b.value = saved[b.dataset.answer]; }); } catch (e) {}
         boxes.forEach(function (b) { b.addEventListener("input", function () { var o = {}; boxes.forEach(function (x) { o[x.dataset.answer] = x.value; }); try { localStorage.setItem(key, JSON.stringify(o)); } catch (e) {} }); });
         btn.addEventListener("click", async function () {
@@ -200,9 +202,41 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
             if (!r.ok || !o.draft) { st.textContent = o.error || "Something went wrong. Try again."; return; }
             ["intro_copy", "neighbourhood_copy", "seo_long", "meta_description", "seo_heading"].forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); if (el && o.draft[k]) el.value = String(o.draft[k]); });
             st.textContent = "Draft filled in below (" + o.overlap + "% overlap with the shared copy). Read it, fix anything that isn't right, then Save.";
-            form.scrollIntoView({ behavior: "smooth", block: "start" });
+            form.scrollIntoView({ behavior: "smooth", block: "start" }); var __cb = document.getElementById("check-btn"); if (__cb) __cb.click(); // area-copy-check-v1
           } catch (e) { st.textContent = "Could not reach the writer. Try again."; }
           finally { btn.disabled = false; }
+        });
+      })();
+    </script>
+    <script is:inline>
+      // area-copy-check-v1: "Check this page" scores the fields before saving (advice only, never blocks Save)
+      (function () {
+        var cb = document.getElementById("check-btn"); if (!cb) return;
+        var out = document.getElementById("check-out");
+        var form = cb.closest("form");
+        var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+        var labels = { originality: "Original", local_detail: "Local detail", buyer_usefulness: "Useful to buyers", voice: "Sounds like you", structure: "Structure" };
+        cb.addEventListener("click", async function () {
+          var fields = {}; ["intro_copy", "neighbourhood_copy", "seo_long", "meta_description"].forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); fields[k] = el ? el.value : ""; });
+          cb.disabled = true; out.innerHTML = '<p class="hint">Checking the page… about 15 seconds.</p>';
+          try {
+            var r = await fetch("/admin/api/area-copy-check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: form.querySelector("[name=site]").value, area: form.querySelector("[name=area]").value, fields: fields }) });
+            var o = await r.json().catch(function () { return {}; });
+            if (!r.ok || !o.review) { out.innerHTML = '<p class="msg">' + esc(o.error || "Something went wrong. Try again.") + "</p>"; return; }
+            var v = o.review, s = Number(v.score) || 0, sc = v.scores || {};
+            var col = s >= 80 ? "#1f7a4d" : s >= 60 ? "#b7791f" : "#b42318";
+            var chips = Object.keys(labels).map(function (k) { return '<span class="tag">' + labels[k] + " " + esc(sc[k] != null ? sc[k] : "-") + "/10</span>"; }).join(" ");
+            var tw = (v.tweaks || []).filter(Boolean).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("");
+            var gp = (v.generic_phrases || []).filter(Boolean).map(function (p) { return '<span class="tag" style="background:#fdecea;color:#b42318;">' + esc(p) + "</span>"; }).join(" ");
+            out.innerHTML = '<div style="border:1.5px solid ' + col + ';border-radius:14px;padding:16px 18px;margin-top:6px;background:#fff;">'
+              + '<p style="margin:0 0 8px;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;"><strong style="font-size:1.6rem;color:' + col + ';">' + s + '/100</strong><strong>' + esc(v.verdict) + '</strong><span class="hint">' + o.words + " words · " + o.overlap + "% overlap with the shared copy</span></p>"
+              + '<p style="margin:0 0 10px;display:flex;gap:6px;flex-wrap:wrap;">' + chips + "</p>"
+              + (v.strength ? '<p style="margin:0 0 10px;"><strong>Best part:</strong> ' + esc(v.strength) + "</p>" : "")
+              + (tw ? '<p style="margin:0 0 4px;"><strong>Tweaks before you publish</strong></p><ol style="margin:0 0 10px;padding-left:20px;">' + tw + "</ol>" : "")
+              + (gp ? '<p style="margin:0 0 4px;"><strong>Generic phrases to rewrite</strong></p><p style="margin:0;display:flex;gap:6px;flex-wrap:wrap;">' + gp + "</p>" : "")
+              + '<p class="hint" style="margin:10px 0 0;">Advice only. Edit the fields above, check again if you like, then Save.</p></div>';
+          } catch (e) { out.innerHTML = '<p class="msg">Could not reach the reviewer. Try again.</p>'; }
+          finally { cb.disabled = false; }
         });
       })();
     </script>
