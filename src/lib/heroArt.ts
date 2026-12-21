@@ -1,4 +1,4 @@
-import { palette, styledScene } from "./heroStyles"; // banner-style-v1
+import { palette, styledScene, risoInks } from "./heroStyles"; // banner-style-v1, fernie-styles-v1
 import { injectLandmarks, pickLandmarks } from "./landmarks"; // landmarks-v1
 // hero-art-v1: wide flat illustration for type/area page banners, in the Local News card style (soft monotone sky, sun, hills, ink-outlined buildings).
 // Pure string SVG. Kind picks the scene; the hue drifts per kind so pages feel related but distinct.
@@ -207,10 +207,18 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
         tree(440, G + 2, 1.1) + tree(740, G + 2, .9) + tree(1032, G + 2, 1.1);
   } }
   // fernie-scene-v1: Fernie area pages swap the generic houses for the heritage downtown - fixed heritage colours, independent of the accent
-  if (isFernie && (kind === "area" || /^downtown$/i.test(String(areaSlug)))) {
+  if (isFernie && (kind === "area" || /^downtown$/i.test(String(areaSlug)))) fg = fernieDowntownScene(G, ink, tree); // fernie-styles-v1: moved into its own function
+  // fernie-area-scenes-v1: a scene of its own for each Fernie neighbourhood (downtown keeps the heritage block above)
+  if (isFernie && kind === "condo" && !areaSlug) { const own = fernieAreaScene("condos", G, ink, tree); if (own) fg = own; }
+  if (isFernie && areaSlug) { const own = fernieAreaScene(String(areaSlug).toLowerCase(), G, ink, tree); if (own) fg = own; if (own || /^downtown$/i.test(String(areaSlug))) kind = "area"; }
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}<!--lmb-->${far}${hills}${midTrees}${ground}<!--lmf--><g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
+}
+
+// fernie-styles-v1: downtown's heritage block (brick, stone, the courthouse-style gable), shared by every banner style
+export function fernieDowntownScene(G: number, ink: string, tree: (x: number, y: number, s?: number, fill?: string) => string): string {
     const BRICK = "#a0645a", BRICK2 = "#9a5f55", BRICK_TOP = "#86524a", STONE = "#b59a7a", STONE_TOP = "#9c8364", SAND = "#c9b79c", SLATE = "#5e6b73", WIN = "#f1e6d6", DOOR = "#6e5b48";
     const st = `stroke="${ink}" stroke-width="2.5"`, sw = `stroke="${ink}" stroke-width="1.5"`;
-    fg = `<rect x="534" y="${G - 132}" width="122" height="12" fill="${BRICK_TOP}" ${st}/><rect x="540" y="${G - 120}" width="110" height="120" fill="${BRICK}" ${st}/>` +
+    return `<rect x="534" y="${G - 132}" width="122" height="12" fill="${BRICK_TOP}" ${st}/><rect x="540" y="${G - 120}" width="110" height="120" fill="${BRICK}" ${st}/>` +
       [556, 586, 616].map((x) => `<rect x="${x}" y="${G - 104}" width="18" height="24" fill="${WIN}" ${sw}/>`).join("") +
       `<rect x="552" y="${G - 44}" width="58" height="32" fill="${WIN}" ${sw}/><rect x="620" y="${G - 46}" width="22" height="46" fill="${DOOR}"/>` +
       `<path d="M646 ${G - 96} V${G - 106} H672 V${G - 116} H718 V${G - 106} H744 V${G - 96}Z" fill="${STONE_TOP}" ${st}/><rect x="650" y="${G - 96}" width="90" height="96" fill="${STONE}" ${st}/>` +
@@ -224,11 +232,6 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
       [956, 994].map((x) => `<rect x="${x}" y="${G - 84}" width="18" height="22" fill="${WIN}" ${sw}/>`).join("") +
       `<rect x="954" y="${G - 40}" width="62" height="30" fill="${WIN}" ${sw}/>` +
       tree(510, G + 2, 1.1) + tree(1060, G + 2, 1.2);
-  }
-  // fernie-area-scenes-v1: a scene of its own for each Fernie neighbourhood (downtown keeps the heritage block above)
-  if (isFernie && kind === "condo" && !areaSlug) { const own = fernieAreaScene("condos", G, ink, tree); if (own) fg = own; }
-  if (isFernie && areaSlug) { const own = fernieAreaScene(String(areaSlug).toLowerCase(), G, ink, tree); if (own) fg = own; if (own || /^downtown$/i.test(String(areaSlug))) kind = "area"; }
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}<!--lmb-->${far}${hills}${midTrees}${ground}<!--lmf--><g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
 }
 
 // fernie-area-scenes-v1: each Fernie neighbourhood gets its own foreground (fixed heritage colours, independent of the accent).
@@ -340,7 +343,80 @@ export function bannerArt(site: any, kind: string, seed: number, tone: { hue: nu
 function bannerArtBase(site: any, kind: string, seed: number, tone: { hue: number; sat: number; exact?: string }, place = "", slug = "") {
   const style = String(site?.banner_style || "").toLowerCase();
   const accent = String(site?.accent_color || "");
-  if (style && style !== "midcentury") { const s = styledScene(style, kind, seed + ([...kind].reduce((t, c) => t * 31 + c.charCodeAt(0), 0) % 997), accent, place); if (s) return s; }
+  if (style && style !== "midcentury") {
+    // fernie-styles-v1: Fernie keeps its skyline (ski hill + Three Sisters) and each neighbourhood keeps its own homes in every style
+    const fernie = /^fernie$/i.test(String(place || "").trim()) && FERNIE_STYLES.has(style);
+    const own = fernie ? fernieOwnScene(kind, slug) : null;
+    const s = styledScene(style, kind, seed + ([...kind].reduce((t, c) => t * 31 + c.charCodeAt(0), 0) % 997), accent, fernie ? "" : place, !!own);
+    if (s) return fernie ? { ...s, svg: fernieInStyle(s.svg, style, kind, accent, own) } : s;
+  }
   if (style === "midcentury") { const P = palette(accent || "#2f6f73"); return { svg: heroArt(kind, seed, tone.hue, tone.sat, place, slug, tone.exact, P), bg: P.sky, ink: heroArtInk(kind, tone.hue, tone.sat, seed, tone.exact) }; }
   return { svg: heroArt(kind, seed, tone.hue, tone.sat, place, slug, tone.exact), bg: heroArtBg(kind, tone.hue, tone.sat), ink: heroArtInk(kind, tone.hue, tone.sat, seed, tone.exact) };
+}
+
+/* fernie-styles-v1: the newer banner styles (paper, linework, isometric, riso) draw Fernie the way Classic does -
+   the ski hill with runs and a chairlift plus the Three Sisters behind the hills, and each neighbourhood's own homes
+   (mountain-modern in Montane, chalets at the resort, heritage downtown ...) - recoloured to suit the style. */
+const FERNIE_STYLES = new Set(["paper", "linework", "isometric", "riso"]);
+type TreeFn = (x: number, y: number, s?: number, fill?: string) => string;
+const fTree: TreeFn = (x, y, s = 1, fill = "#5f7a5c") => `<path d="M${x} ${(y - 64 * s).toFixed(1)} L${(x + 20 * s).toFixed(1)} ${y} H${(x - 20 * s).toFixed(1)}Z" fill="${fill}"/>`;
+function fernieOwnScene(kind: string, slug = ""): ((G: number, ink: string, tree: TreeFn) => string) | null {
+  const s = String(slug || "").toLowerCase();
+  if (s === "downtown" || (kind === "area" && !s)) return fernieDowntownScene;
+  if (kind === "condo" && !s) return (G, ink, tree) => fernieAreaScene("condos", G, ink, tree);
+  if (s && fernieAreaScene(s, 250, "#000", fTree)) return (G, ink, tree) => fernieAreaScene(s, G, ink, tree);
+  return null;
+}
+const fHex = (c: string) => { let m = String(c).trim(); if (/^#[0-9a-f]{3}$/i.test(m)) m = "#" + m.slice(1).split("").map((x) => x + x).join(""); const n = /^#[0-9a-f]{6}$/i.test(m) ? parseInt(m.slice(1), 16) : 0x777777; return [n >> 16, (n >> 8) & 255, n & 255]; };
+const fMix = (a: string, b: string, t: number) => { const x = fHex(a), y = fHex(b); return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); };
+const fLum = (c: string) => { const [r, g, b] = fHex(c); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
+const recolour = (svg: string, f: (c: string, attr: "fill" | "stroke") => string) => svg.replace(/\b(fill|stroke)="(#[0-9a-fA-F]{3,6})"/g, (_, a, c) => `${a}="${f(c, a)}"`);
+// classic skyline paths (ground line 250), drawn in the colours each style hands in.
+// outline: linework draws only the top edge of each range (no side or bottom lines); noFar drops the plain far range on the right.
+const SKY_HILL = "M-2300 190 L-2050 150 L-1900 165 L-1700 95 L-1580 120 L-1420 72 L-1250 110 L-1050 140 L-800 160 L-600 188";
+const SKY_FAR = "M40 186 L180 150 L320 165 L480 128 L700 160 L900 150 L1200 175";
+const SKY_SIS = "M-820 250 L-560 192 L-460 150 L-400 160 L-330 75 L-310 100 L-285 60 L-262 100 L-238 80 L-200 140 L-120 158 L0 175 L80 192 L320 250";
+const fernieSkyline = (mtn: string, sis: string, far: string, snow: string, lift: string, extra = "", outline = "", noFar = false) => {
+  const land = (d: string, x0: number, fill: string) => `<path d="${d} V300 H${x0}Z" fill="${fill}"${extra}/>` + (outline ? `<path d="${d}" fill="none" stroke="${outline}" stroke-width="1" stroke-linejoin="round"/>` : "");
+  return land(SKY_HILL, -2300, mtn) +
+    `<path d="M-1730 110 L-1700 95 L-1668 112 L-1690 106 L-1712 116Z M-1455 92 L-1420 72 L-1385 95 L-1405 89 L-1425 99Z" fill="${snow}"/>` +
+    `<g stroke="${snow}" stroke-width="6" fill="none" opacity=".75" stroke-linecap="round"><path d="M-1430 84 Q-1470 140 -1500 196"/><path d="M-1410 84 Q-1390 140 -1400 198"/><path d="M-1365 96 Q-1325 150 -1312 192"/><path d="M-1705 106 Q-1730 150 -1748 194"/></g>` +
+    `<line x1="-1620" y1="205" x2="-1440" y2="90" stroke="${lift}" stroke-width="2"/>` +
+    [[-1584, 182], [-1548, 159], [-1512, 136], [-1476, 113]].map(([x, y]) => `<circle cx="${x}" cy="${y + 6}" r="4" fill="${lift}"/>`).join("") +
+    (noFar ? "" : land(SKY_FAR, 40, far)) +
+    land(SKY_SIS, -820, sis) +
+    `<path d="M-345 95 L-330 75 L-316 92 L-328 88Z M-298 82 L-285 60 L-272 84 L-285 78Z M-250 96 L-238 80 L-226 98 L-238 93Z" fill="${snow}"/>`;
+};
+function fernieInStyle(svg: string, style: string, kind: string, accent: string, own: ((G: number, ink: string, tree: TreeFn) => string) | null): string {
+  const P = palette(accent || "#2f6f73");
+  const water = kind === "waterfront";
+  const Gs = style === "linework" ? 236 : style === "isometric" ? 214 : water ? (style === "paper" ? 232 : 240) : 252;
+  const dy = Gs - 250;
+  const fid = "fs" + Math.round(P.h) + style.slice(0, 2);
+  let back = "", front = "", defs = "";
+  const fg = own ? own(250, "#3c4642", fTree) : "";
+  if (style === "linework") {
+    const pen = P.pen, PAPER = "#f6f1e6";
+    back = fernieSkyline(fMix(P.washA, PAPER, 0.25), fMix(P.washA, PAPER, 0.05), fMix(P.washA, PAPER, 0.5), PAPER, pen, "", pen, true);
+    // ink outlines on a pale wash: every shape gets the pen line, colours fade toward the paper
+    if (fg) front = recolour(fg, (c, a) => (a === "stroke" ? pen : fMix(c, PAPER, fLum(c) > 0.8 ? 0.2 : 0.55))).replace(/<(rect|path|circle|ellipse|polygon)((?:(?!stroke=)[^>])*?)(\/?)>/g, (m, t, attrs, close) => (/fill="none"/.test(attrs) ? m : `<${t}${attrs} stroke="${pen}" stroke-width="1.1" stroke-linejoin="round"${close}>`)).replace(/stroke-width="(2\.5|2|3)"/g, 'stroke-width="1.3"').replace(/stroke-width="1\.5"/g, 'stroke-width=".8"');
+  } else if (style === "paper") {
+    defs = `<defs><filter id="${fid}" x="-3100" y="-60" width="4700" height="420" filterUnits="userSpaceOnUse"><feDropShadow dx="0" dy="-1.6" stdDeviation=".7" flood-color="#2b2118" flood-opacity=".34"/></filter></defs>`;
+    const sh = ` filter="url(#${fid})"`;
+    back = defs + fernieSkyline(fMix(P.ridges[0], P.sky, 0.25), P.ridges[0], fMix(P.ridges[0], P.sky, 0.5), "#fbf8f2", fMix(P.ridges[3], P.sky, 0.3), sh);
+    // cut paper: no ink outlines, colours nudged toward the brand palette, each piece casting a soft shadow
+    if (fg) front = `<g${sh}>` + recolour(fg, (c, a) => (a === "stroke" ? fMix(c, P.ridges[4], 0.3) : fMix(c, P.wallB, 0.18))).replace(/stroke-width="(2\.5|2|3)"/g, 'stroke-width="0"').replace(/stroke-width="1\.5"/g, 'stroke-width=".6"') + `</g>`;
+  } else if (style === "isometric") {
+    back = fernieSkyline(fMix(P.ridges[1], P.sky, 0.35), fMix(P.ridges[1], P.sky, 0.1), fMix(P.ridges[0], P.sky, 0.4), "#fbf8f2", fMix(P.ridges[3], P.sky, 0.2));
+    // a block model: each building gets a darker side face pushed back and to the right
+    if (fg) { const flat = recolour(fg, (c, a) => (a === "stroke" ? fMix(c, "#1b1712", 0.2) : fMix(c, P.wallB, 0.12))).replace(/stroke-width="(2\.5|2|3)"/g, 'stroke-width="1"').replace(/stroke-width="1\.5"/g, 'stroke-width=".6"'); const side = recolour(fg, (c) => fMix(c, "#1b1712", 0.38)).replace(/stroke-width="[\d.]+"/g, 'stroke-width="0"'); front = `<g transform="translate(7 -4)">${side}</g>${flat}`; }
+  } else if (style === "riso") {
+    const { A1, B1 } = risoInks(accent);
+    const rid = (svg.match(/id="(rs[^"]*?)a1"/) || [])[1] || "";
+    back = `<g opacity=".55">` + fernieSkyline(rid ? `url(#${rid}a1)` : A1, A1, A1, "#f4efe3", A1, "", "", true) + `</g>`;
+    // two inks: dark pieces in ink A, mid tones in ink B (solid or halftone), light pieces left as paper
+    if (fg) front = recolour(fg, (c, a) => { if (a === "stroke") return A1; const l = fLum(c); return l < 0.42 ? A1 : l < 0.62 ? B1 : l < 0.82 ? (rid ? `url(#${rid}b2)` : B1) : "#f4efe3"; }).replace(/stroke-width="(2\.5|2|3)"/g, 'stroke-width="1.6"').replace(/stroke-width="1\.5"/g, 'stroke-width="1"');
+  }
+  const out = svg.replace("<!--lmb-->", `<!--lmb--><g class="fernie-sky" transform="translate(0 ${dy})">${back}</g>`);
+  return front ? out.replace("<!--lmf-->", `<!--lmf--><g class="fernie-own" transform="translate(150 ${dy})">${front}</g>`) : out;
 }

@@ -37,7 +37,7 @@ export function palette(accent: string): Palette {
 }
 
 
-export function lineScene(kind: string, seed: number, accent: string, place = ""): string {
+export function lineScene(kind: string, seed: number, accent: string, place = "", bare = false): string { // fernie-styles-v1: bare = no houses (the page draws its own)
   const P = palette(accent); const ink = P.ridges[4];
   const r = rng(seed + 3);
   const pen = P.pen, washA = P.washA, washB = P.washB, seaL = mix(P.water[0], PAPER, 0.35);
@@ -104,11 +104,12 @@ export function lineScene(kind: string, seed: number, accent: string, place = ""
   if (isWater) fg = `<path d="M${X - 140} ${G + 2} C${X - 60} ${G - 22} ${X + 220} ${G - 26} ${X + 340} ${G - 8} V${G + 6} H${X - 140}Z" fill="${mix(P.wallB, P.ridges[1], 0.3)}" stroke="${pen}" stroke-width="1.1"/>` + fg + `<path d="M${X - 300} ${G + 26} h44 l-6 8 h-32z" fill="${PAPER}" stroke="${pen}" stroke-width="1"/>` + L(`M${X - 280} ${G + 26} V${G - 14}`, 1) + `<path d="M${X - 278} ${G - 12} L${X - 258} ${G + 22} H${X - 278}Z" fill="${PAPER}" stroke="${pen}" stroke-width="1"/>`;
   const birds = Array.from({ length: 6 }, (_, k) => { const x = -1400 + r() * 2100, y = 40 + r() * 60; return L(`M${x - 6} ${y} q3 -4 6 0 q3 -4 6 0`, 0.9); }).join("");
   const su = sunAt(seed); const sunL = `<circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${mix(P.sun, PAPER, 0.45)}" stroke="${pen}" stroke-width="1"/>`;
+  if (bare) fg = ""; // fernie-styles-v1
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="-9000" y="0" width="10200" height="${H}" fill="${PAPER}"/>${sunL}${birds}<!--lmb-->${art}<!--lmf-->${fg}</svg>`;
 }
 
 // paperScene: cut-paper layers stacked back to front, each casting a soft shadow, with paper grain over the top.
-export function paperScene(kind: string, seed: number, accent: string, place = ""): string {
+export function paperScene(kind: string, seed: number, accent: string, place = "", bare = false): string { // fernie-styles-v1: bare = no houses (the page draws its own)
   const P = palette(accent);
   const r = rng(seed + 11);
   const sid = "pp" + (seed % 9973);
@@ -172,13 +173,14 @@ export function paperScene(kind: string, seed: number, accent: string, place = "
   }
   else fg = house(X - 20, G, 104, P.wallA, P.roofA) + house(X + 104, G - 4, 124, P.wallB, P.roofB) + tree(X - 60, G + 2, 1.2, tc) + tree(X + 262, G + 2, 1.35, tc) + tree(X + 300, G + 2, 0.9, tc2);
   if (isWater) fg = `<path d="M${X - 120} ${G + 10} C${X - 40} ${G - 16} ${X + 260} ${G - 20} ${X + 380} ${G + 2} V${G + 14} H${X - 120}Z" fill="${P.ridges[3]}"${sh}/>` + fg + `<g${sh}><path d="M${X - 300} ${G + 30} h48 l-8 10 h-32z" fill="#fbf8f2"/><path d="M${X - 278} ${G + 28} V${G - 14} L${X - 254} ${G + 24}Z" fill="#fbf8f2"/></g>`;
+  if (bare) fg = ""; // fernie-styles-v1
   const clouds = [0, 1, 2, 3, 4].map((k) => { const x = -1700 + k * 520 + r() * 160, y = 44 + r() * 40; return `<path d="M${x} ${y} q14 -22 36 -12 q16 -20 40 -4 q22 -4 24 16 H${x - 6}Z" fill="#fbf8f2"${sh}/>`; }).join("");
   const defs = `<defs><filter id="${sid}s" x="-3100" y="-60" width="4700" height="420" filterUnits="userSpaceOnUse"><feDropShadow dx="0" dy="-1.6" stdDeviation=".7" flood-color="#2b2118" flood-opacity=".34"/></filter><filter id="${sid}g" x="-3000" y="0" width="4500" height="300" filterUnits="userSpaceOnUse"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="${seed % 97}"/><feColorMatrix type="matrix" values="0 0 0 0 .3  0 0 0 0 .25  0 0 0 0 .2  0 0 0 .045 0"/></filter></defs>`;
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${defs}<rect x="-3000" y="0" width="${W + 3300}" height="${H}" fill="${sky}"/>${(() => { const su = sunAt(seed); return `<circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${sun}"${sh}/>`; })()}${clouds}<!--lmb-->${layers}<!--lmf-->${fg}<rect x="-3000" y="0" width="${W + 3300}" height="${H}" filter="url(#${sid}g)" style="mix-blend-mode:multiply"/></svg>`;
 }
 
 // isoScene: an isometric little-world strip: diamond ground tiles with a thick front edge, buildings as 3D blocks.
-export function isoScene(kind: string, seed: number, accent: string, place = ""): string {
+export function isoScene(kind: string, seed: number, accent: string, place = "", bare = false): string { // fernie-styles-v1: bare = no houses (the page draws its own)
   const P = palette(accent), r = rng(seed + 21);
   const k = 38, ox = 560, oy = 118;
   const pt = (a: number, b: number, z = 0) => [ox + (a - b) * k, oy + (a + b) * k * 0.5 - z];
@@ -230,6 +232,7 @@ export function isoScene(kind: string, seed: number, accent: string, place = "")
     const mob = (a: number, b: number, c: string) => box(a, b, 2.4, 0.8, 4, P.ridges[4]) + box(a, b, 2.4, 0.8, 20, c, 4) + box(a - 0.04, b - 0.04, 2.48, 0.88, 3, P.roofB, 24) + [0.25, 1.0, 1.8].map((i) => poly([pt(a + i, b + 0.8, 12), pt(a + i + 0.3, b + 0.8, 12), pt(a + i + 0.3, b + 0.8, 19), pt(a + i, b + 0.8, 19)], P.cut, ` opacity=".85"`)).join("");
     put(3, 4, (a, b) => mob(a, b, P.wallA)); put(8, 5, (a, b) => mob(a, b, P.wallB)); put(13, 4, (a, b) => mob(a, b, P.wallC)); }
   else { put(3, 4, (a, b) => house(a, b, P.wallA, P.roofA)); put(7, 5, (a, b) => house(a, b, P.wallB, P.roofB)); put(11, 4, (a, b) => house(a, b, P.wallC, P.roofA)); }
+  if (bare) objs.length = 0; // fernie-styles-v1
   for (let i = 0; i < 46; i++) { const u = Math.round(-66 + r() * 84), v = 3 + Math.floor(r() * 3); if (((u + v) % 2)) continue; const [a, b] = at(u, v); if (isWater && v >= 5 && u < 6) continue; if (!isWater && u > -10 && u < -1 && v >= 3) continue; if (u > 1 && u < 14) continue; objs.push([v * 100 + u, tree(a, b, 0.7 + r() * 0.5)]); }
   if (isWater) { const [a, b] = at(-8, 6); objs.push([800, poly([pt(a, b + 0.3, 2), pt(a + 0.8, b + 0.3, 2), pt(a + 0.65, b + 0.6, 0), pt(a + 0.15, b + 0.6, 0)], "#ffffff") + poly([pt(a + 0.4, b + 0.3, 4), pt(a + 0.4, b + 0.3, 40), pt(a + 0.75, b + 0.3, 6)], "#fbf8f2")]); }
   objs.sort((x, y) => x[0] - y[0]);
@@ -243,7 +246,7 @@ export function isoScene(kind: string, seed: number, accent: string, place = "")
 // risoScene: a two-ink risograph print: brand ink + a complementary ink, halftone dots for tone, slightly off-register.
 // riso-match-v1: the two inks follow the brand colour itself (its saturation and lightness), greys print charcoal + terracotta
 export function risoInks(accent: string) { const [h0, s0, l0] = toHsl(accent || "#2f6f73"); const grey = s0 < 0.12; const A1 = grey ? hsl2(h0, s0, Math.min(0.4, Math.max(0.24, l0))) : hsl2(h0, Math.max(0.35, Math.min(0.75, s0)), Math.min(0.45, Math.max(0.3, l0))); const c = (h0 + 180) % 360; const bh = grey ? 14 : c > 60 && c < 120 ? 38 : c >= 120 && c < 180 ? 205 : c > 260 && c < 345 ? 356 : c; const B1 = hsl2(bh, grey ? 0.5 : Math.max(0.45, Math.min(0.8, s0 * 1.2)), 0.6); return { A1, B1 }; }
-export function risoScene(kind: string, seed: number, accent: string, place = ""): string {
+export function risoScene(kind: string, seed: number, accent: string, place = "", bare = false): string { // fernie-styles-v1: bare = no houses (the page draws its own)
   const P = palette(accent), r = rng(seed + 33), id = "rs" + (seed % 9973) + "x" + Math.round(P.h);
   const { A1, B1 } = risoInks(accent), paper = "#f4efe3"; // riso-match-v1
   const dots = (n: string, c: string, rad: number, step: number, ang: number) => `<pattern id="${id}${n}" patternUnits="userSpaceOnUse" width="${step}" height="${step}" patternTransform="rotate(${ang})"><circle cx="${step / 2}" cy="${step / 2}" r="${rad}" fill="${c}"/></pattern>`;
@@ -256,6 +259,7 @@ export function risoScene(kind: string, seed: number, accent: string, place = ""
   // ink B layer (complement): sun, buildings, a few accents
   const su = sunAt(seed);
   let inkB = `<circle cx="${su.x}" cy="${su.y}" r="${Math.round(su.r * 1.45)}" fill="url(#${id}b2)"/><circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${B1}"/>`;
+  const inkB0 = inkB; // fernie-styles-v1
   const G = isWater ? 240 : 252, X = 760 + r() * 60;
   const house = (x: number, w: number, solid: boolean) => `<path d="M${x} ${G} V${G - w * 0.55} L${x + w / 2} ${G - w * 0.98} L${x + w} ${G - w * 0.55} V${G}Z" fill="${solid ? B1 : `url(#${id}b2)`}"/>`;
   const tower = (x: number, w: number, h: number, solid: boolean) => `<rect x="${x}" y="${G - h}" width="${w}" height="${h}" fill="${solid ? B1 : `url(#${id}b2)`}"/>`;
@@ -275,6 +279,7 @@ export function risoScene(kind: string, seed: number, accent: string, place = ""
     for (const [x, w, solid] of [[X - 70, 170, true], [X + 120, 180, false]] as [number, number, boolean][]) { inkB += `<rect x="${x}" y="${G - 52}" width="${w}" height="44" fill="${solid ? B1 : `url(#${id}b2)`}"/><rect x="${x - 4}" y="${G - 56}" width="${w + 8}" height="6" fill="${B1}"/>`; winA += [0.08, 0.3, 0.72].map((f) => `<rect x="${x + w * f}" y="${G - 42}" width="${w * 0.14}" height="13" fill="${A1}"/>`).join("") + `<rect x="${x + w * 0.52}" y="${G - 46}" width="${w * 0.09}" height="38" fill="${A1}"/><rect x="${x + 4}" y="${G - 8}" width="${w - 8}" height="8" fill="url(#${id}a2)"/>`; }
   }
   else { inkB += house(X - 20, 100, true) + house(X + 100, 124, false) + house(X + 240, 90, true); for (const [x, w] of [[X - 20, 100], [X + 100, 124], [X + 240, 90]]) winA += `<rect x="${x + w * 0.4}" y="${G - w * 0.3}" width="${w * 0.2}" height="${w * 0.3}" fill="${A1}"/><rect x="${x + w * 0.12}" y="${G - w * 0.45}" width="${w * 0.18}" height="${w * 0.14}" fill="${A1}"/><rect x="${x + w * 0.7}" y="${G - w * 0.45}" width="${w * 0.18}" height="${w * 0.14}" fill="${A1}"/>`; }
+  if (bare) { inkB = inkB0; winA = ""; } // fernie-styles-v1
   const pine = (x: number, s: number) => `<path d="M${x} ${G - 64 * s} L${x + 20 * s} ${G} H${x - 20 * s}Z" fill="${A1}"/>`;
   inkA += winA + pine(X - 70, 1.1) + pine(X + 360, 1.2) + pine(X + 392, 0.8) + pine(160 + r() * 200, 0.7) + pine(300 + r() * 200, 0.9) + Array.from({ length: 8 }, () => pine(-2200 + r() * 2300, 0.6 + r() * 0.6)).join("");
   if (isWater) inkB += `<path d="M${X - 260} ${G + 22} h50 l-8 10 h-34z M${X - 236} ${G + 20} V${G - 22} L${X - 210} ${G + 16}Z" fill="${B1}"/>` + Array.from({ length: 9 }, (_, i) => `<rect x="${(-1600 + r() * 2500).toFixed(0)}" y="${G + 12 + (i % 5) * 11}" width="${(60 + r() * 140).toFixed(0)}" height="2.5" fill="${B1}"/>`).join("");
@@ -285,11 +290,11 @@ export function risoScene(kind: string, seed: number, accent: string, place = ""
 
 // banner-style-v1: one entry point for the new styles. Mid-century stays in heroArt (with the palette passed in).
 export const BANNER_STYLES: [string, string][] = [["midcentury", "Mid-century"], ["paper", "Layered paper"], ["linework", "Architectural linework"], ["isometric", "Isometric"], ["riso", "Risograph"]];
-export function styledScene(style: string, kind: string, seed: number, accent: string, place = ""): { svg: string; bg: string; ink: string } | null {
+export function styledScene(style: string, kind: string, seed: number, accent: string, place = "", bare = false): { svg: string; bg: string; ink: string } | null {
   const P = palette(accent || "#2f6f73");
-  if (style === "paper") return { svg: paperScene(kind, seed, accent, place), bg: P.sky, ink: P.ridges[4] };
-  if (style === "linework") return { svg: lineScene(kind, seed, accent, place), bg: PAPER, ink: P.ridges[4] };
-  if (style === "isometric") return { svg: isoScene(kind, seed, accent, place), bg: P.sky, ink: P.ridges[4] };
-  if (style === "riso") return { svg: risoScene(kind, seed, accent, place), bg: "#f4efe3", ink: risoInks(accent).A1 };
+  if (style === "paper") return { svg: paperScene(kind, seed, accent, place, bare), bg: P.sky, ink: P.ridges[4] };
+  if (style === "linework") return { svg: lineScene(kind, seed, accent, place, bare), bg: PAPER, ink: P.ridges[4] };
+  if (style === "isometric") return { svg: isoScene(kind, seed, accent, place, bare), bg: P.sky, ink: P.ridges[4] };
+  if (style === "riso") return { svg: risoScene(kind, seed, accent, place, bare), bg: "#f4efe3", ink: risoInks(accent).A1 };
   return null;
 }
