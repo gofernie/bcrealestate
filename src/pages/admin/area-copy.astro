@@ -24,17 +24,53 @@ const FIELDS: [string, string, string, boolean][] = [
   ["seo_title", "SEO title", "Browser tab / Google title", false],
   ["meta_description", "Meta description", "Google snippet, about 150 characters", true],
 ];
+// copy-hub-types-v1: property-type pages are written right here, same flow as areas
+const TYPE_FIELDS: [string, string, string, boolean][] = [
+  ["hero_heading", "Hero heading (h1)", "Use | for a line break", false],
+  ["intro_copy", "Hero intro", "One or two sentences under the heading", true],
+  ["seo_heading", "Section heading (h2)", "Shown below the hero", false],
+  ["neighbourhood_copy", "What buyers should know", "2-3 short paragraphs. Blank line between paragraphs.", true],
+  ["buyer_guide_heading", "Buyer's guide heading", "The long section above Keep looking", false],
+  ["buyer_guide_copy", "Buyer's guide", "4-6 paragraphs. Each can start with a **bold lead-in.**", true],
+  ["seo_title", "SEO title", "Browser tab / Google title", false],
+  ["meta_description", "Meta description", "Google snippet, about 150 characters", true],
+];
+const TYPE_QUESTIONS = (label: string, city: string): [string, string][] => [
+  ["q1", `If a buyer asked you about ${label.toLowerCase()} in ${city}, what would you tell them?`],
+  ["q2", "Where would you send them to look, and why? Name areas, streets or buildings."],
+  ["q3", `Who buys ${label.toLowerCase()} here, and why? Think of real buyers you've worked with.`],
+  ["q4", "What are they typically like? Ages, styles, sizes, anything typical."],
+  ["q5", "What should a buyer check or watch out for?"],
+  ["q6", "Anything locals know that people from away don't?"],
+];
 const clean = (v: any) => { const s = String(v ?? "").replace(/\r\n/g, "\n").trim(); return s ? s : null; };
 
 let msg = String(Astro.url.searchParams.get("msg") || "");
 let siteId = String(Astro.url.searchParams.get("site") || "");
 let areaSlug = String(Astro.url.searchParams.get("area") || "");
+let typeId = String(Astro.url.searchParams.get("type") || "");
 
 if (Astro.request.method === "POST") {
   const fd = await Astro.request.formData();
   siteId = String(fd.get("site") || ""); areaSlug = String(fd.get("area") || "");
   const action = String(fd.get("_action") || "save");
   if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/area-copy?msg=" + encodeURIComponent("You can only edit your own site"));
+  if (action === "save_type") { // copy-hub-types-v1
+    const tid = String(fd.get("type_id") || "");
+    const { data: tp } = await supabase.from("intent_pages").select("id,site_id,city").eq("id", tid).maybeSingle();
+    if (!tp || tp.site_id !== siteId) msg = "That page isn't on this site.";
+    else {
+      const row: any = {};
+      for (const [k] of TYPE_FIELDS) row[k] = String(fd.get(k) ?? "").replace(/\r\n/g, "\n").trim();
+      try { const __a = JSON.parse(String(fd.get("answers_json") || "{}")); if (__a && typeof __a === "object" && Object.keys(__a).length) row.answers = __a; } catch {}
+      if (fd.get("drop_auto")) { row.seo_intro = null; row.seo_body = null; row.seo_long = null; }
+      let { error } = await supabase.from("intent_pages").update(row).eq("id", tid);
+      if (error && /answers/i.test(error.message || "")) { delete row.answers; ({ error } = await supabase.from("intent_pages").update(row).eq("id", tid)); }
+      msg = error ? "Save failed: " + error.message : (fd.get("drop_auto") ? "Saved. The old auto market guide was removed." : "Saved.");
+      await purgeCityCache(supabase, String(tp.city || ""), siteId);
+    }
+    return Astro.redirect(`/admin/area-copy?site=${encodeURIComponent(siteId)}&tab=types&type=${encodeURIComponent(tid)}&msg=${encodeURIComponent(msg)}`);
+  }
   const { data: s } = await supabase.from("sites").select("id,city").eq("id", siteId).maybeSingle();
   const { data: b } = s ? await supabase.from("area_boundaries").select("id").in("city", [String(s.city || "").toLowerCase(), String(s.city || "").toLowerCase().replace(/\s+/g, "-")]).eq("area_slug", areaSlug).maybeSingle() : { data: null };
   if (!s || !b) { msg = "Pick a site and an area first."; }
@@ -74,11 +110,32 @@ const __t = (r: any) => [r?.intro_copy, r?.neighbourhood_copy, r?.seo_long].filt
 const ownOverlap = own ? Math.round(copyOverlap(__t(own), __t(shared)) * 100) : 0;
 const ownCounts = own ? isOwnCopy(__t(own), __t(shared)) : false;
 const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug}?siteDomain=${encodeURIComponent(site.domain || "")}` : `https://${site.domain}/${cityKey}/${boundary.area_slug}`) : "";
+// copy-hub-v1: Types tab lists this site's property-type pages; the writing happens in each page's own editor
+const tab = Astro.url.searchParams.get("tab") === "types" ? "types" : "areas";
+const TYPE_SLUGS: [string, string][] = [["homes", "Homes"], ["condos", "Condos"], ["townhomes", "Townhomes"], ["mobile-homes", "Mobile homes"], ["land", "Land"]];
+const __wc = (v: any) => String(v || "").split(/\s+/).filter(Boolean).length;
+let typeRows: any[] = [];
+if (site && tab === "types") {
+  const __slugs = TYPE_SLUGS.flatMap(([k]) => [k, `${cityKey}-${k}`]);
+  const { data: __tp } = await supabase.from("intent_pages").select("id,slug,city,intro_copy,neighbourhood_copy,buyer_guide_copy,seo_intro,seo_body,seo_long,is_published").eq("site_id", site.id).in("slug", __slugs);
+  typeRows = TYPE_SLUGS.map(([k, label]) => {
+    const r = (__tp || []).find((x: any) => (x.slug === k || x.slug === `${cityKey}-${k}`) && (!x.city || String(x.city).toLowerCase().replace(/\s+/g, "-") === cityKey));
+    if (!r) return { label, id: null };
+    return { label, ptype: k, id: r.id, published: r.is_published !== false, yours: __wc(r.intro_copy) + __wc(r.neighbourhood_copy) + __wc(r.buyer_guide_copy), auto: __wc(r.seo_intro) + __wc(r.seo_body) + __wc(r.seo_long), view: isLocal ? `/${cityKey}/${r.slug}?siteDomain=${encodeURIComponent(site.domain || "")}` : `https://${site.domain}/${cityKey}/${r.slug}` };
+  });
+}
+let typePage: any = null;
+if (site && tab === "types" && typeId) { const { data: __one } = await supabase.from("intent_pages").select("*").eq("id", typeId).eq("site_id", site.id).maybeSingle(); typePage = __one || null; }
+const typeRow = typePage ? typeRows.find((t: any) => t.id === typePage.id) : null;
+const typeLabel = typeRow?.label || "Homes";
+const typeAuto = typePage ? [typePage.seo_intro, typePage.seo_body, typePage.seo_long].filter(Boolean).join("\n\n") : "";
+const cityLabel = String(site?.city || "").replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhomes: "townhouse", "mobile-homes": "mobile", land: "land" };
 ---
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Area copy · Locus Admin</title>
+    <title>Write your pages · Locus Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style>
@@ -112,7 +169,7 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
     <div class="page">
       <AdminSidebar active="areas" />
       <main class="main">
-        <h1>Area copy</h1>
+        <h1>Write your pages</h1>
         <p class="sub">Give a site its own version of an area page. bc.realestate keeps the shared, factual copy; an agent site can say it in the agent's own voice. Any field left blank uses the shared copy. Pages with their own version count as original content for Google; the rest point Google to bc.realestate.</p>
         {msg && <div class="msg">{msg}</div>}
 
@@ -124,10 +181,84 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
               {(sites || []).map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain}) · {s.city}</option>)}
             </select>
           </div>
-          <noscript><button class="btn">Go</button></noscript>
+          <input type="hidden" name="tab" value={tab} /><noscript><button class="btn">Go</button></noscript>
         </form>
-
         {site && (
+          <div class="areas" style="margin:0 0 18px;">
+            <a class:list={[{ on: tab === "areas" }]} href={`/admin/area-copy?site=${encodeURIComponent(site.id)}`}>Areas</a>
+            <a class:list={[{ on: tab === "types" }]} href={`/admin/area-copy?site=${encodeURIComponent(site.id)}&tab=types`}>Types</a>
+            <a style="opacity:.45;cursor:default;" title="Coming later">Collections · soon</a>
+          </div>
+        )}
+
+        {site && tab === "types" && (
+          <div class="card">
+            <p style="margin:0 0 6px;"><strong>Property-type pages</strong></p>
+            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Pick a page and write it here, the same way as areas: answer the questions, write the draft, check it, then Save. "Auto" is the market guide the old monthly rewrite left on the page; you can remove it when you save your own copy.</p>
+            {typeRows.map((t: any) => (
+              <div style={`display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 10px;border-top:1px solid #eee9e0;${typePage && t.id === typePage.id ? "background:#f3f7f6;border-radius:10px;" : ""}`}>
+                <strong style="min-width:130px;">{t.label}</strong>
+                {t.id ? (
+                  <>
+                    <span class="tag" style={t.yours >= 150 ? "" : "background:#fff4e5;color:#9a5b00;"}>{t.yours >= 150 ? `Page copy · ${t.yours} words` : t.yours ? `Short · ${t.yours} words` : "Not written yet"}</span>
+                    {t.auto > 0 && <span class="hint">+ {t.auto} words auto</span>}
+                    {!t.published && <span class="tag" style="background:#eee;color:#666;">Hidden</span>}
+                    <span style="flex:1;"></span>
+                    <a href={t.view} target="_blank" rel="noopener" style="color:#2f6f73;font-weight:600;">View ↗</a>
+                    <a class:list={["btn", { ghost: !(typePage && t.id === typePage.id) }]} style="text-decoration:none;" href={`/admin/area-copy?site=${encodeURIComponent(site.id)}&tab=types&type=${encodeURIComponent(t.id)}#draft-card`}>{typePage && t.id === typePage.id ? "Writing" : "Write"}</a>
+                  </>
+                ) : <span class="hint">No {t.label.toLowerCase()} page on this site</span>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {site && tab === "types" && typePage && (
+          <div class="card" id="draft-card">
+            <p style="margin:0 0 6px;"><strong>Write {cityLabel} {typeLabel.toLowerCase()} with AI</strong></p>
+            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Answer a few questions in your own words. The AI turns your answers into the page and fills the fields below for you to edit. Nothing is saved until you click Save. Your answers are what make the page original, so be specific.</p>
+            {TYPE_QUESTIONS(typeLabel, cityLabel).map(([k, q]) => (
+              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;">{typePage?.answers?.[k] || ""}</textarea></div>
+            ))}
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn ghost" id="draft-btn">Write the draft</button>
+              <span id="draft-status" class="hint"></span>
+            </div>
+          </div>
+        )}
+        {site && tab === "types" && typePage && (
+          <form method="POST" class="card" data-kind="type" data-id={typePage.id} data-ptype={PTYPE[typeRow?.ptype || "homes"] || ""}>
+            <input type="hidden" name="site" value={site.id} />
+            <input type="hidden" name="area" value={`type-${typePage.id}`} />
+            <input type="hidden" name="type_id" value={typePage.id} />
+            <p style="margin:0 0 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+              <strong style="font-size:1.15rem;">{cityLabel} {typeLabel}</strong>
+              <span class="tag">{typeRow && typeRow.yours >= 150 ? `${typeRow.yours} words of page copy` : "Page copy is short"}</span>
+              {typeRow?.view && <a href={typeRow.view} target="_blank" rel="noopener" style="color:#2f6f73;font-weight:600;">View page ↗</a>}
+              <a href={`/admin/intent-pages/${typePage.id}/edit`} class="hint" style="margin-left:auto;">Filters &amp; settings →</a>
+            </p>
+            {TYPE_FIELDS.map(([k, label, hint, multi]) => (
+              <div style="margin:0 0 18px;">
+                <label>{label} <span class="hint">· {hint}</span></label>
+                {multi ? <textarea name={k} class:list={[{ long: k === "neighbourhood_copy" || k === "buyer_guide_copy" }]}>{typePage?.[k] || ""}</textarea>
+                       : <input type="text" name={k} value={typePage?.[k] || ""} />}
+              </div>
+            ))}
+            {typeAuto && (
+              <div style="margin:0 0 18px;">
+                <label>Old auto market guide <span class="hint">· {typeAuto.split(/\s+/).filter(Boolean).length} words, written by the old monthly AI rewrite, also shown on the page</span></label>
+                <div class="shared">{typeAuto}</div>
+                <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin-top:10px;"><input type="checkbox" name="drop_auto" value="1" style="width:auto;" /> Remove the old auto market guide when I save (recommended once your own copy is in)</label>
+              </div>
+            )}
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="btn ghost" id="check-btn">Check this page</button><div id="check-out" style="flex-basis:100%;order:9;"></div>
+              <button class="btn" name="_action" value="save_type">Save</button>
+            </div>
+          </form>
+        )}
+
+        {site && tab !== "types" && (
           <div class="card">
             <label>Area <span class="hint">· <span class="dot">●</span> = this site has its own version</span></label>
             <div class="areas">
@@ -137,7 +268,7 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
           </div>
         )}
 
-        {site && boundary && (
+        {site && boundary && tab !== "types" && (
           <div class="card" id="draft-card">
             <p style="margin:0 0 6px;"><strong>Write {isPortal ? "an original version" : "my version"} with AI</strong></p>
             <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Answer a few questions in your own words. The AI turns your answers into the page{isPortal ? " in your own voice" : " in your voice"}, using only your facts and the shared notes, and fills the fields below for you to edit. Nothing is saved until you click Save. Your answers are what make the page original, so be specific.</p>
@@ -150,7 +281,7 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
             </div>
           </div>
         )}
-        {site && boundary && (
+        {site && boundary && tab !== "types" && (
           <form method="POST" class="card">
             <input type="hidden" name="site" value={site.id} />
             <input type="hidden" name="area" value={boundary.area_slug} />
@@ -197,11 +328,15 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
           var answers = {}; boxes.forEach(function (b) { answers[b.dataset.answer] = b.value; });
           btn.disabled = true; st.textContent = "Writing… this takes 20 to 40 seconds.";
           try {
-            var r = await fetch("/admin/api/area-copy-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: form.querySelector('[name=site]').value, area: form.querySelector('[name=area]').value, answers: answers }) });
+            var isType = form.dataset.kind === "type"; // copy-hub-types-v1
+            var r = isType
+              ? await fetch("/admin/api/intent-write", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: form.dataset.id, answers: answers, heading: (form.querySelector('[name=hero_heading]') || {}).value || "", filters: form.dataset.ptype ? { property_type: form.dataset.ptype } : {}, questions: Array.prototype.map.call(boxes, function (b) { return (b.previousElementSibling && b.previousElementSibling.textContent) || ""; }) }) })
+              : await fetch("/admin/api/area-copy-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: form.querySelector('[name=site]').value, area: form.querySelector('[name=area]').value, answers: answers }) });
             var o = await r.json().catch(function () { return {}; });
-            if (!r.ok || !o.draft) { st.textContent = o.error || "Something went wrong. Try again."; return; }
-            ["intro_copy", "neighbourhood_copy", "seo_long", "meta_description", "seo_heading"].forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); if (el && o.draft[k]) el.value = String(o.draft[k]); });
-            st.textContent = "Draft filled in below (" + o.overlap + "% overlap with the shared copy). Read it, fix anything that isn't right, then Save.";
+            var d = isType ? o.fields : o.draft;
+            if (!r.ok || !d) { st.textContent = o.error || "Something went wrong. Try again."; return; }
+            Object.keys(d).forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); if (el && d[k] && !el.readOnly) { el.value = String(d[k]); el.style.background = "#fffbe6"; } });
+            st.textContent = isType ? "Draft filled in below (highlighted). Read it, fix anything that isn't right, then Save." : "Draft filled in below (" + o.overlap + "% overlap with the shared copy). Read it, fix anything that isn't right, then Save.";
             form.scrollIntoView({ behavior: "smooth", block: "start" }); var __cb = document.getElementById("check-btn"); if (__cb) __cb.click(); // area-copy-check-v1
           } catch (e) { st.textContent = "Could not reach the writer. Try again."; }
           finally { btn.disabled = false; }
@@ -217,10 +352,12 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
         var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
         var labels = { originality: "Original", local_detail: "Local detail", buyer_usefulness: "Useful to buyers", voice: "Sounds like you", structure: "Structure" };
         cb.addEventListener("click", async function () {
-          var fields = {}; ["intro_copy", "neighbourhood_copy", "seo_long", "meta_description"].forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); fields[k] = el ? el.value : ""; });
+          var isType = form.dataset.kind === "type"; // copy-hub-types-v1
+          var fields = {}; (isType ? ["hero_heading", "intro_copy", "neighbourhood_copy", "buyer_guide_copy", "meta_description"] : ["intro_copy", "neighbourhood_copy", "seo_long", "meta_description"]).forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); fields[k] = el ? el.value : ""; });
+          var dropEl = form.querySelector("[name=drop_auto]");
           cb.disabled = true; out.innerHTML = '<p class="hint">Checking the page… about 15 seconds.</p>';
           try {
-            var r = await fetch("/admin/api/area-copy-check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: form.querySelector("[name=site]").value, area: form.querySelector("[name=area]").value, fields: fields }) });
+            var r = await fetch("/admin/api/area-copy-check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(isType ? { kind: "intent", id: form.dataset.id, fields: fields, skip_auto: !!(dropEl && dropEl.checked) } : { site: form.querySelector("[name=site]").value, area: form.querySelector("[name=area]").value, fields: fields }) });
             var o = await r.json().catch(function () { return {}; });
             if (!r.ok || !o.review) { out.innerHTML = '<p class="msg">' + esc(o.error || "Something went wrong. Try again.") + "</p>"; return; }
             var v = o.review, s = Number(v.score) || 0, sc = v.scores || {};
@@ -229,7 +366,7 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
             var qs = (v.questions || []).filter(Boolean); var tw = (v.tweaks || []).filter(Boolean).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("");
             var gp = (v.generic_phrases || []).filter(Boolean).map(function (p) { return '<span class="tag" style="background:#fdecea;color:#b42318;">' + esc(p) + "</span>"; }).join(" ");
             out.innerHTML = '<div style="border:1.5px solid ' + col + ';border-radius:14px;padding:16px 18px;margin-top:6px;background:#fff;">'
-              + '<p style="margin:0 0 8px;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;"><strong style="font-size:1.6rem;color:' + col + ';">' + s + '/100</strong><strong>' + esc(v.verdict) + '</strong><span class="hint">' + o.words + " words · " + o.overlap + "% overlap with the shared copy</span></p>"
+              + '<p style="margin:0 0 8px;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;"><strong style="font-size:1.6rem;color:' + col + ';">' + s + '/100</strong><strong>' + esc(v.verdict) + '</strong><span class="hint">' + o.words + " words" + (isType ? "" : " · " + o.overlap + "% overlap with the shared copy") + "</span></p>"
               + '<p style="margin:0 0 10px;display:flex;gap:6px;flex-wrap:wrap;">' + chips + "</p>"
               + (v.strength ? '<p style="margin:0 0 10px;"><strong>Best part:</strong> ' + esc(v.strength) + "</p>" : "")
               + (qs.length ? '<div style="margin:0 0 12px;padding:12px 14px;background:#f3f7f6;border-radius:10px;"><p style="margin:0 0 6px;"><strong>Questions for you</strong> <span class="hint">· your answers improve the page more than any rewrite</span></p>' + qs.map(function (q, i) { return '<label style="display:block;margin:10px 0 4px;font-weight:600;">' + esc(q) + '</label><textarea data-q="' + i + '" style="min-height:48px;width:100%;"></textarea>'; }).join("") + '<button type="button" class="btn" id="q-redraft" style="margin-top:10px;">Add to my answers &amp; redraft</button></div>' : "")

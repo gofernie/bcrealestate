@@ -9,7 +9,7 @@ const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as 
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
 export const POST: APIRoute = async ({ request, cookies }) => {
-  const me = await getAdminUser(cookies);
+  const me = await getAdminUser(cookies); if (!me) return json({ error: "Not signed in" }, 401); // intent-write-all-q-v1
   try {
     const b: any = await request.json();
     const key = env("ANTHROPIC_API_KEY"); if (!key) return json({ error: "No ANTHROPIC_API_KEY" }, 500);
@@ -29,7 +29,7 @@ MATCHING HOMES RIGHT NOW: ${b.count ?? "unknown"}
 ${agent ? `AGENT: ${agent}` : ""}${site?.about_text ? `\nAGENT ABOUT (for voice only): ${String(site.about_text).slice(0, 800)}` : ""}
 
 THE AGENT'S OWN ANSWERS (the most important input; build the copy around these and keep their specifics):
-${[0, 1, 2].map((i) => `- ${(b.questions || [])[i] || ["What they would tell a buyer", "Where they would send buyers to look", "Local tips or watch-outs"][i]}: ${a["q" + (i + 1)] || "(not answered)"}`).join("\n")}
+${[...Array(Math.max(3, (b.questions || []).length)).keys()].map((i) => `- ${(b.questions || [])[i] || ["What they would tell a buyer", "Where they would send buyers to look", "Local tips or watch-outs"][i]}: ${a["q" + (i + 1)] || "(not answered)"}`).join("\n")}
 
 
 MARKET DATA (background only):

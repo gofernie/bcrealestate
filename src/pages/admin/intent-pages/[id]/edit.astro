@@ -632,6 +632,51 @@ select {
   <label style="display:block;margin-bottom:12px;"><span style="font-size:13px;font-weight:600;">Any local tip or watch-out?</span><textarea data-ai="q3" rows="2" style="width:100%;" placeholder="e.g. Check ceiling heights in older basements. Some lenders only count half the rent."></textarea></label>
   <button type="button" id="ai-write-btn" style="background:#1f2a30;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-weight:600;cursor:pointer;">Write copy</button>
   <span id="ai-write-status" style="margin-left:10px;font-size:13px;opacity:.75;"></span>
+  <button type="button" id="ai-check-btn" style="margin-left:8px;background:#fff;color:#1f2a30;border:1.5px solid #1f2a30;border-radius:8px;padding:9px 16px;font-weight:600;cursor:pointer;">Check this page</button>
+  <div id="ai-check-out"></div>
+  <script is:inline>
+  // check-intent-v1: score this page's copy, ask for missing facts, rewrite with the answers (advice only)
+  (function () {
+    var cb = document.getElementById("ai-check-btn"); if (!cb) return;
+    var m = location.pathname.match(/intent-pages\/([^/]+)\/edit/); if (!m) return;
+    var out = document.getElementById("ai-check-out"), form = cb.closest("form");
+    var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+    var chip = "display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:#e8f1ee;color:#2f6f73;margin:0 6px 6px 0;";
+    var labels = { originality: "Original", local_detail: "Local detail", buyer_usefulness: "Useful to buyers", voice: "Sounds like you", structure: "Structure" };
+    cb.addEventListener("click", async function () {
+      var fields = {}; ["hero_heading", "intro_copy", "neighbourhood_copy", "buyer_guide_copy", "meta_description"].forEach(function (k) { var el = form.querySelector('[name="' + k + '"]'); fields[k] = el ? el.value : ""; });
+      cb.disabled = true; out.innerHTML = '<p style="font-size:13px;opacity:.75;margin:10px 0 0;">Checking the page… about 15 seconds.</p>';
+      try {
+        var r = await fetch("/admin/api/area-copy-check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "intent", id: m[1], fields: fields }) });
+        var o = await r.json().catch(function () { return {}; });
+        if (!r.ok || !o.review) { out.innerHTML = '<p style="margin:10px 0 0;color:#b42318;">' + esc(o.error || "Something went wrong. Try again.") + "</p>"; return; }
+        var v = o.review, s = Number(v.score) || 0, sc = v.scores || {};
+        var col = s >= 80 ? "#1f7a4d" : s >= 60 ? "#b7791f" : "#b42318";
+        var qs = (v.questions || []).filter(Boolean);
+        var chips = Object.keys(labels).map(function (k) { return '<span style="' + chip + '">' + labels[k] + " " + esc(sc[k] != null ? sc[k] : "-") + "/10</span>"; }).join("");
+        var tw = (v.tweaks || []).filter(Boolean).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("");
+        var gp = (v.generic_phrases || []).filter(Boolean).map(function (p) { return '<span style="' + chip + 'background:#fdecea;color:#b42318;">' + esc(p) + "</span>"; }).join("");
+        out.innerHTML = '<div style="border:1.5px solid ' + col + ';border-radius:12px;padding:14px 16px;margin-top:12px;background:#fff;">'
+          + '<p style="margin:0 0 8px;"><strong style="font-size:1.5rem;color:' + col + ';">' + s + '/100</strong> &nbsp;<strong>' + esc(v.verdict) + '</strong> <span style="font-size:12px;opacity:.7;">· ' + o.words + " words</span></p>"
+          + '<p style="margin:0 0 8px;">' + chips + "</p>"
+          + (v.strength ? '<p style="margin:0 0 10px;"><strong>Best part:</strong> ' + esc(v.strength) + "</p>" : "")
+          + (qs.length ? '<div style="margin:0 0 12px;padding:12px 14px;background:#f3f7f6;border-radius:10px;"><p style="margin:0 0 6px;"><strong>Questions for you</strong> <span style="font-size:12px;opacity:.7;">· your answers improve the page more than any rewrite</span></p>' + qs.map(function (q, i) { return '<label style="display:block;margin:10px 0 4px;font-weight:600;font-size:13px;">' + esc(q) + '</label><textarea data-q="' + i + '" rows="2" style="width:100%;"></textarea>'; }).join("") + '<button type="button" id="q-redraft" style="margin-top:10px;background:#1f2a30;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:600;cursor:pointer;">Add to my answers &amp; rewrite</button></div>' : "")
+          + (tw ? '<p style="margin:0 0 4px;"><strong>Wording tweaks</strong></p><ol style="margin:0 0 10px;padding-left:20px;">' + tw + "</ol>" : "")
+          + (gp ? '<p style="margin:0 0 4px;"><strong>Generic phrases to rewrite</strong></p><p style="margin:0;">' + gp + "</p>" : "")
+          + '<p style="font-size:12px;opacity:.7;margin:10px 0 0;">Advice only. Answer the questions to rewrite, or edit the fields, then Save.</p></div>';
+        var qb = document.getElementById("q-redraft");
+        if (qb) qb.addEventListener("click", function () {
+          var add = []; out.querySelectorAll("[data-q]").forEach(function (t) { if (t.value.trim()) add.push(qs[+t.dataset.q] + " " + t.value.trim()); });
+          if (!add.length) { alert("Answer at least one question first."); return; }
+          var last = document.querySelector('#ai-write [data-ai="q3"]') || document.querySelectorAll("#ai-write [data-ai]")[2];
+          if (last) last.value = (last.value.trim() ? last.value.trim() + "\n\n" : "") + add.join("\n");
+          var wb = document.getElementById("ai-write-btn"); if (wb) { wb.scrollIntoView({ behavior: "smooth", block: "center" }); wb.click(); }
+        });
+      } catch (e) { out.innerHTML = '<p style="margin:10px 0 0;color:#b42318;">Could not reach the reviewer. Try again.</p>'; }
+      finally { cb.disabled = false; }
+    });
+  })();
+  </script>
 </div>
 <script is:inline>
 (() => {
@@ -651,7 +696,7 @@ select {
       const res = await fetch("/admin/api/intent-write", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: m[1], answers, filters, count, heading, questions: [...box.querySelectorAll("[data-ai]")].map((t) => t.previousElementSibling?.textContent || "") }) });
       const j = await res.json(); if (!res.ok || !j.fields) throw new Error(j.error || "Failed");
       for (const [k, v] of Object.entries(j.fields)) form.querySelectorAll(`[name="${k}"]`).forEach((el) => { if (!el.readOnly) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.style.background = "#fffbe6"; } });
-      st.textContent = "Done. Review the highlighted fields, then Save.";
+      st.textContent = "Done. Review the highlighted fields, then Save."; document.getElementById("ai-check-btn")?.click(); // check-intent-v1
     } catch (err) { st.textContent = "Couldn't write: " + err.message; }
     btn.disabled = false;
   });
