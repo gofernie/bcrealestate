@@ -221,7 +221,7 @@
   var css = document.createElement("style");
   css.textContent =
     ".lp-wrap{position:relative}.lp-wrap img{user-select:none;-webkit-user-drag:none}" +
-    ".lp-btn{position:absolute;top:50%;z-index:3;transform:translateY(-50%);width:30px;height:30px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.92);color:#111;font:700 19px/28px system-ui,sans-serif;text-align:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .15s}" +
+    ".lp-btn{position:absolute;top:50%;z-index:3;transform:translateY(-50%);width:34px;height:34px;padding:0;border:1px solid rgba(255,255,255,.4);border-radius:50%;background:rgba(17,17,17,.42);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);color:transparent;font-size:0;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .15s,background .15s,transform .15s}.lp-btn:hover{background:rgba(17,17,17,.68);transform:translateY(-50%) scale(1.06)}.lp-btn::before{content:\"\";position:absolute;left:50%;top:50%;width:8px;height:8px;border:solid #fff;border-width:0 2px 2px 0}.lp-prev::before{transform:translate(-30%,-50%) rotate(135deg)}.lp-next::before{transform:translate(-70%,-50%) rotate(-45deg)}" + /* card-arrows-v2 */
     ".lp-prev{left:9px}.lp-next{right:9px}" +
     ".lp-count{position:absolute;right:9px;bottom:9px;z-index:3;padding:2px 8px;border-radius:10px;background:rgba(0,0,0,.6);color:#fff;font:600 11px/16px system-ui,sans-serif;opacity:0;pointer-events:none}" +
     /* popups: arrows + count once photos are in */

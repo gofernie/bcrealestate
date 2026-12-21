@@ -1,3 +1,4 @@
+import { palette, styledScene } from "./heroStyles"; // banner-style-v1
 // hero-art-v1: wide flat illustration for type/area page banners, in the Local News card style (soft monotone sky, sun, hills, ink-outlined buildings).
 // Pure string SVG. Kind picks the scene; the hue drifts per kind so pages feel related but distinct.
 const hsl = (h: number, s: number, l: number) => {
@@ -7,6 +8,7 @@ const hsl = (h: number, s: number, l: number) => {
   return "#" + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
 };
 /* colour-mode-v1: vibrant and original modes may go past the muted 60% saturation ceiling */
+const mixHex = (a: string, b: string, t: number) => { const p = (c: string) => { const n = parseInt(String(c).replace("#", ""), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }; const x = p(a), y = p(b); return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); };
 const satCap = (sat: number) => (sat > 2.2 ? 88 : 60);
 const HUE: Record<string, number> = { house: 32, townhouse: 205, condo: 222, mobile: 165, lot: 88, acreage: 60, waterfront: 195, area: 175, guides: 140, about: 24, market: 212 };
 
@@ -60,18 +62,20 @@ export function areaArt(name: string, text = "") {
   return { kind, hue, seed: h };
 }
 
-export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "", areaSlug = "", exact?: string) {
+export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "", areaSlug = "", exact?: string, pal?: any /* palette-v1: full complementary palette from the brand colour */) {
   const h = hue ?? HUE[kind] ?? 175;
   // tones-v1: one hue, a spread of tones; each page shuffles which tone the main shapes get and nudges lightness, so pages differ
   let ts = (seed * 40503 + [...kind].reduce((t, c) => t * 33 + c.charCodeAt(0), 5)) >>> 0;
   const tr = () => { ts = (ts * 1103515245 + 12345) >>> 0; return (ts >>> 8) / 16777216; };
   const S = (v: number) => Math.min(satCap(sat), v * sat);
-  const bg = hsl(h, S(16), 94), ink = heroArtInk(kind, h, sat, seed, exact), hillTone = hsl(h, S(14), 87);
+  let bg = hsl(h, S(16), 94), ink = heroArtInk(kind, h, sat, seed, exact), hillTone = hsl(h, S(14), 87);
+  if (pal) { bg = pal.sky; hillTone = pal.ridges[0]; }
   const toneSet = [hsl(h, S(14), 86 - Math.round(tr() * 4)), hsl(h, S(20), 72 + Math.round(tr() * 6)), hsl(h, S(26), 56 + Math.round(tr() * 8)), hsl(h, S(30), 42 + Math.round(tr() * 8))];
   for (let i = toneSet.length - 1; i > 0; i--) { const j = Math.floor(tr() * (i + 1)); [toneSet[i], toneSet[j]] = [toneSet[j], toneSet[i]]; }
-  const [pale, mid, deep] = toneSet;
+  let [pale, mid, deep] = toneSet; if (pal) { mid = pal.tree2; }
   const W = 1200, H = 300, G = 250; // ground line
-  const sunX = 980 + (seed % 5) * 30;
+  const __su = (() => { let q = (Math.abs(Math.round(seed)) * 2246822519 + 3266489917) >>> 0; const rr = () => { q = (q * 1664525 + 1013904223) >>> 0; return q / 4294967296; }; const z = rr(); return { x: Math.round(z < 0.35 ? 110 + rr() * 320 : z < 0.6 ? 470 + rr() * 240 : 870 + rr() * 250), y: Math.round(44 + rr() * 62), r: Math.round(18 + rr() * 30) }; })(); /* sun-mix-v1 */
+  const sunX = __su.x;
   const house = (x: number, y: number, w: number, fill: string) =>
     `<path d="M${x} ${y} V${y - w * .55} L${x + w / 2} ${y - w * .95} L${x + w} ${y - w * .55} V${y}Z" fill="${fill}" stroke="${ink}" stroke-width="2.5"/>` +
     `<rect x="${x + w * .4}" y="${y - w * .36}" width="${w * .2}" height="${w * .36}" fill="${ink}"/>` +
@@ -80,8 +84,8 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
   const tree = (x: number, y: number, s = 1, fill = mid) =>
     `<rect x="${x - 2.5}" y="${y - 12 * s}" width="5" height="${12 * s}" fill="${ink}"/><path d="M${x} ${y - 58 * s} L${x + 18 * s} ${y - 12 * s} H${x - 18 * s}Z" fill="${fill}" stroke="${ink}" stroke-width="2"/>`;
   /* sun-glow-v1: the sun is a soft lit disc with a faint halo, not a flat circle */
-  const sid = "sg" + Math.abs(Math.round(seed * 7919 + sunX)) % 100000;
-  const sky = `<defs><radialGradient id="${sid}" cx=".42" cy=".38" r=".62"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".55" stop-color="${hillTone}" stop-opacity="1"/><stop offset="1" stop-color="${hillTone}" stop-opacity=".85"/></radialGradient><radialGradient id="${sid}h"><stop offset=".45" stop-color="${hillTone}" stop-opacity=".35"/><stop offset="1" stop-color="${hillTone}" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="${bg}"/><circle cx="${sunX}" cy="78" r="84" fill="url(#${sid}h)"/><circle cx="${sunX}" cy="78" r="38" fill="url(#${sid})"/>`;
+  const sid = "sg" + Math.abs(Math.round(seed * 7919 + sunX + h * 131)) % 100000; /* palette-v1: hue in the id so two banners on one page never share a gradient */
+  const sky = `<defs><radialGradient id="${sid}" cx=".42" cy=".38" r=".62"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".55" stop-color="${pal ? mixHex(pal.sun, hillTone, 0.4) : hillTone}" stop-opacity="1"/><stop offset="1" stop-color="${hillTone}" stop-opacity=".85"/></radialGradient><radialGradient id="${sid}h"><stop offset=".45" stop-color="${hillTone}" stop-opacity=".35"/><stop offset="1" stop-color="${hillTone}" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="${bg}"/><circle cx="${sunX}" cy="${__su.y}" r="${Math.round(__su.r * 2.2)}" fill="url(#${sid}h)"/><circle cx="${sunX}" cy="${__su.y}" r="${__su.r}" fill="url(#${sid})"/>`;
   // ground-vary-v2: every page gets its own rolling ground line (stable per page), rolling across the whole width with no flat runs;
   // dips stay above the stats band so the band always meets a curve
   let rs = (seed * 2654435761 + [...kind].reduce((t, c) => t * 31 + c.charCodeAt(0), 7)) >>> 0;
@@ -98,7 +102,8 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
   const hills = `<path d="${roll(G - 30, 20, 4)} V${H} H-9000Z" fill="${hillTone}"/>`;
   // far-v1 (hero-v2 preview): faint far ridge, distant trees and a few birds across the left so the strip reads as one landscape
   // far-v2: fuller background - soft clouds, a far ridge with tree groves and tiny houses, a closer row of trees on the hills, two small flocks
-  const farTone = hsl(h, S(10), 90), farTree = hsl(h, S(12), 81), midTree = hsl(h, S(16), 72);
+  let farTone = hsl(h, S(10), 90), farTree = hsl(h, S(12), 81), midTree = hsl(h, S(16), 72);
+  if (pal) { farTone = mixHex(pal.ridges[0], pal.sky, 0.55); farTree = mixHex(pal.tree2, pal.sky, 0.55); midTree = mixHex(pal.tree2, pal.sky, 0.3); }
   const tri = (x: number, y: number, sc: number, fill: string) => `<path d="M${x} ${Math.round(y - 58 * sc)} L${Math.round(x + 18 * sc)} ${y} H${Math.round(x - 18 * sc)}Z" fill="${fill}"/>`;
   const clouds = Array.from({ length: 7 }, () => { const x = Math.round(-3200 + tr() * 3800), y = Math.round(34 + tr() * 60), w = 40 + Math.round(tr() * 40); return `<g fill="#fff" opacity=".75"><ellipse cx="${x}" cy="${y}" rx="${w}" ry="${Math.round(w * .32)}"/><ellipse cx="${x - Math.round(w * .45)}" cy="${y + 4}" rx="${Math.round(w * .5)}" ry="${Math.round(w * .24)}"/><ellipse cx="${x + Math.round(w * .2)}" cy="${y - Math.round(w * .18)}" rx="${Math.round(w * .45)}" ry="${Math.round(w * .3)}"/></g>`; }).join("");
   const groves = Array.from({ length: 10 }, () => { const cx = Math.round(-3400 + tr() * 4000), n = 3 + Math.floor(tr() * 4); return Array.from({ length: n }, (_, i) => tri(cx + i * Math.round(9 + tr() * 7), G - 44 - Math.round(tr() * 8), 0.3 + tr() * 0.22, farTree)).join(""); }).join("");
@@ -121,11 +126,11 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
   const midTrees = `<g class="far">${Array.from({ length: 15 }, () => tri(Math.round(-3300 + tr() * 3900), G - 22 - Math.round(tr() * 10), 0.42 + tr() * 0.3, midTree)).join("")}</g>`;
   /* ground-gradient-v1: the foreground ground fades from the ink colour at its crest to a softer tint at the bottom edge, instead of a flat block */
   const gd = `${roll(G, 14, 3)} V${H} H-9000Z`;
-  const gid = "hg" + Math.abs(Math.round(seed * 9973 + G)) % 100000;
+  const gid = "hg" + Math.abs(Math.round(seed * 9973 + G + h * 137)) % 100000;
   const ground = `<defs><linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="0" y1="${G - 24}" x2="0" y2="${H}"><stop offset="0" stop-color="${ink}"/><stop offset=".55" stop-color="${ink}" stop-opacity=".82"/><stop offset="1" stop-color="${ink}" stop-opacity=".5"/></linearGradient><radialGradient id="${gid}r" gradientUnits="userSpaceOnUse" cx="${W * .62}" cy="${G - 10}" r="${W * .55}"><stop offset="0" stop-color="#fff" stop-opacity=".14"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><path d="${gd}" fill="url(#${gid})"/><path d="${gd}" fill="url(#${gid}r)"/>`;
   const land = { pale, mid, deep }; /* indy-colours-v1: buildings use fixed heritage palettes, independent of the accent; landscape stays accent-tinted */ const BLD = [["#c9b79c", "#7d8f86", "#a0645a"], ["#d3c6ad", "#b59a7a", "#9a5f55"], ["#c9b79c", "#7f93a0", "#a0645a"], ["#d3c6ad", "#6f8279", "#b0705a"]];
   let fg = "";
-  { const BLD_OK = BLD.filter((_, i) => !((h >= 70 && h <= 170 && (i === 0 || i === 3)) || (h >= 180 && h <= 250 && i === 2))); /* indy-contrast-v1: skip palettes that blend with the accent */ const [pale, mid, deep] = BLD_OK[(seed + kind.length) % BLD_OK.length]; switch (kind) {
+  { const BLD_OK = BLD.filter((_, i) => !((h >= 70 && h <= 170 && (i === 0 || i === 3)) || (h >= 180 && h <= 250 && i === 2))); /* indy-contrast-v1: skip palettes that blend with the accent */ const [pale, mid, deep] = (pal ? [pal.wallB, pal.wallC, pal.wallA] : BLD_OK[(seed + kind.length) % BLD_OK.length]); switch (kind) {
     case "house":
       fg = house(560, G, 120, deep) + house(720, G, 150, pale) + house(910, G, 110, mid) + tree(520, G + 2, 1.1) + tree(1060, G + 2, 1.3) + tree(1120, G + 2, .9);
       break;
@@ -154,7 +159,7 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
       break;
     case "lot":
       fg = `<path d="M560 ${G} L640 ${G - 46} H1000 L1080 ${G}Z" fill="${pale}" stroke="${ink}" stroke-width="2.5"/>` +
-        [[640, G - 46], [1000, G - 46], [560, G], [1080, G]].map(([x, y]) => `<line x1="${x}" y1="${y}" x2="${x}" y2="${(y as number) - 34}" stroke="${ink}" stroke-width="3"/><path d="M${x} ${(y as number) - 34} h16 l-6 6 l6 6 h-16z" fill="${deep}"/>`).join("") +
+        [[640, G - 46], [1000, G - 46], [560, G], [1080, G]].map(([x, y]) => `<line x1="${x}" y1="${y}" x2="${x}" y2="${(y as number) - 58}" stroke="${ink}" stroke-width="4"/><path d="M${x} ${(y as number) - 58} h28 l-9 10 l9 10 h-28z" fill="${deep}"/>` /* big-pegs-v1 */).join("") +
         `<path d="M640 ${G - 46} L1000 ${G - 46}" stroke="${ink}" stroke-width="2" stroke-dasharray="8 8"/>` +
         `<rect x="790" y="${G - 88}" width="64" height="40" fill="${bg}" stroke="${ink}" stroke-width="2"/><rect x="818" y="${G - 48}" width="6" height="40" fill="${ink}"/><text x="822" y="${G - 62}" font-family="Georgia,serif" font-size="16" font-weight="700" fill="${ink}" text-anchor="middle">SOLD?</text>`.replace("SOLD?", "LOT") +
         tree(520, G + 2, 1.3) + tree(1110, G + 2, 1.1) + tree(1160, G + 2, 1.4);
@@ -166,7 +171,7 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
         `<rect x="1030" y="${G - 150}" width="30" height="120" rx="14" fill="${pale}" stroke="${ink}" stroke-width="2.5"/>` + tree(560, G - 8, 1.2) + tree(620, G - 12, .9) + tree(1150, G - 30, 1.3);
       break;
     case "waterfront":
-      fg = `<rect x="-9000" y="${G - 20}" width="${W + 9000}" height="${H - G + 20}" fill="${land.mid}"/>` +
+      fg = `<rect x="-9000" y="${G - 20}" width="${W + 9000}" height="${H - G + 20}" fill="${pal ? pal.water[1] : land.mid}"/>` +
         [0, 1, 2].map((r) => `<path d="M-8800 ${G + r * 16} q30 -8 60 0${" t60 0".repeat(166)}" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
         `<path d="M520 ${G - 20} C620 ${G - 70} 820 ${G - 80} 1200 ${G - 70} V${G - 20}Z" fill="${ink}"/>` + house(700, G - 56, 110, deep) + house(860, G - 64, 130, pale) + tree(660, G - 50, 1) + tree(1040, G - 64, 1.2) +
         `<path d="M600 ${G + 22} h90 l-12 14 h-66z" fill="${bg}" stroke="${ink}" stroke-width="2"/><line x1="640" y1="${G + 22}" x2="640" y2="${G - 20}" stroke="${ink}" stroke-width="2.5"/><path d="M642 ${G - 16} L680 ${G + 16} H642Z" fill="${pale}" stroke="${ink}" stroke-width="1.5"/>`;
@@ -322,4 +327,14 @@ export function fernieAreaScene(slug: string, G: number, ink: string, tree: (x: 
     default:
       return ""; // downtown (and anything unknown) keeps the heritage downtown scene
   }
+}
+
+// banner-style-v1: every banner goes through here. No style saved = the classic look, exactly as before.
+// "midcentury" = this file's scenes with the full brand palette; the other styles draw their own scenes (heroStyles.ts).
+export function bannerArt(site: any, kind: string, seed: number, tone: { hue: number; sat: number; exact?: string }, place = "", slug = "") {
+  const style = String(site?.banner_style || "").toLowerCase();
+  const accent = String(site?.accent_color || "");
+  if (style && style !== "midcentury") { const s = styledScene(style, kind, seed + ([...kind].reduce((t, c) => t * 31 + c.charCodeAt(0), 0) % 997), accent, place); if (s) return s; }
+  if (style === "midcentury") { const P = palette(accent || "#2f6f73"); return { svg: heroArt(kind, seed, tone.hue, tone.sat, place, slug, tone.exact, P), bg: P.sky, ink: heroArtInk(kind, tone.hue, tone.sat, seed, tone.exact) }; }
+  return { svg: heroArt(kind, seed, tone.hue, tone.sat, place, slug, tone.exact), bg: heroArtBg(kind, tone.hue, tone.sat), ink: heroArtInk(kind, tone.hue, tone.sat, seed, tone.exact) };
 }

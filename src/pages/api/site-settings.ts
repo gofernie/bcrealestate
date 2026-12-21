@@ -341,6 +341,16 @@ export const POST: APIRoute = async ({ request }) => {
         if (cErr) console.error("colour_mode save failed (run migration 20261215000000?)", cErr.message);
       }
     } catch (e) { console.error("colour mode save failed", e); }
+    /* banner-style-v1: banner style, saved on its own so a missing column cannot block the main save */
+    try {
+      if (typeof data.bannerStyle === "string") {
+        const bs = String(data.bannerStyle || "").toLowerCase();
+        if (["", "midcentury", "paper", "linework", "isometric", "riso"].includes(bs)) {
+          const { error: bErr } = await supabase.from("sites").update({ banner_style: bs || null }).eq("id", siteId);
+          if (bErr) console.error("banner_style save failed (add the sites.banner_style column)", bErr.message);
+        }
+      }
+    } catch (e) { console.error("banner style save failed", e); }
     // settings-purge-v1: cached pages on this site's domain keep the old colour/copy until purged
     try {
       const { data: dr } = await supabase.from("sites").select("domain, city").eq("id", siteId).maybeSingle();
