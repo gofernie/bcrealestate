@@ -44,9 +44,9 @@ export const POST: APIRoute = async ({ request, cookies }) => {
 - structure: no repetition between sections, intro and meta description say something specific, paragraphs earn their place`,
     `Then give an overall score from 0 to 100 and a verdict: "Ready to publish", "Good, a few tweaks" or "Needs more local detail".`,
     `List up to 8 phrases from the page that read as generic, marketing or AI-sounding, copied exactly as they appear. Inside JSON strings use only single quotes (never double quotes) and keep each tweak under 40 words.`,
-    `Give 3 to 5 tweaks, most valuable first. Each must point at a specific sentence or a missing topic. Where a fix needs facts only the agent knows, ask for them as a short question (e.g. "Which streets have the ocean views?"). Never invent facts, names or numbers, and never suggest adding prices or counts that go out of date.`,
+    `Split your advice in two. "questions": up to 5 short, friendly questions asking the agent for facts only they know that would make the page clearly better (e.g. 'A modest increase in price compared with which Nanaimo area?', 'What makes Camas worth the trip?', 'What is the pub called?'). Ask first about things the page hints at but leaves vague. "tweaks": up to 4 wording or structure fixes that need no new facts (repeats, vague phrases, spelling). Never invent facts, names or numbers, and never ask for prices or counts that go out of date.`, // check-questions-v1
     `Also note any spelling or grammar slips briefly in the tweaks if there are several.`,
-    `Return only JSON: {"score": 0, "verdict": "", "scores": {"originality": 0, "local_detail": 0, "buyer_usefulness": 0, "voice": 0, "structure": 0}, "generic_phrases": [""], "tweaks": [""], "strength": "one sentence on what the page does best"}`,
+    `Return only JSON: {"score": 0, "verdict": "", "scores": {"originality": 0, "local_detail": 0, "buyer_usefulness": 0, "voice": 0, "structure": 0}, "generic_phrases": [""], "questions": [""], "tweaks": [""], "strength": "one sentence on what the page does best"}`,
     `THE PAGE:\nHero intro: ${page.intro_copy || "(empty)"}\n\nOverview + guide:\n${page.neighbourhood_copy || "(empty)"}\n\nGuide, continued:\n${page.seo_long || "(empty)"}\n\nMeta description: ${page.meta_description || "(empty)"}`,
   ].join("\n\n");
 

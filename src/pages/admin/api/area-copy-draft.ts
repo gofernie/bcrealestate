@@ -27,7 +27,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const { data: area } = await db.from("area_boundaries").select("*").in("city", [cityRaw, cityRaw.replace(/\s+/g, "-")]).eq("area_slug", String(b.area || "")).maybeSingle();
   if (!area) return json({ error: "Pick an area" }, 400);
   const answers: Record<string, string> = {};
-  for (const [k] of QUESTIONS) { const v = String(b.answers?.[k] || "").trim().slice(0, 1500); if (v) answers[k] = v; }
+  for (const [k] of QUESTIONS) { const v = String(b.answers?.[k] || "").trim().slice(0, 4000); if (v) answers[k] = v; }
   if (Object.keys(answers).length < 2) return json({ error: "Answer at least two questions. Your answers are what make the page original." }, 400);
 
   const isPortal = String(site.domain || "").replace(/^www\./, "") === "bc.realestate";
@@ -41,6 +41,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     `Write the copy for an area page about ${areaName}, a neighbourhood in ${cityName}, British Columbia, on ${site.domain}.`,
     voice,
     `FACTS: use only facts found in the person's answers and the background notes below. Do not add any fact, name, distance, price, statistic or claim that is not there. If something is unclear, leave it out. No numbers that go out of date (prices, counts).`,
+    `KEEP EVERY SPECIFIC: every proper name in the answers (businesses, restaurants, cafes, beaches, parks, streets, schools, roads) must appear in the page by name, with what the person said about it. Never replace a name with a generic phrase like 'good restaurants' or 'local cafes'.`,
+    `NO REPEATS: each section has its own job. Intro = one specific hook. Overview = what the place is like day to day. Guide = who buys, the homes, what to check, local knowledge. Say each point once in the whole page; if the answers are short, write less rather than restating. Do not add vague closing lines like 'a local secret' unless the answer gives the actual detail.`, // keep-names-v1
     `ORIGINALITY: the background notes are published elsewhere. Do not reuse their sentences or phrasing; build the page around the person's answers, which are the original part.`,
     `STYLE: plain, specific Canadian English, short sentences, no hype words (nestled, boasts, vibrant, gem, haven, paradise), no em dashes. Inside the JSON strings never use double quotes; use single quotes if you need to quote something.`,
     `Return only JSON, no other text: {"intro_copy": "1-2 sentences for under the page heading", "neighbourhood_copy": "3 paragraphs separated by a blank line; paragraph 1 is a short overview", "seo_long": "2-3 more paragraphs separated by a blank line, including what to check before buying if the answers cover it", "meta_description": "about 150 characters", "seo_heading": "${areaName} Area Guide"}`,
