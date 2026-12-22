@@ -596,6 +596,7 @@
     if (!ensureBlock()) return;
     const tabs = tabsFor(d);
     if (!tabs.length) return off();
+    if (key !== state.key) { state.key = key; state.tab = tabs[0][0]; state.roomView = "list"; } /* tabs-reset-v1: each new listing opens on the first tab */
     if (!tabs.some(([id]) => id === state.tab)) state.tab = tabs[0][0];
     // If the listing already has a floor plan, the Rooms question asks about the layout instead of for the plan
     const hasPlan = (() => { try { return JSON.parse(window.__sheetActiveCard?.dataset.floorplans || "[]").length > 0; } catch { return false; } })();
