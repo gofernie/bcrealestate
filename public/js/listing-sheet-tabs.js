@@ -748,10 +748,10 @@
     color: #152536 !important; font-weight: 750 !important; transition: transform .12s ease, border-color .12s ease, background .12s ease !important;
   }
   #preview-sheet.has-sheet-cta .decision-actions > .decision-btn:hover { transform: translateY(-1px) !important; }
-  #preview-sheet.has-sheet-cta .decision-btn--love:hover, #preview-sheet.has-sheet-cta .decision-btn--love.is-selected { border-color: #e0718f !important; background: #fdeef2 !important; }
-  #preview-sheet.has-sheet-cta .decision-btn--maybe:hover, #preview-sheet.has-sheet-cta .decision-btn--maybe.is-selected { border-color: #e0a245 !important; background: #fdf4e4 !important; }
-  #preview-sheet.has-sheet-cta .decision-btn--pass:hover, #preview-sheet.has-sheet-cta .decision-btn--pass.is-selected { border-color: #9aa5ae !important; background: #f1f3f5 !important; }
-  #preview-sheet.has-sheet-cta .decision-btn.is-selected { box-shadow: 0 4px 12px rgba(21, 37, 54, .08) !important; }
+  #preview-sheet.has-sheet-cta .decision-btn--love.is-selected { border-color: #e0718f !important; background: #fdeef2 !important; }
+  #preview-sheet.has-sheet-cta .decision-btn--maybe.is-selected { border-color: #e0a245 !important; background: #fdf4e4 !important; }
+  #preview-sheet.has-sheet-cta .decision-btn--pass.is-selected { border-color: #9aa5ae !important; background: #f1f3f5 !important; }
+  #preview-sheet.has-sheet-cta .decision-btn.is-selected { box-shadow: 0 4px 12px rgba(21, 37, 54, .08) !important; } @media (hover: hover) and (pointer: fine) { #preview-sheet .decision-btn--love:hover { border-color: #e0718f !important; } #preview-sheet .decision-btn--maybe:hover { border-color: #e0a245 !important; } #preview-sheet .decision-btn--pass:hover { border-color: #9aa5ae !important; } } /* decision-hover-v1: no sticky "selected" look on phones */
 
   /* Highlight chips: soft pills; the "more like this" link stands out */
   #preview-sheet.has-sheet-cta .panel__highlight-chips { gap: 8px !important; }
