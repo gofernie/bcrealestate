@@ -42,7 +42,7 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   const add = (loc: string, lastmod?: string) => { if (!out.has(loc)) out.set(loc, { loc, lastmod }); };
   add(`${base}/`);
   if (!siteIds.length) return Array.from(out.values());
-  let pagesQuery = supabase.from("intent_pages").select("city,slug,updated_at,site_id").eq("is_published", true);
+  let pagesQuery = supabase.from("intent_pages").select("*").eq("is_published", true); // seo-sitemap-copy-v1: copy fields too, so written-up combo pages are listed
   pagesQuery = host === PRIMARY ? pagesQuery.or(`site_id.in.(${siteIds.join(",")}),site_id.is.null`) : pagesQuery.in("site_id", siteIds);
   const [pagesResult, areasResult] = await Promise.all([pagesQuery, supabase.from("area_boundaries").select("city,area_slug,area_name")]);
   if (pagesResult.error) console.error("Sitemap intent pages query failed:", pagesResult.error);
@@ -56,7 +56,8 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   if (host === PRIMARY) add(`${base}/greater-victoria/market-intelligence`, today);
   for (const page of pagesResult.data || []) {
     const city = slugify(page.city), slug = slugify(page.slug);
-    if (/(^|-)(under|over)-\d|(^|-)\d+-bedrooms?(-|$)|one-floor|newer-homes|homes-\d{1,3}-\d{3}(-\d{3})?$/i.test(slug) || new RegExp("^" + city + "-(homes|condos|townhomes|land|mobile-homes)$").test(slug)) continue; // seo-sitemap-clean-v1: combo pages are noindexed; {city}-homes etc. redirect to /{city}/homes
+    const __copyWords = [page.intro_copy, page.neighbourhood_copy, page.seo_long].filter(Boolean).join(" ").split(/\s+/).filter(Boolean).length; // seo-sitemap-copy-v1: same 250-word rule as the page's noindex
+    if ((/(^|-)(under|over)-\d|(^|-)\d+-bedrooms?(-|$)|one-floor|newer-homes|homes-\d{1,3}-\d{3}(-\d{3})?$/i.test(slug) && __copyWords < 250) || new RegExp("^" + city + "-(homes|condos|townhomes|land|mobile-homes)$").test(slug)) continue; // seo-sitemap-clean-v1: unwritten combo pages are noindexed; {city}-homes etc. redirect to /{city}/homes
     if (city && slug && cities.includes(city)) add(`${base}/${city}/${slug}`, page.updated_at ? String(page.updated_at).slice(0, 10) : undefined);
   }
   for (const area of areasResult.data || []) {
