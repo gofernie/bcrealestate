@@ -47,7 +47,7 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   const [pagesResult, areasResult] = await Promise.all([pagesQuery, supabase.from("area_boundaries").select("city,area_slug,area_name")]);
   if (pagesResult.error) console.error("Sitemap intent pages query failed:", pagesResult.error);
   if (areasResult.error) console.error("Sitemap areas query failed:", areasResult.error);
-  const corePages = ["", "areas", "searches", "homes", "condos", "townhomes", "mobile-homes", "land"];
+  const corePages = ["", "areas", "homes", "condos", "townhomes", "mobile-homes", "land"]; // seo-sitemap-clean-v1: /searches 301s everywhere, so it is not listed
   // sitemap-root-v1: on agent sites the main city lives at "/", and /{city}/ just redirects there, so leave it out
   const homeCity = host !== PRIMARY ? slugify(mine[0]?.city) : "";
   for (const city of cities) for (const page of corePages) if (page || city !== homeCity) add(page ? `${base}/${city}/${page}` : `${base}/${city}/`);
@@ -56,6 +56,7 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   if (host === PRIMARY) add(`${base}/greater-victoria/market-intelligence`, today);
   for (const page of pagesResult.data || []) {
     const city = slugify(page.city), slug = slugify(page.slug);
+    if (/(^|-)(under|over)-\d|(^|-)\d+-bedrooms?(-|$)|one-floor|newer-homes|homes-\d{1,3}-\d{3}(-\d{3})?$/i.test(slug) || new RegExp("^" + city + "-(homes|condos|townhomes|land|mobile-homes)$").test(slug)) continue; // seo-sitemap-clean-v1: combo pages are noindexed; {city}-homes etc. redirect to /{city}/homes
     if (city && slug && cities.includes(city)) add(`${base}/${city}/${slug}`, page.updated_at ? String(page.updated_at).slice(0, 10) : undefined);
   }
   for (const area of areasResult.data || []) {
