@@ -399,7 +399,7 @@ const isPublicPage = (ctx: any) => {
 // site-chat-v1: the chat / "Ask a question" button on every public HTML page (not admin, APIs, reports or the CRM demo)
 async function withSiteChat(context: any, res: Response, mode: "demo" | "public") {
   try {
-    if (!res || res.status !== 200 || !isPublicPage(context) || /^\/report\//.test(context.url.pathname) || /\/ski-conditions(\/|$)/.test(context.url.pathname)) return res; // ski-nochat-v1: the ski page/app has no chat button
+    if (!res || res.status !== 200 || !isPublicPage(context) || /^\/report\//.test(context.url.pathname) || /\/ski-conditions\//.test(context.url.pathname)) return res; // ski-nochat-v1 + ski-chat-card-v1: the main ski page gets the chat (opened from its own card, bubble hidden); subpages still do not
     if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
     const h = new Headers(res.headers); h.delete("content-length");
     return new Response(injectDemoFeedback(await res.text(), mode), { status: res.status, statusText: res.statusText, headers: h });

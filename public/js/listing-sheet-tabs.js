@@ -642,9 +642,13 @@
   // cta-photo-v1: the CTA shows this listing's own photo, soft-faded on the right (no illustration, no figure)
   function ctaPhotoArt(key) {
     const c = window.__sheetActiveCard, ci = c?.querySelector("img"), si = document.getElementById("sheet-image");
-    const src = ci?.currentSrc || ci?.src || si?.currentSrc || si?.src || "";
+    const cur = ci?.currentSrc || ci?.src || si?.currentSrc || si?.src || ""; let src = cur; /* cta-photo-v2: a different photo from the gallery than the one up top */
+    let pics = []; try { const norm = (v) => { const s = typeof v === "string" ? v : (v && (v.highRes || v.mediumRes || v.lowRes || v.url || v.src)) || ""; if (!s) return ""; const u = /^https?:\/\//.test(s) || s.startsWith("/.netlify/") ? s : "https://cdn.repliers.io/" + s.replace(/^\/+/, ""); return /cdn\.repliers\.io/.test(u) && !/[?&]class=/.test(u) ? u + (u.includes("?") ? "&" : "?") + "class=medium" : u; }; pics = JSON.parse(c?.dataset?.images || "[]").map(norm).filter(Boolean).filter((u, i, a) => a.findIndex((x) => x.split("?")[0] === u.split("?")[0]) === i); if (pics.length > 1) src = pics[Math.min(2, pics.length - 1)]; } catch (e) {} /* cta-photo-v3: Repliers paths need the CDN host */
+    const cnt = /(\d+)\s*\/\s*(\d+)/.exec(document.getElementById("sheet-photo-count")?.textContent || ""), total = cnt ? Number(cnt[2]) : pics.length, rest = pics.slice(1, 4); /* cta-thumbs-v1: three tappable photos from the gallery */
+    if (rest.length >= 2) return `<div class="sc-thumbs">${rest.map((u, i) => `<button type="button" class="sc-thumb" data-photo="${i + 1}" aria-label="Photo ${i + 2}" style="background-image:url('${String(u).replace(/'/g, "%27")}')">${i === rest.length - 1 && total > 4 ? `<span>+${total - 4}</span>` : ""}</button>`).join("")}</div>`;
     return src ? `<div class="sc-photo" style="background-image:url('${String(src).replace(/'/g, "%27")}')"></div>` : "";
   }
+  document.addEventListener("click", (e) => { const t = e.target.closest && e.target.closest("#sheet-cta .sc-thumb"); if (!t) return; const want = Number(t.dataset.photo) || 0; const m = /(\d+)\s*\//.exec(document.getElementById("sheet-photo-count")?.textContent || ""); const now = m ? Number(m[1]) - 1 : 0; const steps = want - now; const btn = document.getElementById(steps >= 0 ? "photo-next-btn" : "photo-prev-btn"); for (let k = 0; k < Math.abs(steps); k++) btn?.click(); (document.querySelector("#preview-sheet .panel__image-stage") || document.getElementById("sheet-image"))?.scrollIntoView({ behavior: "smooth", block: "start" }); }); /* cta-thumbs-v1: tap a photo to jump to it */
   let cta = null, watchObs = null;
   function ensureCta(card, key) {
     const engage = document.getElementById("sheet-engage"), sh = sheet();
@@ -657,7 +661,7 @@
       });
     }
     if (cta.parentElement !== engage || engage.firstElementChild !== cta) engage.prepend(cta);
-    const address = (card.dataset.address || document.getElementById("sheet-address")?.textContent || "this home").split(",")[0].trim();
+    const address = (card.dataset.address || document.getElementById("sheet-address")?.textContent || "this home").split(/,\s+/)[0].trim(); /* cta-address-v1: "647 C,D 4559 Timberline" stays whole */
     const P = PALETTES[(hashOf(key) + 2) % PALETTES.length];
     cta.innerHTML = `
       <div class="sc-card" style="background:#f7f5f0">
@@ -713,6 +717,7 @@
   #sheet-cta .sc-main button:hover { transform: translateY(-1px); }
   #sheet-cta .sc-art svg { display: block; width: 100%; height: 100%; min-height: 170px; }
   #sheet-cta .sc-art { position: relative; min-height: 170px; }
+  #sheet-cta .sc-thumbs { position: absolute; inset: 12px; display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: 8px; } #sheet-cta .sc-thumb { position: relative; min-height: 0; border: 0; padding: 0; border-radius: 8px; background: #e9e6df center / cover no-repeat; cursor: pointer; overflow: hidden; } #sheet-cta .sc-thumb:first-child { grid-row: span 2; } #sheet-cta .sc-thumb::before { content: ""; position: absolute; inset: 0; background: inherit; background-size: cover; background-position: center; transform: scale(1.18); } /* cta-thumbs-zoom-v1: crop the white bars some board photos have */ #sheet-cta .sc-thumb span { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(20, 32, 28, .45); color: #fff; font-weight: 800; font-size: 1.05rem; }
   #sheet-cta .sc-photo { position: absolute; inset: 0; background-size: cover; background-position: center; -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.6) 30%, #000 62%); mask-image: linear-gradient(to right, transparent 0%, rgba(0,0,0,.6) 30%, #000 62%); }
   #sheet-cta .sc-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
   #sheet-cta .sc-quick button { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid #e3e7e4; border-radius: 3px; background: #fff; color: #152536; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
@@ -726,6 +731,7 @@
     #sheet-cta .sc-art { order: -1; }
     #sheet-cta .sc-art svg { min-height: 0; height: 110px; }
     #sheet-cta .sc-art { min-height: 130px; }
+    #sheet-cta .sc-thumbs { grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr; } #sheet-cta .sc-thumb:first-child { grid-row: auto; }
     #sheet-cta .sc-photo { -webkit-mask-image: linear-gradient(to top, transparent 0%, rgba(0,0,0,.6) 30%, #000 65%); mask-image: linear-gradient(to top, transparent 0%, rgba(0,0,0,.6) 30%, #000 65%); }
     /* quick-tiles-row-v1: on phones the three tiles sit in one compact row (icon over a short label) */
     #sheet-cta .sc-quick { grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -921,7 +927,7 @@
   #sheet-end-arrow { position: absolute; top: 50%; right: 18px; z-index: 25; display: none; width: 42px; height: 42px; margin-top: -21px; border: 0; border-radius: 50%;
     background: var(--accent, #2f6f73); color: #fff; font-size: 1.7rem; line-height: 1; cursor: pointer; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); }
   #sheet-end-arrow.show { display: block; }
-  #sheet-love-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; max-width: 560px; margin: 12px auto 4px; padding: 10px 14px;
+  #sheet-love-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; width: calc(100% - 32px); box-sizing: border-box; max-width: 560px; margin: 12px auto 4px; /* love-cta-pad-v1 */ padding: 10px 14px;
     border: 1.5px solid #f3c3d0; border-radius: 6px; background: #fdf1f4; color: #152536; font-size: .9rem; font-weight: 700; animation: st-pop .25s ease; }
   #sheet-love-cta button, #sheet-sticky-cta button, #sheet-photo-end button[data-end=book], #sheet-photo-end button[data-end=ask] {
     display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; border: 0; border-radius: 3px; background: var(--accent, #2f6f73); color: #fff; font: inherit; font-size: .88rem; font-weight: 800; cursor: pointer; }
