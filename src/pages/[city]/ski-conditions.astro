@@ -13,6 +13,8 @@ import { getNavIntentPages } from "../../lib/getNavIntentPages";
 import { skiFernieReport, SKI_SOURCE_URL } from "../../lib/skiFernie";
 import { skiHome } from "../../lib/skiHome"; // ski-home-v1
 import { skiHomePicked } from "../../lib/skiHomeOverride"; // ski-home-override-v1
+import ListingCard from "../../components/ListingCard.astro"; // ski-home-modal-v1
+import IntentModalController from "../../components/IntentModalController.astro"; // ski-home-modal-v1
 import { collectionSized } from "../../lib/collections";
 import WeatherFernie from "../../components/WeatherFernie.astro";
 import SnowRadar from "../../components/SnowRadar.astro";
@@ -35,6 +37,13 @@ const navIntentPages = await getNavIntentPages(supabase, site?.id);
 const accent = site.accent_color || "#2f6f73";
 
 const home: any = await skiHomePicked(skiHome).catch(() => null); // ski-home-override-v1
+const homeRow: any = home ? (((await supabase.from("listing_rows").select("*").eq("mls_number", home.mls).limit(1)).data || [])[0] || null) : null; // ski-home-modal-v1: full row so the listing sheet opens in place
+// ski-home-modal-v2: the sheet pages on through other active listings near the resort base (nearest first), so people keep browsing
+const skiBase = { lat: 49.4625, lng: -115.0875 };
+const skiDist = (l: any) => { const t = Math.PI / 180, la = Number(l.lat), ln = Number(l.lng); if (!Number.isFinite(la) || !Number.isFinite(ln)) return Infinity; const dLat = (la - skiBase.lat) * t, dLng = (ln - skiBase.lng) * t; const h = Math.sin(dLat / 2) ** 2 + Math.cos(skiBase.lat * t) * Math.cos(la * t) * Math.sin(dLng / 2) ** 2; return 2 * 6371000 * Math.asin(Math.sqrt(h)); };
+const skiNear: any[] = homeRow ? (((await supabase.from("listing_rows").select("*").eq("normalized_city", "fernie").eq("status", "A").not("lat", "is", null).range(0, 999)).data || []) as any[]).filter((l: any) => l.image_url && String(l.mls_number) !== String(homeRow.mls_number) && skiDist(l) <= 2000).sort((a: any, b: any) => skiDist(a) - skiDist(b)).slice(0, 40) : [];
+const skiRows: any[] = homeRow ? [homeRow, ...skiNear] : [];
+const skiPhoto = (u: unknown) => { const v = String(u || "").trim(); if (!v) return ""; return /^https?:\/\//.test(v) ? v : "https://cdn.repliers.io/" + v.replace(/^\/+/, ""); };
 const [r, wx, ron] = await Promise.all([skiFernieReport(), weatherFernie(), ronLakemanForecast()]); // weather-fernie-v1, ron-lakeman-v1
 // ski-evening-v1: before 8:30 am / after 4:30 pm Fernie time (fixed UTC-6) the page leads with what's coming. Dev server only: ?view=evening or ?view=day to preview
 const fernieMins = (() => { const d = new Date(); const p = (o: Intl.DateTimeFormatOptions) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Etc/GMT+6", ...o }).format(d)); return p({ hour: "2-digit", hourCycle: "h23" }) * 60 + p({ minute: "2-digit" }); })();
@@ -161,7 +170,7 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
       <p class="skic__note">Cameras by <a href={CAM_PAGE} rel="noopener">Fernie Alpine Resort</a>. Stills refresh every 5 minutes while this page is open; tap one for the resort's live video.</p>
     </section>
     {home && (
-    <a class="skic__section skic__home" href={"/fernie/listing/" + home.mls}>
+    <a class="skic__section skic__home" href={"/fernie/listing/" + home.mls} data-skic-home-open>
       <img class="skic__home-img" src={collectionSized(home.photo, 720, 480)} alt="" loading="lazy" decoding="async" width="720" height="480" />
       <div class="skic__home-body">
         <p class="skic__home-kicker">{home.kicker || "Live by the lifts"}</p>
@@ -295,6 +304,9 @@ Astro.response.headers.set("Netlify-CDN-Cache-Control", "public, s-maxage=120, s
       <a class="skic__cta" href="/fernie/collections">Looking for a place near the hill? Browse Fernie homes <span aria-hidden="true">&rarr;</span></a>
     </footer>
   </main>
+{homeRow && <div hidden id="skic-home-card">{skiRows.map((r: any, i: number) => <ListingCard listing={r} image={i === 0 ? home.photo : skiPhoto(r.image_url)} />)}</div>}
+{homeRow && <IntentModalController listings={skiRows} />}
+<script is:inline>/* ski-home-modal-v1: the featured home opens the listing sheet in place; without JS the link still goes to the listing page */document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("[data-skic-home-open]");if(!a)return;var card=document.querySelector("#skic-home-card .original-card");if(!card)return;e.preventDefault();card.click();});</script>
 <script is:inline>/* snow-app-track-v2: Fathom events for the ski app (installs, home-screen opens, ski-alert signups) */(function(){function ft(n,i){i=i||0;if(window.fathom&&window.fathom.trackEvent){window.fathom.trackEvent(n);return}if(i<20)setTimeout(function(){ft(n,i+1)},500)}document.addEventListener("click",function(e){try{var b=e.target.closest&&e.target.closest("a,button");if(b&&/get the app/i.test(b.textContent||""))ft("Get the app clicked")}catch(x){}});window.addEventListener("appinstalled",function(){ft("Snow app installed")});try{var sa=window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===true;if(sa&&!sessionStorage.getItem("snowAppOpen")){sessionStorage.setItem("snowAppOpen","1");ft("Snow app opened from home screen")}}catch(e){}var of=window.fetch;if(of){window.fetch=function(u,o){var p=of.apply(this,arguments);try{var url=typeof u==="string"?u:(u&&u.url)||"";var m=((o&&o.method)||(u&&u.method)||"GET").toUpperCase();if(/\/api\/ski-alerts/.test(url)&&m==="POST"){p.then(function(r){if(r&&r.ok)ft("Ski alerts signup")}).catch(function(){})}}catch(e){}return p}}})();</script>
 </Layout>
 
