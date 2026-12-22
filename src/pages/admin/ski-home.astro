@@ -1,0 +1,79 @@
+---
+// ski-home-override-v1: pick the ski page's "live by the lifts" home by MLS number, with your own copy. Platform admin only.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { createClient } from "@supabase/supabase-js";
+export const prerender = false;
+
+const acc: any = (Astro.locals as any).adminAccess || {};
+const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const { data: row, error } = acc.isPlatformAdmin ? await db.from("ski_featured_home").select("mls, kicker, headline, updated_at").eq("city", "fernie").maybeSingle() : ({ data: null, error: null } as any);
+const missingTable = !!error && /does not exist|schema cache/i.test(error.message || "");
+const cur = { mls: row?.mls || "", kicker: row?.kicker || "", headline: row?.headline || "" };
+const pageHref = import.meta.env.DEV ? "/fernie/ski-conditions?siteDomain=fernie.homes" : "https://fernie.homes/ski-conditions";
+const boot = JSON.stringify(cur).replace(/</g, "\\u003c");
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Ski page home · Locus Admin</title>
+  <style>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 24px 20px 80px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; } .sub { color: #5d6868; margin: 0 0 20px; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    label { display: block; font-weight: 700; font-size: .85rem; margin: 14px 0 6px; } .hint { color: #6b7575; font-size: .8rem; margin: 4px 0 0; }
+    input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #d5d9d6; border-radius: 8px; font: inherit; }
+    .row { display: flex; gap: 8px; } .row input { flex: 1; }
+    button { padding: 10px 16px; border-radius: 8px; border: 0; font: inherit; font-weight: 700; cursor: pointer; background: #2f6f73; color: #fff; }
+    button.ghost { background: #eceae4; color: #1f2a2a; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 20px; align-items: center; }
+    #preview { display: grid; grid-template-columns: 140px 1fr; gap: 14px; margin-top: 16px; align-items: center; font-size: .9rem; }
+    #preview:empty { display: none; } #preview img { width: 140px; height: 95px; object-fit: cover; border-radius: 8px; background: #eee; }
+    #msg { font-size: .9rem; } .err { color: #b3261e; } .ok { color: #2e7d32; }
+    .warn { background: #fff4e5; border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <div class="wrap">
+    <h1>Ski page featured home</h1>
+    <p class="sub">The "Live by the lifts" card on <a href={pageHref} target="_blank" rel="noopener">fernie.homes/ski-conditions</a>. Leave the MLS® number empty to use the automatic pick (priciest active house near the base). If your pick sells or goes off market, the page switches back to the automatic pick on its own.</p>
+    {!acc.isPlatformAdmin ? <p class="warn">Platform admin only.</p> : missingTable ? <p class="warn">Table <b>ski_featured_home</b> doesn't exist yet. Run the SQL in Supabase first.</p> : (
+    <div class="card">
+      <label for="mls">MLS® number</label>
+      <div class="row"><input id="mls" inputmode="numeric" placeholder="e.g. 10324780" /><button type="button" class="ghost" id="lookup">Look up</button></div>
+      <div id="preview"></div>
+      <label for="kicker">Eyebrow</label>
+      <input id="kicker" maxlength="40" placeholder="Live by the lifts" />
+      <p class="hint">Small caps line above the headline. Empty = "Live by the lifts".</p>
+      <label for="headline">Headline</label>
+      <input id="headline" maxlength="120" placeholder="Buy this one and walk to the lifts in about 7 minutes" />
+      <p class="hint">Empty = the automatic walking-time headline. Your headline is only used with your own MLS® pick.</p>
+      <div class="actions"><button type="button" id="save">Save</button><button type="button" class="ghost" id="clear">Use automatic pick</button><span id="msg"></span></div>
+      <p class="hint">The live page can take up to 2 minutes to update (CDN cache).</p>
+    </div>)}
+  </div>
+  <script is:inline define:vars={{ boot }}>
+  (function () {
+    var cur = JSON.parse(boot); var $ = function (id) { return document.getElementById(id); };
+    if (!$("mls")) return;
+    var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+    var post = function (b) { return fetch("/admin/api/ski-home", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(function (r) { return r.json(); }); };
+    var msg = function (t, ok) { $("msg").className = ok ? "ok" : "err"; $("msg").textContent = t; };
+    var show = function (h) {
+      if (!h) { $("preview").innerHTML = ""; return; }
+      var note = h.status === "A" ? "Active" : "Not active (" + esc(h.status || "?") + "): the page will use the automatic pick";
+      if (h.walkMin < 99) note += " · about " + h.walkMin + " min walk to the lifts"; else note += " · no map location, so write a headline";
+      $("preview").innerHTML = '<img src="' + esc(h.photo) + '" alt=""><div><b>$' + Number(h.price || 0).toLocaleString("en-CA") + "</b> · " + (h.beds || 0) + " bed · " + (h.baths || 0) + " bath<br>" + esc([h.address, h.area].filter(Boolean).join(", ")) + "<br><small>" + note + (h.brokerage ? " · " + esc(h.brokerage) : "") + "</small></div>";
+    };
+    var lookup = function () { var m = $("mls").value.trim(); if (!m) { show(null); return; } msg("Looking up...", true); post({ action: "lookup", mls: m }).then(function (r) { if (r.ok) { show(r.home); msg("", true); } else { show(null); msg(r.error || "Not found", false); } }).catch(function () { msg("Lookup failed", false); }); };
+    $("mls").value = cur.mls; $("kicker").value = cur.kicker; $("headline").value = cur.headline;
+    if (cur.mls) lookup();
+    $("lookup").addEventListener("click", lookup);
+    $("mls").addEventListener("keydown", function (e) { if (e.key === "Enter") lookup(); });
+    $("save").addEventListener("click", function () { msg("Saving...", true); post({ action: "save", mls: $("mls").value, kicker: $("kicker").value, headline: $("headline").value }).then(function (r) { msg(r.ok ? "Saved" : (r.error || "Save failed"), r.ok); }).catch(function () { msg("Save failed", false); }); });
+    $("clear").addEventListener("click", function () { if (!confirm("Go back to the automatic pick and clear your copy?")) return; post({ action: "clear" }).then(function (r) { if (r.ok) { $("mls").value = ""; $("kicker").value = ""; $("headline").value = ""; show(null); } msg(r.ok ? "Back to automatic" : (r.error || "Failed"), r.ok); }); });
+  })();
+  </script>
+</body>
+</html>
