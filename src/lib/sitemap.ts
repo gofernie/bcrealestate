@@ -62,6 +62,7 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   }
   for (const area of areasResult.data || []) {
     const city = slugify(area.city), slug = slugify(area.area_slug || area.area_name);
+    if (city === "lantzville" && /^(upper|lower)-lantzville$/.test(slug)) continue; // seo-moved-pages-v1: 301s to /nanaimo/...
     if (city && slug && cities.includes(city)) add(`${base}/${city}/${slug}`);
   }
   // sitemap-more-v1: About, live guides and published buildings were missing, so Google and the cache warmer never saw them

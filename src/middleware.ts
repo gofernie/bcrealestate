@@ -170,6 +170,10 @@ const mainHandler = defineMiddleware(async (context, next) => {
     const rest = segs.slice(1).join("/");
     return context.redirect(rest ? `/${base}/${rest}` : `/${base}/`, 301);
   }
+  // seo-moved-pages-v1: duplicate pages merged into one URL
+  const MOVED: Record<string, string> = { "/lantzville/upper-lantzville": "/nanaimo/upper-lantzville", "/lantzville/lower-lantzville": "/nanaimo/lower-lantzville" };
+  const __moved = MOVED[pathname.replace(/\/+$/, "").toLowerCase()];
+  if (__moved) return context.redirect(__moved + context.url.search, 301);
   if (pathname.replace(/\/+$/, "") === "/explore") {
     const c = context.url.searchParams.get("city") || "";
     if (/-real-estate-market/i.test(c)) {
