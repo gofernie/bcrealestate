@@ -3,10 +3,10 @@
 // site-chat-v1: mode "public" (every other site): offline it's "Ask a question" (a lead to the site's agent), live it's
 // "Chat with <agent>". Mode "demo": offline it's the beta Feedback form, live it's "Chat with Chris".
 export function injectDemoFeedback(html: string, mode: "demo" | "public" = "demo", buy = mode === "demo"): string {
-  if (!html.includes("</body>") || html.includes('id="lfb-btn"')) return html;
+  if (!html.includes("</body>") || html.includes('id="lfb-btn"') || html.includes('id="lfx-btn"')) return html;
   const i = html.lastIndexOf("</body>");
   // site-chat-demo-v1: demo sites get the same chat as a live agent site, plus a separate Feedback button for the agent
-  return html.slice(0, i) + (mode === "public" ? PUBLIC_WIDGET : PUBLIC_WIDGET + FEEDBACK_ONLY_WIDGET) + (buy ? BUY_WIDGET : "") + html.slice(i);
+  return html.slice(0, i) + (buy ? FEEDBACK_ONLY_WIDGET + BUY_WIDGET : PUBLIC_WIDGET) + html.slice(i); // demo-until-paid-v1
 }
 
 const DEMO_FEEDBACK_WIDGET = `
@@ -291,7 +291,7 @@ body:has(#preview-sheet.open) #lfb-btn,body:has(#preview-sheet.open) #lfb-tip,bo
 // site-chat-demo-v1: the beta Feedback button on demo sites, separate from the chat (bottom-right), straight to Chris
 const FEEDBACK_ONLY_WIDGET = `
 <style>
-#lfx-btn{position:fixed;left:170px;bottom:16px;z-index:2147483000;background:#ff4f2e;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(255,79,46,.45);cursor:pointer;animation:lfb-wiggle 1.1s ease-in-out 1.5s 1,lfb-glow 1.1s ease-out 1.5s 1}
+#lfx-btn{position:fixed;left:16px;bottom:16px;z-index:2147483000;background:#ff4f2e;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(255,79,46,.45);cursor:pointer;animation:lfb-wiggle 1.1s ease-in-out 1.5s 1,lfb-glow 1.1s ease-out 1.5s 1}
 #lfx-btn:hover{background:#e63d1c}
 #lfx-panel{position:fixed;left:16px;bottom:64px;z-index:2147483001;width:min(340px,calc(100vw - 32px));background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);padding:16px;font:14px/1.45 system-ui,-apple-system,sans-serif;display:none;box-sizing:border-box}
 #lfx-panel.open{display:block}
