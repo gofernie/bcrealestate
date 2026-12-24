@@ -2,11 +2,11 @@
 // Injected from middleware, so paying agent sites and bc.realestate never get it.
 // site-chat-v1: mode "public" (every other site): offline it's "Ask a question" (a lead to the site's agent), live it's
 // "Chat with <agent>". Mode "demo": offline it's the beta Feedback form, live it's "Chat with Chris".
-export function injectDemoFeedback(html: string, mode: "demo" | "public" = "demo"): string {
+export function injectDemoFeedback(html: string, mode: "demo" | "public" = "demo", buy = mode === "demo"): string {
   if (!html.includes("</body>") || html.includes('id="lfb-btn"')) return html;
   const i = html.lastIndexOf("</body>");
   // site-chat-demo-v1: demo sites get the same chat as a live agent site, plus a separate Feedback button for the agent
-  return html.slice(0, i) + (mode === "public" ? PUBLIC_WIDGET : PUBLIC_WIDGET + FEEDBACK_ONLY_WIDGET) + html.slice(i);
+  return html.slice(0, i) + (mode === "public" ? PUBLIC_WIDGET : PUBLIC_WIDGET + FEEDBACK_ONLY_WIDGET) + (buy ? BUY_WIDGET : "") + html.slice(i);
 }
 
 const DEMO_FEEDBACK_WIDGET = `
@@ -351,4 +351,19 @@ body.is-landscape-gallery-open #lfx-btn{display:none!important}
       .finally(function(){s.disabled=false;});
   };
 })();
+</script>`;
+
+// demo-buy-v1: "Make it mine" button on demo sites only; opens the Locus sign-up page and passes along which demo it was.
+const BUY_WIDGET = `
+<style>
+#lbuy-btn{position:fixed;right:16px;bottom:16px;z-index:2147482999;background:#1f2933;color:#fff;border-radius:8px;padding:12px 18px;font:700 14px/1 system-ui,-apple-system,sans-serif;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,.28)}
+#lbuy-btn:hover{background:#0f161c;color:#fff}
+body:has(.alt-float) #lbuy-btn{bottom:66px}
+@media (max-width:560px){#lbuy-btn{bottom:66px}#lbuy-btn .lbuy-x{display:none}}
+body:has(#preview-sheet.open) #lbuy-btn,body:has(#lfc-panel.open) #lbuy-btn,body:has(#lfx-panel.open) #lbuy-btn,body.is-landscape-gallery-open #lbuy-btn{display:none!important}
+@media print{#lbuy-btn{display:none!important}}
+</style>
+<a id="lbuy-btn" href="https://locus.homes/join-k7m4" target="_blank" rel="noopener"><span class="lbuy-x">Love it? </span>Make it mine</a>
+<script>
+(function(){var a=document.getElementById("lbuy-btn");if(a)a.href+="#demo="+location.hostname.replace(/\\.localhost$/,".bc.realestate");})();
 </script>`;
