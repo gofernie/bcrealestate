@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { pendingMls, countWithPending } from "../src/lib/pendingSales.mjs"; // count-firm-pendings-v1
 
 const apiKey = process.env.REPLIERS_API_KEY;
 const supabaseUrl = process.env.PUBLIC_SUPABASE_URL;
@@ -238,7 +239,7 @@ async function getMonthlySales(startDate, endDate) {
     .filter((ratio) => ratio > 0);
 
   return {
-    sales: uniqueSales.length, ...extraStats(uniqueSales),
+    sales: countWithPending(uniqueSales, await pendingMls(requestListings, startDate, endDate)), ...extraStats(uniqueSales),
     medianSoldPrice: median(soldPrices),
     averageSoldPrice: average(soldPrices),
     averageSaleToListRatio:

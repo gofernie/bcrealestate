@@ -132,7 +132,7 @@ async function loadTickerDataFresh(city: string) {
     if (totalW > 0 && hasMatrix) sold[comp.ticker] = sold[comp.ticker].filter((x: any) => meth.get(x.d) === "matrix" || typeKids.reduce((a: number, i: any) => a + ((sold[i.ticker] || []).some((y: any) => y.d === x.d && !y.t) ? Number(i.weight) : 0), 0) / totalW >= 0.7);
   }
   /* month-complete-v1: last month is preliminary until most of its sales are in (same rule as the market read and press room) */
-  for (const arr of Object.values(sold)) { const st = monthStatus(arr.filter((x: any) => !x.t).map((x: any) => ({ month: x.d, sales: Number(x.k || 0) }))); for (const x of arr as any[]) x.p = st.prelim && x.d === st.lastMonth; }
+  for (const [tk, arr] of Object.entries(sold) as [string, any[]][]) { const st = monthStatus(arr.filter((x: any) => !x.t).map((x: any) => ({ month: x.d, sales: Number(x.k || 0) }))); for (const x of arr as any[]) x.p = st.prelim && x.d === st.lastMonth; if (st.hidden) sold[tk] = arr.filter((x: any) => x.d !== st.lastMonth); /* show-from-15-v1 */ }
 
   return { slug, keys, cityLabel, DAY, since, fetchAll, composites, comp, indexes, profile, peers, ticks, months, series, sold, now, ym, thisMonth, prevMonth };
 }
