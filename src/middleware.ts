@@ -374,7 +374,7 @@ const mainHandler = defineMiddleware(async (context, next) => {
 });
 
 // demo-gate-v1: agent demo subdomains (name.bc.realestate) need an access code and are never indexed
-const DEMO_COOKIE = "demo_access";
+const DEMO_COOKIE = "demo_access"; const PAID_SITES = new Set(["davidhitchcock.bc.realestate"]); /* paid-sites-v1: paid agents get chat instead of Feedback + Make it mine */ const showBuy = (hostname: string) => { const d = demoHostOf(hostname); return !!d && !PAID_SITES.has(d); };
 function demoHostOf(hostname: string) {
   const h = hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();
   return /^[a-z0-9-]+\.bc\.realestate$/.test(h) ? h : "";
@@ -406,7 +406,7 @@ async function withSiteChat(context: any, res: Response, mode: "demo" | "public"
     if (!res || res.status !== 200 || !isPublicPage(context) || /^\/report\//.test(context.url.pathname) || /\/ski-conditions\//.test(context.url.pathname)) return res; // ski-nochat-v1 + ski-chat-card-v1: the main ski page gets the chat (opened from its own card, bubble hidden); subpages still do not
     if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
     const h = new Headers(res.headers); h.delete("content-length");
-    return new Response(injectDemoFeedback(await res.text(), mode, !!demoHostOf(context.url.hostname)), { status: res.status, statusText: res.statusText, headers: h });
+    return new Response(injectDemoFeedback(await res.text(), mode, showBuy(context.url.hostname)), { status: res.status, statusText: res.statusText, headers: h });
   } catch { return res; }
 }
 
@@ -444,7 +444,7 @@ const handleRequest = defineMiddleware(async (context, next) => {
   if (res.status >= 500 && isPublicPage(context) && (res.headers.get("content-type") || "").includes("text/html")) return busyPage();
   // demo-feedback-v1: Feedback button on every HTML page of a demo site
   if (!shotOk && res.status === 200 && context.request.method === "GET" && (res.headers.get("content-type") || "").includes("text/html")) {
-    try { const h = new Headers(res.headers); h.delete("content-length"); res = new Response(injectDemoFeedback(await res.text(), (await siteHandedOver(chatHost(context.url)).catch(() => false)) ? "public" : "demo", true), { status: res.status, statusText: res.statusText, headers: h }); } catch {}
+    try { const h = new Headers(res.headers); h.delete("content-length"); res = new Response(injectDemoFeedback(await res.text(), (await siteHandedOver(chatHost(context.url)).catch(() => false)) ? "public" : "demo", showBuy(context.url.hostname)), { status: res.status, statusText: res.statusText, headers: h }); } catch {}
   }
   try {
     res.headers.set("X-Robots-Tag", "noindex, nofollow");
