@@ -124,7 +124,7 @@ export const POST: APIRoute = async ({ request, url }) => {
   try {
     const r: any = await estimateHome(city, q, edits, ans, { raw: !lead }); // home-worth-v2
     if (r.error === "needSqft") return json({ error: "needSqft", message: "What's the finished square footage?" }, 400);
-    if (r.error && !lead) return json({ error: r.error, hwId: r.error === "fewComps" ? await saveHw(request, url.origin, city, b.hw, { stage: "details", home: { edits, answers: ans } }) : undefined, message: r.error === "fewComps" ? "There aren't enough recent sales close to your home for an instant number. Leave your number and I'll prepare one by hand." : r.error }, 400);
+    if (r.error && !lead) return json({ error: r.error, hwId: r.error === "fewComps" ? await saveHw(request, url.origin, city, b.hw, { stage: "details", home: { edits, answers: ans } }) : undefined, message: r.error === "fewComps" ? "There aren't enough recent sales close to your home for an instant number. Leave your email and I'll prepare one by hand." : r.error }, 400);
 
     const out = r.error ? null : { value: r.value, lo: r.lo, hi: r.hi, confidence: r.confidence, comps: r.top.map((c: any) => pubComp(c, !lead)),
       // home-worth-v3: active competition (public listing data, so prices are fine)
@@ -195,7 +195,7 @@ export const POST: APIRoute = async ({ request, url }) => {
     const lists = out ? listsFrom(r.cma) : { comps: [], actives: [] };
     if (email) await sendSellerEmail(agent, email, streetName, out, reportUrl, ans.updates.length > 0, lists);
     // home-worth-sellertext v1: "Text me my number" — the refined number goes straight to their cell
-    if (phone) {
+    if (phone && !email) { // home-worth-email-v1: a text only for someone still on the old form
       const to = e164(phone), first = name.split(/\s+/)[0] || "there", who = agent.agentName || "your REALTOR";
       const body = out
         ? `Hi ${first}, it's ${who}. Calculator estimate for ${streetName}: ${money(out.value)} (similar homes ${money(out.lo)}-${money(out.hi)}).\n\nPLEASE NOTE: this is numbers only. No one has reviewed your home, its photos or its condition, so it can be well off. It's not an appraisal or my opinion of value, so don't rely on it. An in-person review is the only way to an accurate value, and I'm happy to do one.${reportUrl ? `\n\nFull report: ${reportUrl}` : ""}\n\nReply STOP to opt out.`
