@@ -45,7 +45,7 @@ function checklist(x: any) {
     { ok: EMAIL.test(realEmail), label: "Agent's real email", note: realEmail || "Not on file, type it below" },
     { ok: !!env("DEMO_ACCESS_CODE"), label: "Demo access code", note: env("DEMO_ACCESS_CODE") ? "Set" : "DEMO_ACCESS_CODE is not set" },
   ];
-  const loginState = !site.agent_id ? "No login linked to this site" : isDemoLogin ? "Demo login. Sending moves it to the agent's email." : login?.last_sign_in_at ? `Active: ${loginEmail}, last signed in ${String(login.last_sign_in_at).slice(0, 10)}` : `Set to ${loginEmail}, not signed in yet`;
+  const loginState = !site.agent_id ? "No login linked to this site" : isDemoLogin ? "Demo login. Sending moves it to the agent's email." : login?.last_sign_in_at ? `Active: ${loginEmail}, ${login.app_metadata?.last_active ? `last in their admin ${new Date(login.app_metadata.last_active).toLocaleString("en-CA", { timeZone: "America/Edmonton", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : `last typed their password ${String(login.last_sign_in_at).slice(0, 10)}`}` : `Set to ${loginEmail}, not signed in yet`;
   return { items, loginState, realEmail, loginEmail, isDemoLogin };
 }
 

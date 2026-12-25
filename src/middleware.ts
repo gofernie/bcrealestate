@@ -360,6 +360,16 @@ const mainHandler = defineMiddleware(async (context, next) => {
       if (blk?.deny) return new Response(JSON.stringify({ ok: false, error: blk.deny }), { status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
   }
+  // agent-last-active-v1: note when an agent uses their admin (at most every 15 min; never for Chris, "view as" or the CRM demo)
+  if (!PLATFORM_ADMIN_IDS.has(user.id) && !(context.locals as any).crmDemo) {
+    const seen = Date.parse(String((user.app_metadata as any)?.last_active || "")) || 0;
+    if (Date.now() - seen > 15 * 60_000) {
+      try {
+        const sbA = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+        await sbA.auth.admin.updateUserById(user.id, { app_metadata: { ...(user.app_metadata || {}), last_active: new Date().toISOString() } });
+      } catch (e) { console.error("last active failed", e); }
+    }
+  }
   // admin-api-guard-v1
   if (pathname.startsWith("/api/") || pathname.startsWith("/admin/api/")) {
     const check = await checkApiAccess(context.request.clone(), context.url, gate.access);
