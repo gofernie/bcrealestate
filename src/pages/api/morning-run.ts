@@ -8,7 +8,7 @@ export const POST: APIRoute = async ({ request, url }) => {
   const secret = env("DRIP_SECRET");
   if (!secret || request.headers.get("x-drip-secret") !== secret) return json({ ok: false, error: "Unauthorized" }, 401);
   try {
-    const log = await runMorning({ dry: url.searchParams.get("dry") === "1", siteId: url.searchParams.get("site_id") || undefined });
+    const log = await runMorning({ dry: url.searchParams.get("dry") === "1", siteId: url.searchParams.get("site_id") || undefined, testDomain: url.searchParams.get("test_domain") || undefined, testTo: url.searchParams.get("test_to") || undefined }); // morning-email-v1
     return json({ ok: true, log });
   } catch (e: any) {
     return json({ ok: false, error: e?.message || "Run failed" }, 500);

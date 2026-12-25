@@ -7,6 +7,7 @@ import {
 } from "resend";
 
 import twilio from "twilio";
+import { stopSearchUrl } from "../stopSearch";
 
 type SavedSearch = {
   id: string;
@@ -127,19 +128,28 @@ export async function sendSavedSearchNotifications(
     };
   }
 
-  const siteUrl =
+  let siteUrl =
     String(
       env.PUBLIC_SITE_URL ||
       ""
     ).replace(/\/$/, "");
 
   /* alert-session-v1: alert links carry the buyer's lead session (vs=) so what they do after clicking shows on their lead. vs is not a cache key, so the warmed pages still serve. */
-  let vs = "";
+  let vs = "", fromName = "", replyEmail = "";
   try {
     const leadId = String(savedSearch.filters?.lead_id || "").trim();
     if (leadId) {
-      const { data: leadRow } = await supabase.from("intent_leads").select("session_id").eq("id", leadId).maybeSingle();
+      const { data: leadRow } = await supabase.from("intent_leads").select("session_id, site_id").eq("id", leadId).maybeSingle();
       vs = String(leadRow?.session_id || "").trim();
+      /* alert-agent-v1: the alert comes from the agent whose site they signed up on, and links back to that site (demo addresses are password-locked, so those keep the main site) */
+      const { data: st } = leadRow?.site_id ? await supabase.from("sites").select("domain, agent_id").eq("id", leadRow.site_id).maybeSingle() : { data: null as any };
+      const dom = String(st?.domain || "").replace(/^www\./, "").toLowerCase();
+      if (dom && !/\.bc\.realestate$/.test(dom)) siteUrl = `https://${dom}`;
+      if (st?.agent_id) {
+        const { data: ag } = await supabase.from("agents").select("name, email").eq("id", st.agent_id).maybeSingle();
+        const mail = String(ag?.email || "").trim();
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail) && !/@demo\.bc\.realestate$/i.test(mail)) { replyEmail = mail; fromName = String(ag?.name || "").replace(/["<>\r\n]/g, "").trim(); }
+      }
     }
   } catch {}
   const vsQ = vs ? `vs=${encodeURIComponent(vs)}` : "";
@@ -356,8 +366,11 @@ export async function sendSavedSearchNotifications(
         .emails
         .send({
           from:
-            process.env.SAVED_SEARCH_EMAIL_FROM ||
-            "Locus <onboarding@resend.dev>",
+            (fromName
+              ? `${fromName} <${String(process.env.SAVED_SEARCH_EMAIL_FROM || "onboarding@resend.dev").replace(/^.*<|>.*$/g, "").trim()}>`
+              : process.env.SAVED_SEARCH_EMAIL_FROM || "Locus <onboarding@resend.dev>"),
+          ...(replyEmail ? { replyTo: replyEmail } : {}),
+          headers: { "List-Unsubscribe": `<${stopSearchUrl(savedSearch.id)}>` },
 
           to: [
             savedSearch.email,
@@ -429,6 +442,10 @@ export async function sendSavedSearchNotifications(
               }
 
               ${listingHtml}
+              <p style="margin:26px 0 0;padding-top:14px;border-top:1px solid #e1e5e3;color:#65716c;font-size:12px;">
+                ${fromName ? `Sent by ${fromName}. ` : ""}You asked for these alerts when you saved this search.
+                <a href="${stopSearchUrl(savedSearch.id)}" style="color:#65716c;">Stop this alert</a>
+              </p>
             </div>
           `,
         });

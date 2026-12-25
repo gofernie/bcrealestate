@@ -161,7 +161,7 @@
     const { c, list, total } = res;
     const all = pageUrl(c);
     const already = doneSet().has(all);
-    const phone = String(contact().phone || "");
+    const mail = String(contact().email || ""); /* mlt-email-v1: alerts go by email */
     section.innerHTML = `
       <div class="mlt-head">
         <div>
@@ -184,13 +184,13 @@
       <div class="mlt-alert${already ? " done" : ""}">
         <div class="mlt-alert-text">
           <b>${already ? "You're on the list for homes like this" : "Be first to see the next one"}</b>
-          <small>${already ? "We'll text you when a new one comes on the market." : "Get a text when a new home like this is listed, before it's everywhere else."}</small>
+          <small>${already ? "We'll let you know when a new one comes on the market." : "Get an email when a new home like this is listed, before it's everywhere else."}</small>
         </div>
         <form novalidate>
-          <input type="tel" inputmode="tel" autocomplete="tel" placeholder="Mobile number" value="${esc(phone)}" aria-label="Mobile number" />
-          <button type="submit">Text me new ones</button>
+          <input type="email" inputmode="email" autocomplete="email" placeholder="Your email" value="${esc(mail)}" aria-label="Your email" />
+          <button type="submit">Email me new ones</button>
         </form>
-        ${already ? "" : `<p class="mlt-msg">No calls. Reply STOP anytime.</p>`}
+        ${already ? "" : `<p class="mlt-msg">Only new homes like this one. Stop anytime.</p>`}
       </div>`;
 
     section.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => {
@@ -204,9 +204,8 @@
       e.preventDefault();
       const form = e.currentTarget, input = form.querySelector("input"), btn = form.querySelector("button");
       const msg = section.querySelector(".mlt-msg");
-      const digits = input.value.replace(/\D/g, "");
-      if (!(digits.length === 10 || (digits.length === 11 && digits[0] === "1"))) {
-        msg.textContent = "Please enter a 10-digit mobile number."; msg.classList.add("err"); input.focus(); return;
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.value.trim())) {
+        msg.textContent = "Please enter your email address."; msg.classList.add("err"); input.focus(); return;
       }
       btn.disabled = true; btn.textContent = "Saving…"; msg.classList.remove("err");
       const address = String(card.dataset.address || "this home").split(",")[0].trim();
@@ -221,22 +220,22 @@
         const r = await fetch("/api/intent-lead", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            name: known.name || "", email: "", phone: input.value.trim(),
+            name: known.name || "", email: input.value.trim(), phone: known.phone || "",
             city: c.city, slug: TYPE_PAGE[c.type], source: "saved_search", criteria, search_name: searchName,
             listing_url: location.href,
             message: `${searchName}\nMore like this: ${describe(c)}\nSearch URL: ${all}\nCriteria: ${JSON.stringify(criteria)}`,
           }),
         });
         if (!r.ok) throw new Error(String(r.status));
-        try { sessionStorage.setItem(CONTACT_KEY, JSON.stringify({ ...known, phone: input.value.trim() })); } catch {}
+        try { sessionStorage.setItem(CONTACT_KEY, JSON.stringify({ ...known, email: input.value.trim() })); } catch {}
         markDone(all);
         const box = section.querySelector(".mlt-alert");
         box.classList.add("done");
         box.querySelector("b").textContent = "You're on the list for homes like this";
-        box.querySelector("small").textContent = "We'll text you when a new one comes on the market.";
+        box.querySelector("small").textContent = "We'll email you when a new one comes on the market.";
         msg.textContent = "";
       } catch {
-        btn.disabled = false; btn.textContent = "Text me new ones";
+        btn.disabled = false; btn.textContent = "Email me new ones";
         msg.textContent = "That didn't go through. Please try again."; msg.classList.add("err");
       }
     });

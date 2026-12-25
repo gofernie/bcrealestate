@@ -8,6 +8,7 @@ import { PLATFORM_ADMIN_IDS } from "./lib/guideAccess";
 import { readCrmDemo, crmDemoBlock, CRM_DEMO_COOKIE } from "./lib/crmDemo";
 import { injectDemoFeedback } from "./lib/demoFeedback";
 import { siteHandedOver, chatHost } from "./lib/demoChat";
+import { PAID_SITES } from "./lib/paidSites";
 import { redirectFor } from "./lib/siteRedirects";
 import { readDemoShot } from "./lib/demoShot";
 import { hoistBodyStyles } from "./lib/hoistStyles";
@@ -374,7 +375,7 @@ const mainHandler = defineMiddleware(async (context, next) => {
 });
 
 // demo-gate-v1: agent demo subdomains (name.bc.realestate) need an access code and are never indexed
-const DEMO_COOKIE = "demo_access"; const PAID_SITES = new Set(["davidhitchcock.bc.realestate"]); /* paid-sites-v1: paid agents get chat instead of Feedback + Make it mine */ const showBuy = (hostname: string) => { const d = demoHostOf(hostname); return !!d && !PAID_SITES.has(d); };
+const DEMO_COOKIE = "demo_access"; /* paid-sites-v1: paid agents get chat instead of Feedback + Make it mine */ const showBuy = (hostname: string) => { const d = demoHostOf(hostname); return !!d && !PAID_SITES.has(d); };
 function demoHostOf(hostname: string) {
   const h = hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();
   return /^[a-z0-9-]+\.bc\.realestate$/.test(h) ? h : "";
