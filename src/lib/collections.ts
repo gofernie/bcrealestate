@@ -28,20 +28,16 @@ export async function collectionInventory(city: string): Promise<any[]> {
   }
 }
 
-const pageMemo = new Map<string, { exp: number; rows: any[] }>();
-/** Published intent pages for a city (and site), remembered for 5 minutes per server instance. */
+/** Published intent pages for a city (and site). Always read fresh (home-order-fresh-v1): a save clears the CDN and re-warms the
+    home page at once, so remembering the old rows here put the old order back into the CDN for up to 12 hours. */
 export async function collectionPages(city: string, siteId?: string | null): Promise<any[]> {
   const c = String(city || "").trim().toLowerCase();
   if (!c) return [];
-  const k = c + "|" + (siteId || "");
-  const hit = pageMemo.get(k);
-  if (hit && hit.exp > Date.now()) return hit.rows;
   try {
     let q = sb.from("intent_pages").select("*").eq("city", c);
     if (siteId) q = q.eq("site_id", siteId);
     const { data } = await q;
     const rows = (data || []).filter((p: any) => p && p.slug && p.is_published !== false);
-    pageMemo.set(k, { exp: Date.now() + 5 * 60_000, rows });
     return rows;
   } catch {
     return [];

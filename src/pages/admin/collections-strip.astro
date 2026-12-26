@@ -1,4 +1,6 @@
 ---
+// home-cards-merge-v1: the one place to choose collection cards, for the home page grid and for the strips above the footer.
+// (It replaced the separate Home page searches screen.) Areas and home types without a page yet are listed too; saving makes the page.
 // collections-strip-v1: pick which collections appear in the "Explore more collections" strip above the footer.
 // Picked ones show in this order (the page you're on is always skipped). With more than 4 picked, each page shows a
 // different 4 from your picks. Area and home-type pages keep their own tailored rows. None picked = the automatic mix.
@@ -6,6 +8,8 @@ import AdminSidebar from "../../components/AdminSidebar.astro";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
 import { purgeCityCache } from "../../lib/cachePurge";
+import { ensureHomeCard, isCardToken } from "../../lib/homeCards";
+import { SETUP_TYPES } from "../../lib/siteSetup";
 import { collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl } from "../../lib/collections";
 export const prerender = false;
 
@@ -24,7 +28,17 @@ if (Astro.request.method === "POST") {
   const { data: s } = await supabase.from("sites").select("id,city").eq("id", siteId).maybeSingle();
   if (!s) return Astro.redirect("/admin/collections-strip?msg=" + encodeURIComponent("Pick a site first."));
   pageKey = String(fd.get("page") || "default").toLowerCase().replace(/[^a-z0-9/-]/g, "").slice(0, 160) || "default";
-  const order = String(fd.get("order") || "").split(",").map((x) => x.trim()).filter(Boolean);
+  let order = String(fd.get("order") || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const cardErrors: string[] = [];
+  if (pageKey === "homepage") {
+    const made: string[] = [];
+    for (const x of order.slice(0, 8)) {
+      if (!isCardToken(x)) { made.push(x); continue; }
+      const r = await ensureHomeCard(supabase, s as any, x);
+      if (r.id) made.push(r.id); else cardErrors.push(r.error || "a page could not be made");
+    }
+    order = made;
+  }
   const { data: rows } = await supabase.from("intent_pages").select("id").eq("site_id", s.id);
   const ids = new Set((rows || []).map((r: any) => r.id));
   const picked = order.filter((id) => ids.has(id));
@@ -48,10 +62,11 @@ if (Astro.request.method === "POST") {
   if (err) msg = /strip_rank|collection_strips/.test(String(err.message)) ? "One-time setup needed: run the two collection strip migrations in the Supabase SQL editor (see the note above)." : "Save failed: " + err.message;
   else {
     purgeCityCache(supabase, String(s.city || ""), s.id).catch((e: any) => console.error("strip purge failed", e));
-    msg = pageKey === "homepage" ? (picked.length ? `Saved the home page grid: ${Math.min(picked.length, 8)} card${picked.length === 1 ? "" : "s"}.` : "Saved. Nothing picked, so the home page shows your biggest collections.") : pageKey === "default"
+    msg = pageKey === "homepage" ? (picked.length ? `Saved the home page grid: ${Math.min(picked.length, 8)} card${picked.length === 1 ? "" : "s"}. Give it a minute, then refresh the home page.` : "Saved. Nothing picked, so the home page shows your biggest collections.") : pageKey === "default"
       ? (picked.length ? `Saved the default: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "Saved. No default picks, so pages without their own use the automatic mix.")
       : (picked.length ? `Saved for this page: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "This page now uses the default strip.");
   }
+  if (cardErrors.length) msg += " Some cards were left out: " + cardErrors.join("; ") + ".";
   return Astro.redirect(`/admin/collections-strip?site=${encodeURIComponent(siteId)}&page=${encodeURIComponent(pageKey)}&msg=${encodeURIComponent(msg)}`, 303);
 }
 
@@ -78,7 +93,7 @@ const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle
 const { data: stripRows, error: stripErr } = site ? await supabase.from("collection_strips").select("page_key,picks").eq("site_id", site.id) : { data: [], error: null };
 const noTable = !!stripErr && /collection_strips/.test(String(stripErr.message));
 const overrides = new Map<string, string[]>((stripRows || []).map((r: any) => [r.page_key, Array.isArray(r.picks) ? r.picks : []]));
-const { data: areaRows } = site ? await supabase.from("area_boundaries").select("area_slug,area_name").eq("city", cityKey).order("area_name") : { data: [] };
+const { data: areaRows } = site ? await supabase.from("area_boundaries").select("area_slug,area_name").in("city", [cityKey, cityKey.replace(/-/g, " ")]).order("area_name") : { data: [] };
 const TYPE_RE = /^(homes|houses|condos|condo|townhomes|townhouses|mobile-homes|mobiles|land|lots)$/;
 const bare = (slug: string) => (slug.startsWith(cityKey + "-") ? slug.slice(cityKey.length + 1) : slug);
 const pageGroups: { title: string; items: { key: string; label: string }[] }[] = site ? [
@@ -99,14 +114,32 @@ const isDefault = pageKey === "default" || isHome; /* homepage behaves like a pa
 const pickIds: string[] = isHome ? all.filter((c: any) => c.hrank > 0).sort((a: any, b: any) => a.hrank - b.hrank).slice(0, 8).map((c: any) => c.id) : isDefault ? all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.rank - b.rank).map((c: any) => c.id) : (overrides.get(pageKey) || []);
 const byId = new Map(all.map((c: any) => [c.id, c]));
 const picked = pickIds.map((id) => byId.get(id)).filter(Boolean) as any[];
-const rest = all.filter((c: any) => !pickIds.includes(c.id) && c.slug !== pageKey).sort((a: any, b: any) => a.title.localeCompare(b.title));
-const items = all;
+const rest: any[] = all.filter((c: any) => !pickIds.includes(c.id) && c.slug !== pageKey).sort((a: any, b: any) => a.title.localeCompare(b.title));
+// home-cards-merge-v1: on the home page grid, offer every area and home type, including ones with no live page yet
+if (isHome) {
+  const { data: hiddenRows } = await supabase.from("intent_pages").select("slug").eq("site_id", site!.id).eq("is_published", false);
+  const hidden = new Set((hiddenRows || []).map((r: any) => String(r.slug)));
+  const live = new Set(all.map((c: any) => c.slug));
+  const note = (isHidden: boolean) => (isHidden ? "Hidden page. Adding it and saving makes it public." : "No page yet. Adding it and saving creates one.");
+  for (const a of areaRows || []) { const sl = `${a.area_slug}-homes`; if (!live.has(sl)) rest.push({ id: "area:" + a.area_slug, title: a.area_name || a.area_slug, slug: sl, photo: "", fresh: true, note: note(hidden.has(sl)) } as any); }
+  for (const t of SETUP_TYPES) { const twin = `${cityKey}-${t.slug}`; if (!live.has(t.slug) && !live.has(twin)) rest.push({ id: "type:" + t.slug, title: t.label, slug: t.slug, photo: "", fresh: true, note: note(hidden.has(t.slug) || hidden.has(twin)) } as any); }
+}
+const areaOf = (p: any) => (areaRows || []).find((a: any) => p.slug === `${a.area_slug}-homes`);
+const isType = (p: any) => SETUP_TYPES.some((t) => t.slug === bare(p.slug));
+const editLabel = (p: any) => (areaOf(p) || isType(p) ? "Write this page" : "Edit this page");
+const editHref = (p: any) => {
+  const base = `/admin/area-copy?site=${encodeURIComponent(site?.id || "")}`;
+  const a = areaOf(p);
+  if (a) return `${base}&area=${encodeURIComponent(a.area_slug)}`;
+  if (isType(p)) return `${base}&tab=types&type=${encodeURIComponent(p.id)}#draft-card`;
+  return `/admin/intent-pages/${p.id}/edit`;
+};
 const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: any) => c.hrank > 0).length) : k === "default" ? all.filter((c: any) => c.rank > 0).length : (overrides.get(k) || []).length);
 ---
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Collections strip · Locus Admin</title>
+    <title>Collections · Locus Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style is:inline>
@@ -126,7 +159,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       .list.empty::after { content: "Nothing picked: the strip uses the automatic mix."; color: #7a837e; font-size: .88rem; padding: 14px; border: 1.5px dashed #d9d6cf; border-radius: 10px; }
       .row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid #e6e3dc; border-radius: 10px; background: #fff; }
       .row img, .row .ph { width: 72px; height: 48px; object-fit: cover; border-radius: 6px; background: #ece8e0; flex: none; }
-      .row .t { flex: 1; min-width: 0; } .row .t b { display: block; } .row .t small { color: #7a837e; }
+      .row .t { flex: 1; min-width: 0; } .row .t b { display: block; } .row .t small { color: #7a837e; } .row .t small a { color: #2f6f73; font-weight: 600; }
       .row .n { width: 26px; text-align: center; font-weight: 700; color: #2f6f73; }
       .row button { border: 1px solid #d9d6cf; background: #fff; border-radius: 8px; padding: 6px 10px; font: 600 .82rem "DM Sans", sans-serif; cursor: pointer; }
       .row button:hover { border-color: #2f6f73; color: #2f6f73; }
@@ -148,8 +181,9 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
     <div class="page">
       <AdminSidebar active="pages" siteId={siteId} />
       <main class="main">
-        <h1>Collections strip</h1>
-        <p class="sub">Choose which collections appear in the "Explore more collections" strip above the footer, and in what order. The page someone is on is always skipped. Pick more than 4 and each page shows a different 4 from your picks. Area and home-type pages keep their own matched rows. Pick none and the strip mixes all your collections automatically.</p>
+        <h1>Collections</h1>
+        {isHome ? <p class="sub">Choose the photo cards under "Find your kind of home" on your home page, and their order. Use any mix of areas, home types and collections, up to 8. A card with no homes for sale is skipped. To change the strip above the footer instead, pick another page below.</p> :
+        <p class="sub">Choose which collections appear in the "Explore more collections" strip above the footer, and in what order. The page someone is on is always skipped. Pick more than 4 and each page shows a different 4 from your picks. Area and home-type pages keep their own matched rows. Pick none and the strip mixes all your collections automatically.</p>}
         {msg && <div class="msg">{msg}</div>}
         {(noColumn || noTable) && <div class="msg">One-time setup: run <code>supabase/migrations/20261216090000_collection_strip.sql</code> and <code>20261216100000_collection_strips.sql</code> in the Supabase SQL editor, then reload this page.</div>}
         {pageErr && <div class="msg">{pageErr.message}</div>}
@@ -192,16 +226,16 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
                 <p class="hint">{isHome ? "Up to 8, in rows of 4: 1–4 is the top row, 5–8 the second row. Use ↑ ↓ to reorder." : "Top to bottom is left to right. Use ↑ ↓ to reorder."}</p>
                 <ul class:list={["list", { empty: !picked.length }]} data-list="in">
                   {picked.map((p: any) => (
-                    <li class="row" data-id={p.id}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{p.slug}</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
+                    <li class="row" data-id={p.id}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{p.slug} · <a href={editHref(p)}>{editLabel(p)}</a></small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
                   ))}
                 </ul>
               </div>
               <div>
-                <h2>Your collections</h2>
-                <p class="hint">Add the ones you want in the strip.</p>
+                <h2>{isHome ? "Everything you can add" : "Your collections"}</h2>
+                <p class="hint">{isHome ? "Areas, home types and your own collections." : "Add the ones you want in the strip."}</p>
                 <ul class="list" data-list="out">
                   {rest.map((p: any) => (
-                    <li class="row" data-id={p.id}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{p.slug}</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
+                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>{p.fresh ? p.note : <Fragment>/{p.slug} · <a href={editHref(p)}>{editLabel(p)}</a></Fragment>}</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
                   ))}
                 </ul>
               </div>
@@ -215,6 +249,9 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       (function () {
         var f = document.getElementById("strip-form"); if (!f) return;
         var inL = f.querySelector('[data-list="in"]'), outL = f.querySelector('[data-list="out"]'), order = f.querySelector('input[name="order"]'), count = f.querySelector("[data-count]");
+        var dirty = false;
+        window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+        f.addEventListener("submit", function () { dirty = false; });
         function sync() {
           var rows = [].slice.call(inL.children);
           rows.forEach(function (r, i) { r.querySelector(".n").textContent = String(i + 1); r.querySelector("[data-up]").hidden = false; r.querySelector("[data-down]").hidden = false; r.querySelector("[data-up]").disabled = i === 0; r.querySelector("[data-down]").disabled = i === rows.length - 1; r.querySelector("[data-toggle]").textContent = "Remove"; });
@@ -226,7 +263,8 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
         }
         f.addEventListener("click", function (e) {
           var b = e.target.closest("button[type=button]"); if (!b) return;
-          var r = b.closest(".row");
+          var r = b.closest(".row"); if (!r) return;
+          dirty = true;
           if (b.hasAttribute("data-toggle")) { if (r.parentElement !== inL && f.getAttribute("data-mode") === "home" && inL.children.length >= 8) { count.textContent = "The home page holds 8 — remove one first"; return; } (r.parentElement === inL ? outL : inL).appendChild(r); }
           else if (b.hasAttribute("data-up") && r.previousElementSibling) r.parentElement.insertBefore(r, r.previousElementSibling);
           else if (b.hasAttribute("data-down") && r.nextElementSibling) r.parentElement.insertBefore(r.nextElementSibling, r);
@@ -246,7 +284,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
           var hit1 = function (x, key) { return key instanceof RegExp ? key.test(x) : x.indexOf(key) > -1; };
           var have = function (frag) { return slugs.some(function (x) { return hit1(x, frag); }); };
           /* fill-v2: first use collections the site already has but aren't on the grid */
-          var outRows = [].slice.call(document.querySelectorAll('[data-list="out"] .row')).map(function (r) { return r.getAttribute("data-id"); });
+          var outRows = [].slice.call(document.querySelectorAll('[data-list="out"] .row:not([data-new])')).map(function (r) { return r.getAttribute("data-id"); });
           var useExisting = outRows.slice(0, Math.max(0, 8 - picked.length));
           if (useExisting.length && picked.length + useExisting.length >= 8) {
             b.disabled = true; b.textContent = "Adding to the grid…";
