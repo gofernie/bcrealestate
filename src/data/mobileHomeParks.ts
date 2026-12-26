@@ -11,6 +11,7 @@ export type MobileHomePark = {
   petType: "allowed" | "approval" | "restricted" | "none";
   description: string;
   features: string[];
+  about?: string[];
 };
 
 export const mobileHomeParks: MobileHomePark[] = [
@@ -103,7 +104,7 @@ export const mobileHomeParks: MobileHomePark[] = [
     ],
   },
   {
-    name: "EdΓÇÖs Manufactured Home Park",
+    name: "Ed’s Manufactured Home Park",
     slug: "eds",
     address: "Honey Dr",
     city: "Nanaimo",
@@ -134,11 +135,17 @@ export const mobileHomeParks: MobileHomePark[] = [
     pets: "Small and medium-sized pets allowed",
     petType: "allowed",
     description:
-      "A centrally located adult-oriented community with convenient access to Nanaimo services.",
+      "A 55+ park on Fifth Street in south Nanaimo, across from Robins Park.",
     features: [
-      "55+ community",
-      "Pets allowed",
-      "Central Nanaimo",
+      "Across from Robins Park",
+      "Pad rental, you own the home",
+      "South Nanaimo",
+    ],
+    about: [
+      "Mountain View is a 55+ park across from Robins Park in south Nanaimo. You buy the home and rent the pad it sits on.",
+      "The homes vary a lot in age, from 1970s units that have been updated to one built in 2022. Compare the roof, windows, wiring and heating as well as the price.",
+      "Pads vary too. Some have a fenced yard, a garden or extra parking, so look at the site as closely as the home.",
+      "Listings here have described the pet rules differently. If you have a cat or dog, get the current park rule in writing before you make an offer.",
     ],
   },
   {
@@ -456,11 +463,11 @@ export const mobileHomeParks: MobileHomePark[] = [
     pets: "Small pets allowed",
     petType: "allowed",
     description:
-      "Also known as BrownΓÇÖs Mobile Home Park, located in the Cedar area.",
+      "Also known as Brown’s Mobile Home Park, located in the Cedar area.",
     features: [
       "Small pets",
       "Cedar area",
-      "Also called BrownΓÇÖs MHP",
+      "Also called Brown’s MHP",
     ],
   },
   {

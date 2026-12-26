@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { storiesFor } from "./stories";
 
 export const BASE_URL = "https://bc.realestate";
 const PRIMARY = "bc.realestate";
@@ -80,6 +81,7 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
       add(`${base}/${city}/${kind}/${slug}`, r.updated_at ? String(r.updated_at).slice(0, 10) : undefined);
     }
   }
+  for (const s of storiesFor(host)) if (cities.includes(s.city)) add(`${base}/${s.city}/guides/${s.slug}`, s.updated_at); // cedar-bowl-story-v1
   return Array.from(out.values()).sort((a, b) => a.loc.localeCompare(b.loc));
 }
 
