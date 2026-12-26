@@ -124,7 +124,24 @@ const schema = {
 
       <section class="cb-row cb-end">
       <div>
-      <p class="cb-ask">What&rsquo;s your favourite Cedar Bowl memory? <a href="mailto:chris@crump.ca?subject=My%20Cedar%20Bowl%20memory">Share a photo</a> if you have one.</p>
+      <h2 id="memory">What&rsquo;s your favourite Cedar Bowl memory?</h2>
+      <p>Tell me about it, and add a photo if you have one. It comes straight to me, and I won&rsquo;t post it unless you tick the box.</p>
+      <!-- story-memory-v1: posts to /api/story-memory, which emails Chris -->
+      <form class="cb-form" data-cb-form data-story={story.slug} novalidate>
+        <label for="cb-message">Your memory</label>
+        <textarea id="cb-message" name="message" rows="4" maxlength="4000"></textarea>
+        <label for="cb-file">Photos <span>(optional, up to 3)</span></label>
+        <input id="cb-file" type="file" name="photos" accept="image/*" multiple />
+        <div class="cb-thumbs" data-cb-thumbs hidden></div>
+        <div class="cb-two">
+          <div><label for="cb-name">Your name</label><input id="cb-name" name="name" type="text" autocomplete="name" maxlength="100" required /></div>
+          <div><label for="cb-email">Email <span>(optional)</span></label><input id="cb-email" name="email" type="email" autocomplete="email" maxlength="200" /></div>
+        </div>
+        <label class="cb-check"><input type="checkbox" name="share" /> <span>Chris can share this on the site or Facebook with my first name</span></label>
+        <div class="cb-hp" aria-hidden="true"><label>Leave this empty <input name="website" type="text" tabindex="-1" autocomplete="off" /></label></div>
+        <button type="submit" class="cb-btn">Send my memory</button>
+        <p class="cb-msg" data-cb-msg role="status"></p>
+      </form>
       <p><button type="button" class="cb-btn cb-btn--line" data-cb-share data-url={pageUrl} data-title={story.title}>Send this to someone who misses Cedar</button></p>
 
       </div>
@@ -150,6 +167,71 @@ const schema = {
     if (navigator.share && matchMedia("(pointer: coarse)").matches) { navigator.share({ title: title, url: url }).catch(function () {}); return; }
     var old = b.textContent;
     navigator.clipboard.writeText(url).then(function () { b.textContent = "Link copied"; setTimeout(function () { b.textContent = old; }, 1800); }).catch(function () { prompt("Copy this link:", url); });
+  });
+})();
+</script>
+
+<script is:inline>
+(function () {
+  if (window.__cbForm) return; window.__cbForm = 1;
+  var MAX = 3, picked = [], busy = 0;
+  function say(f, t, bad) { var m = f.querySelector("[data-cb-msg]"); m.textContent = t; m.classList.toggle("is-bad", !!bad); }
+  // Shrink in the browser so big phone photos fit in one request
+  function shrink(file) {
+    return new Promise(function (ok, no) {
+      var u = URL.createObjectURL(file), i = new Image();
+      i.onerror = function () { URL.revokeObjectURL(u); no(); };
+      i.onload = function () {
+        var k = Math.min(1, 1800 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(i.naturalWidth * k)); c.height = Math.max(1, Math.round(i.naturalHeight * k));
+        var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(u);
+        var q = 0.85, d = c.toDataURL("image/jpeg", q);
+        while (d.length > 1600000 && q > 0.4) { q -= 0.1; d = c.toDataURL("image/jpeg", q); }
+        d.length > 1700000 || d.length < 100 ? no() : ok(d);
+      };
+      i.src = u;
+    });
+  }
+  function draw(f) {
+    var box = f.querySelector("[data-cb-thumbs]"); box.textContent = ""; box.hidden = !picked.length;
+    picked.forEach(function (d, n) {
+      var b = document.createElement("button"), i = document.createElement("img");
+      b.type = "button"; b.dataset.cbDrop = n; b.setAttribute("aria-label", "Remove photo " + (n + 1)); i.src = d; i.alt = ""; b.appendChild(i); b.appendChild(document.createTextNode("Remove")); box.appendChild(b);
+    });
+  }
+  document.addEventListener("change", async function (e) {
+    var f = e.target.closest && e.target.closest("[data-cb-form]"); if (!f || e.target.name !== "photos") return;
+    var files = Array.from(e.target.files || []), bad = 0, over = 0; e.target.value = "";
+    if (!files.length || busy) return;
+    busy = 1; say(f, "Getting your photos ready…");
+    for (var n = 0; n < files.length; n++) {
+      if (picked.length >= MAX) { over = 1; break; }
+      try { picked.push(await shrink(files[n])); } catch (x) { bad = 1; }
+    }
+    busy = 0; draw(f);
+    say(f, bad ? "One photo couldn't be opened. Try a JPG or PNG." : over ? "That's the limit: 3 photos." : "", bad);
+  });
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-cb-drop]"); if (!b || busy) return;
+    var f = b.closest("[data-cb-form]"); picked.splice(+b.dataset.cbDrop, 1); draw(f); say(f, "");
+  });
+  document.addEventListener("submit", async function (e) {
+    var f = e.target.closest && e.target.closest("[data-cb-form]"); if (!f) return;
+    e.preventDefault(); if (busy) return;
+    var v = f.elements;
+    if (!v.message.value.trim() && !picked.length) { say(f, "Add a memory or a photo first.", 1); v.message.focus(); return; }
+    if (!v.name.value.trim()) { say(f, "Please add your name.", 1); v.name.focus(); return; }
+    if (v.email.value.trim() && !v.email.checkValidity()) { say(f, "That email address doesn't look right.", 1); v.email.focus(); return; }
+    var btn = f.querySelector("[type=submit]"); busy = 1; btn.disabled = true; say(f, "Sending…");
+    try {
+      var r = await fetch("/api/story-memory", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ story: f.dataset.story, message: v.message.value, name: v.name.value, email: v.email.value, share: v.share.checked, website: v.website.value, photos: picked.map(function (d) { return d.split(",")[1]; }) }) });
+      var o = await r.json().catch(function () { return {}; });
+      if (!r.ok || !o.ok) throw new Error(o.error || "Couldn't send. Please try again.");
+      f.reset(); picked = []; draw(f); say(f, "Thank you! Your memory is on its way to Chris.");
+      try { window.fathom && window.fathom.trackEvent("Cedar memory sent"); } catch (x) {}
+    } catch (x) { say(f, x instanceof TypeError ? "Couldn't connect. Check your signal and try again." : x.message, 1); }
+    busy = 0; btn.disabled = false;
   });
 })();
 </script>
@@ -191,7 +273,24 @@ const schema = {
   .cb-pair { display: grid; grid-template-columns: .9fr 1.1fr; gap: 16px; }
   .cb-pair img { height: 420px; object-fit: cover; }
   .cb-pair figure:first-child img { object-position: center 52%; }
-  .cb-ask { font-size: 1.2rem; font-weight: 600; color: #1f2a26; }
+  .cb-form { margin: 0 0 28px; font-size: 1rem; line-height: 1.5; }
+  .cb-form label { display: block; margin: 0 0 6px; font-weight: 600; color: #1f2a26; }
+  .cb-form label span { font-weight: 400; color: #4a5550; }
+  .cb-form textarea, .cb-form input[type="text"], .cb-form input[type="email"], .cb-form input[type="file"] { display: block; box-sizing: border-box; width: 100%; margin: 0 0 18px; padding: 11px 12px; border: 1px solid #8a9690; border-radius: 4px; background: #fff; color: #1f2a26; font: inherit; }
+  .cb-form textarea { resize: vertical; }
+  .cb-form :is(textarea, input, button):focus-visible { outline: 3px solid color-mix(in srgb, var(--accent, #2f6f73) 55%, #fff); outline-offset: 1px; }
+  .cb-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  .cb-form .cb-check { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 20px; font-weight: 400; cursor: pointer; }
+  .cb-check input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; }
+  .cb-hp { position: absolute; left: -9999px; }
+  .cb-thumbs { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 18px; }
+  .cb-thumbs[hidden] { display: none; }
+  .cb-thumbs :global(button) { width: 96px; padding: 0 0 6px; border: 1px solid #c9d1cd; border-radius: 4px; overflow: hidden; background: #fff; color: #1f3a44; font: inherit; font-size: .88rem; cursor: pointer; }
+  .cb-thumbs :global(img) { width: 100%; height: 76px; margin: 0 0 6px; border-radius: 0; object-fit: cover; }
+  .cb-form .cb-msg { margin: 12px 0 0; font-weight: 600; color: #1f5a3f; }
+  .cb-msg:empty { display: none; }
+  .cb-form .cb-msg.is-bad { color: #a3261c; }
+  .cb-btn:disabled { opacity: .6; cursor: default; }
   .cb-contact { margin: 3rem 0 1rem; }
   .cb-mob { display: none; }
   @media (max-width: 900px) { .cb-row { grid-template-columns: 1fr; gap: 32px; margin-bottom: 48px; } }
@@ -204,6 +303,8 @@ const schema = {
     .cb-snow { padding: 24px 20px; }
     .cb-pair { gap: 10px; }
     .cb-pair img { height: 270px; }
+    .cb-two { grid-template-columns: 1fr; }
+    .cb-form textarea, .cb-form input { font-size: 16px; }
     .cb-desk { display: none; }
     .cb-mob { display: block; }
   }

@@ -1,11 +1,12 @@
 ---
 // site-setup-v1: set a site's homepage "popular searches": 3 featured areas, then the five home types.
-// All card copy comes from a person's answers (agent voice on agent sites, neutral on bc.realestate); without a take, a type card shows a plain data line.
+// writing-split-v1: this screen only chooses and orders. All writing happens in Write your pages (area-copy.astro), which also
+// feeds the area cards. Saving here never changes text that is already on a page.
 import AdminSidebar from "../../components/AdminSidebar.astro";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
 import { purgeCityCache } from "../../lib/cachePurge";
-import { SETUP_TYPES, AREA_QUESTIONS, cityKeys, titleCase, typeDataLine, typeStatLine } from "../../lib/siteSetup";
+import { SETUP_TYPES, cityKeys, titleCase, typeStatLine } from "../../lib/siteSetup";
 export const prerender = false;
 
 const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -30,40 +31,29 @@ if (Astro.request.method === "POST") {
   const keepIds = new Set<string>();
   // areas: featured 1-3
   const areaSlugs = fd.getAll("area_slug").map(String).filter(Boolean).slice(0, 3);
+  const { data: ownRows } = areaSlugs.length ? await supabase.from("site_area_pages").select("area_boundary_id,intro_copy,neighbourhood_copy,seo_long,meta_description").eq("site_id", s.id) : { data: [] };
   const { data: bounds } = areaSlugs.length ? await supabase.from("area_boundaries").select("id,area_slug,area_name,polygon_geojson").in("city", keys).in("area_slug", areaSlugs) : { data: [] };
   for (const [i, aSlug] of areaSlugs.entries()) {
     const bd = (bounds || []).find((x: any) => x.area_slug === aSlug); if (!bd) continue;
     const name = String(bd.area_name || titleCase(aSlug));
     const slug = `${aSlug}-homes`;
-    const row: any = {
-      hero_heading: `Homes for Sale in ${name}`, nav_label: name, area: name.toLowerCase(), polygon_geojson: bd.polygon_geojson || null,
-      intro_copy: clean(fd.get(`intro_${aSlug}`)), seo_long: clean(fd.get(`copy_${aSlug}`)), seo_heading: `Living in ${name}`, // setup-copy-v3: the intro is also the home-page card (after the live numbers); lifestyle_angle is the page kind, never copy
-      seo_title: `${name} Homes for Sale | ${cityName} BC`, meta_description: clean(fd.get(`intro_${aSlug}`)) || clean(fd.get(`card_${aSlug}`)),
-      is_published: true, featured_rank: i + 1,
-      setup_answers: Object.fromEntries(AREA_QUESTIONS.map(([k]) => [k, String(fd.get(`ans_${aSlug}__${k}`) || "").trim()]).filter(([, v]) => v)), // setup-takes-v1
-    };
     const ex = (existing || []).find((p: any) => p.slug === slug);
-    const { data: saved, error } = ex ? await supabase.from("intent_pages").update(row).eq("id", ex.id).select("id").single()
-      : await supabase.from("intent_pages").insert({ ...row, lifestyle_angle: "polygon", site_id: s.id, city: pageCity, slug }).select("id").single();
-    if (error) errors.push(`${name}: ${error.message}`); else keepIds.add(saved.id);
-    // setup-area-page-v1: the neighbourhood page (/city/area) reads site_area_pages, so put the same copy there.
-    // Paragraph 1 = Area overview box, the rest = Area Guide. "" (not null) stops the shared copy showing through.
-    const aIntro = clean(fd.get(`intro_${aSlug}`)), aCopy = clean(fd.get(`copy_${aSlug}`));
-    if (bd.id && (aIntro || aCopy)) {
-      const paras = String(aCopy || "").split(/\r?\n\s*\r?\n/).map((x) => x.trim()).filter(Boolean);
-      const own: any = { is_published: true, ...(aIntro ? { intro_copy: aIntro } : {}), ...(aCopy ? { neighbourhood_copy: paras[0] || "", seo_long: paras.slice(1).join("\n\n") } : {}) };
-      const { data: exOwn } = await supabase.from("site_area_pages").select("id").eq("site_id", s.id).eq("area_boundary_id", bd.id).maybeSingle();
-      const { error: oErr } = exOwn ? await supabase.from("site_area_pages").update(own).eq("id", exOwn.id)
-        : await supabase.from("site_area_pages").insert({ ...own, site_id: s.id, area_boundary_id: bd.id });
-      if (oErr) errors.push(`${name} page: ${oErr.message}`);
+    const own: any = (ownRows || []).find((o: any) => o.area_boundary_id === bd.id) || {};
+    const row: any = { area: name.toLowerCase(), polygon_geojson: bd.polygon_geojson || null, is_published: true, featured_rank: i + 1 };
+    // writing-split-v1: text only goes in when the page has none yet, and it comes from Write your pages
+    if (!ex || (!clean(ex.intro_copy) && !clean(ex.seo_long))) {
+      row.intro_copy = clean(own.intro_copy);
+      row.seo_long = [own.neighbourhood_copy, own.seo_long].map(clean).filter(Boolean).join("\n\n") || null;
+      if (!ex?.setup_answers) row.setup_answers = {}; // marks the page as one Write your pages keeps in step
     }
+    const { data: saved, error } = ex ? await supabase.from("intent_pages").update(row).eq("id", ex.id).select("id").single()
+      : await supabase.from("intent_pages").insert({ hero_heading: `Homes for Sale in ${name}`, nav_label: name, seo_heading: `Living in ${name}`, seo_title: `${name} Homes for Sale | ${cityName} BC`, meta_description: clean(own.meta_description) || clean(own.intro_copy), ...row, lifestyle_angle: "polygon", site_id: s.id, city: pageCity, slug }).select("id").single();
+    if (error) errors.push(`${name}: ${error.message}`); else keepIds.add(saved.id);
   }
   // types: featured 4-8, created from the bc.realestate page of the same slug when the site doesn't have one
   const { data: portal } = await supabase.from("sites").select("id").eq("domain", "bc.realestate").in("city", keys).limit(1);
-  const { data: invRows } = await supabase.from("listing_rows").select("normalized_type,price,description").in("normalized_city", keys).eq("status", "A");
   for (const [i, t] of SETUP_TYPES.entries()) {
-    const tIntro = clean(fd.get(`tintro_${t.slug}`)), tCopy = clean(fd.get(`tcopy_${t.slug}`));
-    const row: any = { intro_copy: tIntro, seo_long: tCopy, ...(tCopy ? { seo_heading: `${t.label} in ${cityName}`, seo_intro: null, seo_body: null, market_commentary: null } : {}), is_published: true, featured_rank: 4 + i, setup_answers: { take: String(fd.get(`take_${t.slug}`) || "").trim() } }; // setup-takes-v1; own copy replaces the old generated guide paragraphs
+    const row: any = { is_published: true, featured_rank: 4 + i };
     // short-slug-v1: "condos" is the main page; an old "fernie-condos" twin hands over its menu spot and then 301s to it
     const ex = (existing || []).find((p: any) => p.slug === t.slug) || (existing || []).find((p: any) => p.slug === `${pageCity}-${t.slug}`);
     const twin = ex && ex.slug === t.slug ? (existing || []).find((p: any) => p.slug === `${pageCity}-${t.slug}`) : null;
@@ -79,6 +69,7 @@ if (Astro.request.method === "POST") {
       for (const k of ["id", "created_at", "updated_at", "intent_page_features"]) delete base[k];
       if (!base.lifestyle_angle) base.lifestyle_angle = "category";
       for (const k of ["intro_copy", "neighbourhood_copy", "buyer_guide_copy", "seo_intro", "seo_body", "seo_long", "market_commentary"]) base[k] = null; // never copy the portal's words
+      for (const k of ["answers", "setup_answers"]) if (k in base) base[k] = null; // or its answers
       res = await supabase.from("intent_pages").insert({ ...base, ...row, site_id: s.id, city: pageCity, slug: t.slug }).select("id").single();
     }
     if (res.error) errors.push(`${t.label}: ${res.error.message}`); else keepIds.add(res.data.id);
@@ -96,18 +87,20 @@ const { data: sites } = await sq;
 const site = await loadSite(siteId);
 const keys = site ? cityKeys(site.city) : [];
 const cityName = site ? titleCase(site.city) : "";
-const { data: areas } = site ? await supabase.from("area_boundaries").select("area_slug,area_name").in("city", keys).order("area_name") : { data: [] };
-const { data: pages } = site ? await supabase.from("intent_pages").select("slug,intro_copy,seo_long,meta_description,featured_rank,is_published,setup_answers").eq("site_id", site.id) : { data: [] };
+const { data: areas } = site ? await supabase.from("area_boundaries").select("id,area_slug,area_name").in("city", keys).order("area_name") : { data: [] };
+const { data: pages } = site ? await supabase.from("intent_pages").select("id,slug,intro_copy,featured_rank,is_published").eq("site_id", site.id) : { data: [] };
 const { data: rows } = site ? await supabase.from("listing_rows").select("normalized_type,price,description").in("normalized_city", keys).eq("status", "A") : { data: [] };
 const featured = (pages || []).filter((p: any) => p.is_published && p.featured_rank != null && p.featured_rank <= 3 && /-homes$/.test(p.slug)).sort((a: any, b: any) => a.featured_rank - b.featured_rank);
 const pickedAreas = featured.map((p: any) => p.slug.replace(/-homes$/, "")).filter((s: string) => (areas || []).some((a: any) => a.area_slug === s));
-const pageFor = (slug: string) => (pages || []).find((p: any) => p.slug === slug);
-const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.realestate";
+const { data: ownCopy } = site ? await supabase.from("site_area_pages").select("area_boundary_id,intro_copy").eq("site_id", site.id) : { data: [] };
+const pageFor = (slug: string) => (pages || []).find((p: any) => p.slug === slug) || (pages || []).find((p: any) => p.slug === `${String(site?.city || "").toLowerCase().replace(/\s+/g, "-")}-${slug}`);
+const introText = (v: any) => { const t = String(v || "").trim(); return /^\d+ (for sale|listings?)\b|^No .* for sale/i.test(t) ? "" : t; };
+const writeUrl = (q: string) => `/admin/area-copy?site=${encodeURIComponent(site?.id || "")}&${q}`;
 ---
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Site setup · Locus Admin</title>
+    <title>Home page searches · Locus Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style>
@@ -126,21 +119,23 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
       .chips { display: flex; flex-wrap: wrap; gap: 8px; }
       .chips label { margin: 0; font-weight: 500; border: 1px solid #e0ddd6; border-radius: 999px; padding: 6px 12px; cursor: pointer; background: #fff; display: inline-flex; gap: 6px; align-items: center; }
       .chips input { margin: 0; }
-      .area-block { border-top: 1px solid #eee; padding-top: 14px; margin-top: 14px; }
-      .area-block[hidden] { display: none; }
-      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .previews { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+      .preview { display: grid; grid-template-columns: 1fr auto; gap: 4px 18px; align-items: center; border: 1px solid #e6e3dc; border-radius: 12px; padding: 14px 16px; }
+      .preview[hidden] { display: none; }
+      .preview strong { display: block; margin-bottom: 3px; }
+      .preview p { margin: 0; font-size: .9rem; line-height: 1.5; color: #4d5752; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      .preview .none { color: #9a5b00; }
+      .preview a { color: #2f6f73; font-weight: 600; font-size: .9rem; white-space: nowrap; }
       .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .95rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
-      .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; }
-      .data { font-size: .82rem; color: #5b6660; background: #f7f6f2; border-radius: 8px; padding: 6px 10px; margin: 6px 0 0; }
-      @media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
+      @media (max-width: 600px) { .preview { grid-template-columns: 1fr; } }
     </style>
   </head>
   <body>
     <div class="page">
       <AdminSidebar active="pages" />
       <main class="main">
-        <h1>Site setup</h1>
-        <p class="sub">The home page's popular searches: three featured areas, then Condos, Land, Mobile Homes, Townhomes and Homes. Answer a few questions in your own words and the AI writes the cards from your answers{isPortal ? " in a neutral, factual voice" : " in your voice"}. Edit anything before you save. A home type with no take shows a plain data line instead.</p>
+        <h1>Home page searches</h1>
+        <p class="sub">Choose what shows under Popular searches on your home page. Pick three areas; Condos, Land, Mobile Homes, Townhomes and Homes always follow. The words on each card come from <a href={site ? writeUrl("tab=areas") : "/admin/area-copy"} style="color:#2f6f73;font-weight:600;">Write your pages</a>. Saving here never changes your writing.</p>
         {msg && <div class="msg">{msg}</div>}
         <form method="GET" class="card">
           <label>Site</label>
@@ -159,28 +154,25 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
                 {(areas || []).map((a: any) => <label><input type="checkbox" name="area_slug" value={a.area_slug} checked={pickedAreas.includes(a.area_slug)} /> {a.area_name || a.area_slug}</label>)}
                 {!(areas || []).length && <span class="hint">No areas drawn for {cityName} yet. Draw them in Area boundaries first.</span>}
               </div>
-              {(areas || []).map((a: any) => { const p = pageFor(`${a.area_slug}-homes`); return (
-                <div class="area-block" data-area={a.area_slug} hidden={!pickedAreas.includes(a.area_slug)}>
-                  <h2>{a.area_name}<label style="display:inline-flex;align-items:center;gap:6px;font-size:.85rem;font-weight:600;margin-left:12px;color:#475467;cursor:pointer;"><input type="checkbox" data-redo={a.area_slug} checked={!(p?.intro_copy || p?.seo_long)} /> Rewrite</label></h2>{/* setup-redo-v1: only ticked sections get rewritten */}
-                  {AREA_QUESTIONS.map(([k, q]) => <div><label>{q}</label><textarea data-q={`${a.area_slug}:${k}`} name={`ans_${a.area_slug}__${k}`}>{p?.setup_answers?.[k] || ""}</textarea></div>)}
-                  <label>Intro <span class="hint">· top of the area's page, and the start of its home-page card</span></label><textarea name={`intro_${a.area_slug}`}>{p?.intro_copy || ""}</textarea>
-                  <label>About living there <span class="hint">· your full take, as long as your answers</span></label><textarea name={`copy_${a.area_slug}`} style="min-height:120px;">{p?.seo_long || ""}</textarea>
-                </div>); })}
+              <div class="previews">
+                {(areas || []).map((a: any) => { const t = introText(pageFor(`${a.area_slug}-homes`)?.intro_copy || (ownCopy || []).find((o: any) => o.area_boundary_id === a.id)?.intro_copy); return (
+                  <div class="preview" data-area={a.area_slug} hidden={!pickedAreas.includes(a.area_slug)}>
+                    <div><strong><span data-num></span>{a.area_name || a.area_slug}</strong>{t ? <p>{t}</p> : <p class="none">Nothing written yet, so this card shows only its title.</p>}</div>
+                    <a href={writeUrl(`area=${encodeURIComponent(a.area_slug)}`)}>{t ? "Edit this page" : "Write this page"} →</a>
+                  </div>); })}
+              </div>
             </div>
             <div class="card">
-              <h2>2. Home types <span class="hint">· optional: your take on each in {cityName}; the card gets a short line, the page gets the full version</span></h2>
-              {SETUP_TYPES.map((t) => { const p = pageFor(t.slug); const dl = typeStatLine(rows || [], t.type); return (
-                <div>
-                  <label>{t.label}<label style="display:inline-flex;align-items:center;gap:6px;font-size:.85rem;font-weight:600;margin-left:12px;color:#475467;cursor:pointer;"><input type="checkbox" data-redo={"type:" + t.slug} checked={!(p?.seo_long)} /> Rewrite</label></label>
-                  <textarea data-take={t.slug} name={`take_${t.slug}`} style="min-height:64px;" placeholder={`Your take: what buyers should know about ${t.plural} in ${cityName}. Write as much as you like.`}>{p?.setup_answers?.take || ""}</textarea>
-                  <div class="grid2">
-                    <div><label>Intro <span class="hint">· top of the {t.label} page; the home-page card shows today's numbers ("{dl}") then the start of this</span></label><textarea name={`tintro_${t.slug}`}>{/^\d+ (for sale|listings?)\b|^No .* for sale/i.test(String(p?.intro_copy || "")) ? "" : (p?.intro_copy || "")}</textarea></div>
-                    <div><label>About buying {t.plural} here <span class="hint">· your full take, as long as your answer</span></label><textarea name={`tcopy_${t.slug}`} style="min-height:120px;">{p?.seo_long || ""}</textarea></div>
-                  </div>
-                </div>); })}
+              <h2>2. Home types <span class="hint">· always shown, in this order, each starting with today's numbers</span></h2>
+              <div class="previews">
+                {SETUP_TYPES.map((t, i) => { const p = pageFor(t.slug); const own = introText(p?.intro_copy); return (
+                  <div class="preview">
+                    <div><strong>{i + 4}. {t.label}</strong><p>{typeStatLine(rows || [], t.type)} {own}</p></div>
+                    {p ? <a href={writeUrl(`tab=types&type=${encodeURIComponent(p.id)}#draft-card`)}>{own ? "Edit this page" : "Write this page"} →</a> : <span class="hint">Save to create this page</span>}
+                  </div>); })}
+              </div>
             </div>
             <div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn ghost" id="draft-btn">Write the cards from my answers</button>
               <button class="btn">Save and publish</button>
               <span id="draft-status" class="hint"></span>
             </div>
@@ -194,30 +186,13 @@ const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.reales
         var site = form.querySelector("[name=site]").value, st = document.getElementById("draft-status");
         var chips = [].slice.call(document.querySelectorAll("#area-chips input"));
         var order = chips.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-        var sync = function () { document.querySelectorAll(".area-block").forEach(function (b) { b.hidden = order.indexOf(b.dataset.area) < 0; }); chips.forEach(function (c) { c.closest("label").style.borderColor = c.checked ? "#2f6f73" : ""; c.closest("label").title = c.checked ? "#" + (order.indexOf(c.value) + 1) : ""; }); };
-        chips.forEach(function (c) { c.addEventListener("change", function () { if (c.checked) { if (order.length >= 3) { c.checked = false; st.textContent = "Three areas at most. Untick one first."; return; } order.push(c.value); } else order = order.filter(function (v) { return v !== c.value; }); sync(); }); });
+        var dirty = false;
+        var sync = function () { document.querySelectorAll(".preview[data-area]").forEach(function (b) { var n = order.indexOf(b.dataset.area); b.hidden = n < 0; b.style.order = n; b.querySelector("[data-num]").textContent = n < 0 ? "" : (n + 1) + ". "; }); chips.forEach(function (c) { c.closest("label").style.borderColor = c.checked ? "#2f6f73" : ""; }); };
+        chips.forEach(function (c) { c.addEventListener("change", function () { if (c.checked) { if (order.length >= 3) { c.checked = false; st.textContent = "Three areas at most. Untick one first."; return; } order.push(c.value); } else order = order.filter(function (v) { return v !== c.value; }); dirty = true; st.textContent = "Not saved yet."; sync(); }); });
         // submit the areas in the order they were ticked
-        form.addEventListener("submit", function () { chips.forEach(function (c) { c.disabled = true; }); order.forEach(function (v) { var h = document.createElement("input"); h.type = "hidden"; h.name = "area_slug"; h.value = v; form.appendChild(h); }); });
-        var key = "siteSetupAnswers:" + site, saved = {}; try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) {}
-        var inputs = [].slice.call(document.querySelectorAll("[data-q],[data-take]"));
-        inputs.forEach(function (el) { var k = el.dataset.q || "take:" + el.dataset.take; if (saved[k]) el.value = saved[k]; el.addEventListener("input", function () { saved[k] = el.value; try { localStorage.setItem(key, JSON.stringify(saved)); } catch (e) {} }); });
+        window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+        form.addEventListener("submit", function () { dirty = false; chips.forEach(function (c) { c.disabled = true; }); order.forEach(function (v) { var h = document.createElement("input"); h.type = "hidden"; h.name = "area_slug"; h.value = v; form.appendChild(h); }); });
         sync();
-        document.getElementById("draft-btn").addEventListener("click", async function () {
-          if (!order.length) { st.textContent = "Pick at least one area first."; return; }
-          var redo = function (k) { var c = document.querySelector('[data-redo="' + k + '"]'); return !c || c.checked; };
-          var areas = order.map(function (slug) { var a = {}; if (redo(slug)) document.querySelectorAll('[data-q^="' + slug + ':"]').forEach(function (el) { a[el.dataset.q.split(":")[1]] = el.value; }); return { slug: slug, answers: a }; });
-          var types = {}; document.querySelectorAll("[data-take]").forEach(function (el) { if (redo("type:" + el.dataset.take)) types[el.dataset.take] = el.value; });
-          var btn = this; btn.disabled = true; st.textContent = "Writing… about 20 to 40 seconds.";
-          try {
-            var r = await fetch("/admin/api/site-setup-draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: site, areas: areas, types: types }) });
-            var o = await r.json().catch(function () { return {}; });
-            if (!r.ok || !o.draft) { st.textContent = o.error || "Something went wrong. Try again."; return; }
-            Object.keys(o.draft.areas || {}).forEach(function (slug) { var d = o.draft.areas[slug] || {}; [["intro", "intro_"], ["copy", "copy_"]].forEach(function (p) { var el = form.querySelector('[name="' + p[1] + slug + '"]'); if (el && d[p[0]]) el.value = d[p[0]]; }); });
-            Object.keys(o.draft.types || {}).forEach(function (slug) { var d = o.draft.types[slug] || {}; if (typeof d === "string") d = { card: d }; [["intro", "tintro_"], ["copy", "tcopy_"]].forEach(function (p) { var el = form.querySelector('[name="' + p[1] + slug + '"]'); if (el && d[p[0]]) el.value = d[p[0]]; }); });
-            st.textContent = "Drafted. Read each card, fix anything that isn't right, then Save and publish.";
-          } catch (e) { st.textContent = "Could not reach the writer. Try again."; }
-          finally { btn.disabled = false; }
-        });
       })();
     </script>
   </body>

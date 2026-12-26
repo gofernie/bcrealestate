@@ -43,6 +43,8 @@ const TYPE_QUESTIONS = (label: string, city: string): [string, string][] => [
   ["q5", "What should a buyer check or watch out for?"],
   ["q6", "Anything locals know that people from away don't?"],
 ];
+// writing-split-v1: text written on the old Home page searches screen sat in seo_long, where the old auto guide also lives. Tell them apart.
+const isSetupText = (r: any, label: string, city: string) => !!String(r?.seo_long || "").trim() && !String(r?.seo_intro || r?.seo_body || "").trim() && (!!String(r?.setup_answers?.take || "").trim() || String(r?.seo_heading || "").trim().toLowerCase() === `${label} in ${city}`.toLowerCase());
 const clean = (v: any) => { const s = String(v ?? "").replace(/\r\n/g, "\n").trim(); return s ? s : null; };
 
 let msg = String(Astro.url.searchParams.get("msg") || "");
@@ -63,6 +65,7 @@ if (Astro.request.method === "POST") {
       const row: any = {};
       for (const [k] of TYPE_FIELDS) row[k] = String(fd.get(k) ?? "").replace(/\r\n/g, "\n").trim();
       try { const __a = JSON.parse(String(fd.get("answers_json") || "{}")); if (__a && typeof __a === "object" && Object.keys(__a).length) row.answers = __a; } catch {}
+      if (fd.get("move_setup")) row.seo_long = null; // writing-split-v1: that text is now in "What buyers should know"
       if (fd.get("drop_auto")) { row.seo_intro = null; row.seo_body = null; row.seo_long = null; }
       let { error } = await supabase.from("intent_pages").update(row).eq("id", tid);
       if (error && /answers/i.test(error.message || "")) { delete row.answers; ({ error } = await supabase.from("intent_pages").update(row).eq("id", tid)); }
@@ -76,8 +79,15 @@ if (Astro.request.method === "POST") {
   if (!s || !b) { msg = "Pick a site and an area first."; }
   else {
     const { data: ex } = await supabase.from("site_area_pages").select("id").eq("site_id", s.id).eq("area_boundary_id", b.id).maybeSingle();
+    // writing-split-v1: the home page card links to its own "<area>-homes" page; keep its text the same as this one
+    const syncCard = async (t: any) => {
+      const { data: c } = await supabase.from("intent_pages").select("id,featured_rank,setup_answers").eq("site_id", s.id).eq("slug", `${areaSlug}-homes`).maybeSingle();
+      if (!c || (c.featured_rank == null && !c.setup_answers)) return null;
+      return (await supabase.from("intent_pages").update(t).eq("id", c.id)).error;
+    };
     if (action === "delete") {
       if (ex) await supabase.from("site_area_pages").delete().eq("id", ex.id);
+      await syncCard({ intro_copy: null, seo_long: null });
       msg = "Removed this site's version. The page uses the shared copy again.";
     } else {
       const row: any = { is_published: true };
@@ -85,7 +95,8 @@ if (Astro.request.method === "POST") {
       try { const __a = JSON.parse(String(fd.get("answers_json") || "{}")); if (__a && typeof __a === "object" && Object.keys(__a).length) row.answers = __a; } catch {} // answers-db-v1: keep the interview answers with the page
       const { error } = ex ? await supabase.from("site_area_pages").update(row).eq("id", ex.id)
         : await supabase.from("site_area_pages").insert({ ...row, site_id: s.id, area_boundary_id: b.id });
-      msg = error ? "Save failed: " + error.message : "Saved this site's version.";
+      const cardErr = error ? null : await syncCard({ intro_copy: row.intro_copy, seo_long: [row.neighbourhood_copy, row.seo_long].filter(Boolean).join("\n\n") || null });
+      msg = error ? "Save failed: " + error.message : cardErr ? "Saved, but the home page card didn't update: " + cardErr.message : "Saved this site's version.";
     }
     await purgeCityCache(supabase, String(s.city || ""), s.id);
   }
@@ -101,6 +112,14 @@ const { data: areas } = site ? await supabase.from("area_boundaries").select("id
 const boundary = (areas || []).find((a: any) => a.area_slug === areaSlug) || null;
 const { data: shared } = boundary ? await supabase.from("area_boundaries").select("*").eq("id", boundary.id).maybeSingle() : { data: null };
 const { data: own } = boundary && site ? await supabase.from("site_area_pages").select("*").eq("site_id", site.id).eq("area_boundary_id", boundary.id).maybeSingle() : { data: null };
+// writing-split-v1: text from the old Home page searches screen fills the boxes when this page has no version yet
+const { data: card } = boundary && site ? await supabase.from("intent_pages").select("intro_copy,seo_long,featured_rank,setup_answers").eq("site_id", site.id).eq("slug", `${boundary.area_slug}-homes`).maybeSingle() : { data: null };
+const cardMine = !!card && (card.featured_rank != null || !!card.setup_answers);
+const cardParas = String(card?.seo_long || "").split(/\r?\n\s*\r?\n/).map((x: string) => x.trim()).filter(Boolean);
+const carried: any = !own && cardMine && (card?.intro_copy || card?.seo_long) ? { intro_copy: card?.intro_copy || "", neighbourhood_copy: cardParas[0] || "", seo_long: cardParas.slice(1).join("\n\n") } : null;
+const flat = (v: any) => String(v || "").replace(/\s+/g, " ").trim();
+const cardDiffers = !!own && cardMine && !!flat(card?.intro_copy) && flat(card?.intro_copy) !== flat(own.intro_copy);
+const areaAnswer = (k: string) => own?.answers?.[k] || (own?.answers ? "" : k === "friend" ? card?.setup_answers?.like : k === "who" ? card?.setup_answers?.who : "") || "";
 const { data: owned } = site ? await supabase.from("site_area_pages").select("area_boundary_id").eq("site_id", site.id).eq("is_published", true) : { data: [] };
 const ownedIds = new Set((owned || []).map((r: any) => r.area_boundary_id));
 const isPortal = String(site?.domain || "").replace(/^www\./, "") === "bc.realestate";
@@ -114,22 +133,25 @@ const viewHref = site && boundary ? (isLocal ? `/${cityKey}/${boundary.area_slug
 const tab = Astro.url.searchParams.get("tab") === "types" ? "types" : "areas";
 const TYPE_SLUGS: [string, string][] = [["homes", "Homes"], ["condos", "Condos"], ["townhomes", "Townhomes"], ["mobile-homes", "Mobile homes"], ["land", "Land"]];
 const __wc = (v: any) => String(v || "").split(/\s+/).filter(Boolean).length;
+const cityLabel = String(site?.city || "").replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
 let typeRows: any[] = [];
 if (site && tab === "types") {
   const __slugs = TYPE_SLUGS.flatMap(([k]) => [k, `${cityKey}-${k}`]);
-  const { data: __tp } = await supabase.from("intent_pages").select("id,slug,city,intro_copy,neighbourhood_copy,buyer_guide_copy,seo_intro,seo_body,seo_long,is_published").eq("site_id", site.id).in("slug", __slugs);
+  const { data: __tp } = await supabase.from("intent_pages").select("id,slug,city,intro_copy,neighbourhood_copy,buyer_guide_copy,seo_intro,seo_body,seo_long,seo_heading,setup_answers,is_published").eq("site_id", site.id).in("slug", __slugs);
   typeRows = TYPE_SLUGS.map(([k, label]) => {
     const r = (__tp || []).find((x: any) => (x.slug === k || x.slug === `${cityKey}-${k}`) && (!x.city || String(x.city).toLowerCase().replace(/\s+/g, "-") === cityKey));
     if (!r) return { label, id: null };
-    return { label, ptype: k, id: r.id, published: r.is_published !== false, yours: __wc(r.intro_copy) + __wc(r.neighbourhood_copy) + __wc(r.buyer_guide_copy), auto: __wc(r.seo_intro) + __wc(r.seo_body) + __wc(r.seo_long), view: isLocal ? `/${cityKey}/${r.slug}?siteDomain=${encodeURIComponent(site.domain || "")}` : `https://${site.domain}/${cityKey}/${r.slug}` };
+    return { label, ptype: k, id: r.id, published: r.is_published !== false, yours: __wc(r.intro_copy) + __wc(r.neighbourhood_copy) + __wc(r.buyer_guide_copy) + (isSetupText(r, label, cityLabel) ? __wc(r.seo_long) : 0), auto: isSetupText(r, label, cityLabel) ? 0 : __wc(r.seo_intro) + __wc(r.seo_body) + __wc(r.seo_long), view: isLocal ? `/${cityKey}/${r.slug}?siteDomain=${encodeURIComponent(site.domain || "")}` : `https://${site.domain}/${cityKey}/${r.slug}` };
   });
 }
 let typePage: any = null;
 if (site && tab === "types" && typeId) { const { data: __one } = await supabase.from("intent_pages").select("*").eq("id", typeId).eq("site_id", site.id).maybeSingle(); typePage = __one || null; }
 const typeRow = typePage ? typeRows.find((t: any) => t.id === typePage.id) : null;
 const typeLabel = typeRow?.label || "Homes";
-const typeAuto = typePage ? [typePage.seo_intro, typePage.seo_body, typePage.seo_long].filter(Boolean).join("\n\n") : "";
-const cityLabel = String(site?.city || "").replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+const setupText = isSetupText(typePage, typeLabel, cityLabel);
+const moveSetup = setupText && !String(typePage?.neighbourhood_copy || "").trim();
+const typeVal = (k: string) => (k === "neighbourhood_copy" && moveSetup ? typePage.seo_long : typePage?.[k]) || "";
+const typeAuto = typePage && !moveSetup ? [typePage.seo_intro, typePage.seo_body, typePage.seo_long].filter(Boolean).join("\n\n") : "";
 const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhomes: "townhouse", "mobile-homes": "mobile", land: "land" };
 ---
 <html lang="en">
@@ -170,7 +192,7 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
       <AdminSidebar active="areas" />
       <main class="main">
         <h1>Write your pages</h1>
-        <p class="sub">Give a site its own version of an area page. bc.realestate keeps the shared, factual copy; an agent site can say it in the agent's own voice. Any field left blank uses the shared copy. Pages with their own version count as original content for Google; the rest point Google to bc.realestate.</p>
+        <p class="sub">Write your area and home type pages in your own words. The cards on your home page open with the Hero intro you write here. Area fields left blank use the shared bc.realestate copy. Pages in your own words count as original content for Google; the rest point Google to bc.realestate.</p>
         {msg && <div class="msg">{msg}</div>}
 
         <form method="GET" class="card pick">
@@ -218,7 +240,7 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             <p style="margin:0 0 6px;"><strong>Write {cityLabel} {typeLabel.toLowerCase()} with AI</strong></p>
             <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Answer a few questions in your own words. The AI turns your answers into the page and fills the fields below for you to edit. Nothing is saved until you click Save. Your answers are what make the page original, so be specific.</p>
             {TYPE_QUESTIONS(typeLabel, cityLabel).map(([k, q]) => (
-              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;">{typePage?.answers?.[k] || ""}</textarea></div>
+              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;">{typePage?.answers?.[k] || (k === "q1" && !typePage?.answers ? typePage?.setup_answers?.take : "") || ""}</textarea></div>
             ))}
             <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
               <button type="button" class="btn ghost" id="draft-btn">Write the draft</button>
@@ -231,6 +253,7 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             <input type="hidden" name="site" value={site.id} />
             <input type="hidden" name="area" value={`type-${typePage.id}`} />
             <input type="hidden" name="type_id" value={typePage.id} />
+            {moveSetup && <input type="hidden" name="move_setup" value="1" />}
             <p style="margin:0 0 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
               <strong style="font-size:1.15rem;">{cityLabel} {typeLabel}</strong>
               <span class="tag">{typeRow && typeRow.yours >= 150 ? `${typeRow.yours} words of page copy` : "Page copy is short"}</span>
@@ -240,15 +263,15 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             {TYPE_FIELDS.map(([k, label, hint, multi]) => (
               <div style="margin:0 0 18px;">
                 <label>{label} <span class="hint">· {hint}</span></label>
-                {multi ? <textarea name={k} class:list={[{ long: k === "neighbourhood_copy" || k === "buyer_guide_copy" }]}>{typePage?.[k] || ""}</textarea>
+                {multi ? <textarea name={k} class:list={[{ long: k === "neighbourhood_copy" || k === "buyer_guide_copy" }]}>{typeVal(k)}</textarea>
                        : <input type="text" name={k} value={typePage?.[k] || ""} />}
               </div>
             ))}
             {typeAuto && (
               <div style="margin:0 0 18px;">
-                <label>Old auto market guide <span class="hint">· {typeAuto.split(/\s+/).filter(Boolean).length} words, written by the old monthly AI rewrite, also shown on the page</span></label>
+                <label>{setupText ? "Your text from Home page searches" : "Old auto market guide"} <span class="hint">· {typeAuto.split(/\s+/).filter(Boolean).length} words, {setupText ? "written on that screen before, also shown on the page" : "written by the old monthly AI rewrite, also shown on the page"}</span></label>
                 <div class="shared">{typeAuto}</div>
-                <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin-top:10px;"><input type="checkbox" name="drop_auto" value="1" style="width:auto;" /> Remove the old auto market guide when I save (recommended once your own copy is in)</label>
+                <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin-top:10px;"><input type="checkbox" name="drop_auto" value="1" style="width:auto;" /> {setupText ? "Remove this text when I save (copy anything you want to keep into the boxes above first)" : "Remove the old auto market guide when I save (recommended once your own copy is in)"}</label>
               </div>
             )}
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
@@ -273,7 +296,7 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             <p style="margin:0 0 6px;"><strong>Write {isPortal ? "an original version" : "my version"} with AI</strong></p>
             <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Answer a few questions in your own words. The AI turns your answers into the page{isPortal ? " in your own voice" : " in your voice"}, using only your facts and the shared notes, and fills the fields below for you to edit. Nothing is saved until you click Save. Your answers are what make the page original, so be specific.</p>
             {AREA_COPY_QUESTIONS.map(([k, q]) => (
-              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;">{own?.answers?.[k] || ""}</textarea></div>
+              <div style="margin:0 0 12px;"><label>{q}</label><textarea data-answer={k} style="min-height:64px;">{areaAnswer(k)}</textarea></div>
             ))}
             <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
               <button type="button" class="btn ghost" id="draft-btn">Write the draft</button>
@@ -292,11 +315,13 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
               {viewHref && <a href={viewHref} target="_blank" rel="noopener" style="color:#2f6f73;font-weight:600;">View page ↗</a>}
             </p>
             {isPortal && <p class="msg" style="margin-top:0;">This is the bc.realestate site, which normally just uses the shared copy (edited in Area boundaries). Use this only if you really want bc.realestate to differ.</p>}
+            {carried && <p class="msg" style="margin-top:0;">Filled in with what was written on the Home page searches screen. Save to use it on this page too.</p>}
+            {cardDiffers && <p class="msg" style="margin-top:0;">The home page card still has different text: "{card?.intro_copy}" Saving here replaces it with the version below.</p>}
             {FIELDS.map(([k, label, hint, multi]) => (
               <div class="row">
                 <div>
                   <label>{label} <span class="hint">· {hint}</span></label>
-                  {multi ? <textarea name={k} class:list={[{ long: k === "neighbourhood_copy" || k === "seo_long" }]} placeholder="Blank = use the shared copy">{own?.[k] || ""}</textarea>
+                  {multi ? <textarea name={k} class:list={[{ long: k === "neighbourhood_copy" || k === "seo_long" }]} placeholder="Blank = use the shared copy">{own?.[k] || carried?.[k] || ""}</textarea>
                          : <input type="text" name={k} value={own?.[k] || ""} placeholder="Blank = use the shared copy" />}
                 </div>
                 <div>
