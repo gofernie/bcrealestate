@@ -2,13 +2,14 @@
 // Mirrors the People page Do today panel in short form: tasks, deal dates, birthdays/anniversaries, unanswered enquiries, active buyers.
 import { loadPeople, sbAdmin, todayStr } from "./crm";
 import { PAID_SITES } from "./paidSites";
+import { getWeekPost } from "./weekPost";
 
 const env = (k: string) => String((import.meta.env as any)?.[k] || (globalThis as any).process?.env?.[k] || "").trim();
 const first = (n: string) => String(n || "").split(/\s+/)[0] || n;
 const names = (ps: any[], max = 3) => ps.slice(0, max).map((p) => p.name).join(", ") + (ps.length > max ? ` +${ps.length - max}` : "");
 const digits = (v: any) => String(v || "").replace(/\D/g, "").slice(-10);
 
-export async function buildMorning(siteId: string, domain: string) {
+export async function buildMorning(siteId: string, domain: string, save = true) {
   const sb = sbAdmin(), today = todayStr(), mmdd = today.slice(5);
   const { people } = await loadPeople(siteId);
   const byKey = new Map(); for (const p of people as any[]) for (const k of p.keys) byKey.set(k, p);
@@ -58,6 +59,12 @@ export async function buildMorning(siteId: string, domain: string) {
     .sort((a, b) => b.recentLoves - a.recentLoves || b.lastActivity - a.lastActivity);
   if (hot.length) lines.push(`🔥 Active overnight: ${names(hot)}`);
 
+  // week-post-v1: Mondays also carry this week's post. "[label] url" at the end of a line becomes a link in the email.
+  if (new Date(today + "T12:00:00Z").getUTCDay() === 1) {
+    const job = await getWeekPost(siteId, { save }).catch((e: any) => { console.error("week-post:", e?.message || e); return null; });
+    if (job && job.status === "open") lines.push(`📣 This week: ${job.title}. ${job.why} [${job.action}] https://${domain}${job.href}`);
+  }
+
   if (!lines.length) return "";
   const nice = new Date(today + "T12:00").toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" });
   return [`Good morning · ${nice}`, ...lines, `https://${domain}/admin/people`].join("\n");
@@ -82,7 +89,7 @@ export async function sendMorningEmail(to: string, text: string) {
   const dom = (env("SENDER_ADDRESS") || "notify@bc.realestate").split("@")[1] || "bc.realestate";
   const all = text.split("\n"), hello = all[0], link = all[all.length - 1], lines = all.slice(1, -1);
   const foot = "Don't want this email? Reply and I'll turn it off.";
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:24px 20px;color:#14201c;font-size:16px;line-height:1.5"><h2 style="margin:0 0 14px;font-size:21px">${esc(hello)}</h2>${lines.map((l) => `<p style="margin:0;padding:11px 0;border-top:1px solid #e3e7e5">${esc(l)}</p>`).join("")}<p style="margin:20px 0 0"><a href="${esc(link)}" style="display:inline-block;padding:12px 18px;border-radius:7px;background:#14201c;color:#fff;font-weight:700;text-decoration:none">Open your list</a></p><p style="margin:26px 0 0;color:#7b8681;font-size:12px">${foot}</p></div>`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:24px 20px;color:#14201c;font-size:16px;line-height:1.5"><h2 style="margin:0 0 14px;font-size:21px">${esc(hello)}</h2>${lines.map((l) => { const m = l.match(/^(.*) \[([^\]]+)\] (https:\/\/\S+)$/); return `<p style="margin:0;padding:11px 0;border-top:1px solid #e3e7e5">${m ? `${esc(m[1])}<br><a href="${esc(m[3])}" style="color:#14201c;font-weight:700">${esc(m[2])}</a>` : esc(l)}</p>`; }).join("")}<p style="margin:20px 0 0"><a href="${esc(link)}" style="display:inline-block;padding:12px 18px;border-radius:7px;background:#14201c;color:#fff;font-weight:700;text-decoration:none">Open your list</a></p><p style="margin:26px 0 0;color:#7b8681;font-size:12px">${foot}</p></div>`;
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: `Bearer ${key}`, "content-type": "application/json" },
     body: JSON.stringify({ from: `Locus Homes <today@${dom}>`, to: [to], reply_to: "chris@crump.ca", subject: `Do today: ${hello.split("\u00b7").pop()!.trim()}`, text: `${text}\n\n${foot}`, html }),
@@ -111,7 +118,7 @@ export async function runMorning(opts: { dry?: boolean; siteId?: string; testDom
     const to = opts.testDomain ? String(opts.testTo || "") : isMail(p) ? p : isMail(agentMail) ? agentMail : phone;
     if (!to) { log.push({ site: s.domain, skipped: "no real email on this agent's login" }); continue; }
     try {
-      let text = await buildMorning(s.id, s.domain || "bc.realestate");
+      let text = await buildMorning(s.id, s.domain || "bc.realestate", !opts.dry && !opts.testDomain);
       if (!text && opts.testDomain) text = `Good morning \u00b7 test\nNothing on your list today. On a real day with nothing to do, no email is sent.\nhttps://${s.domain}/admin/people`;
       if (!text) { log.push({ site: s.domain, to, skipped: "nothing today" }); continue; }
       if (!opts.dry) await (to.includes("@") ? sendMorningEmail(to, text) : sendSms(to, text));
