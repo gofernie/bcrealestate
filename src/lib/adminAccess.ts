@@ -119,7 +119,8 @@ export function forbiddenPage(message: string) {
 // admin-api-guard-v1: agents can only read/write data that belongs to their own site(s).
 const PLATFORM_ONLY_API = /^\/(api\/admin\/(area-boundary|imported-boundary-lines)|api\/create-agent|api\/prospect-pages\/|admin\/api\/(create-demo|demo-scrape|press|pitch-site))(\/|$)/; /* press-portal v1 */
 // Endpoints that check ownership themselves or touch no site data.
-const SELF_CHECKED_API = /^\/(admin\/api\/(generate-guide|guide-[a-z-]+|intent-autofill)|api\/auth\/)(\/|$)/;
+// buildings checks each building's site itself; cma only reads market data (its POST sends photos to be read, no site).
+const SELF_CHECKED_API = /^\/(admin\/api\/(generate-guide|guide-[a-z-]+|intent-autofill|buildings|cma)|api\/auth\/)(\/|$)/;
 
 async function readBody(req: Request): Promise<any> {
   try {
@@ -150,8 +151,12 @@ export async function checkApiAccess(request: Request, url: URL, access: AdminAc
   for (const v of [qp("site_id"), qp("siteId"), body?.site_id, body?.siteId]) if (s(v)) { found = true; addSite(s(v)); if (!isUuid(s(v))) return { allowed: false, reason: "Bad site" }; }
   if (/^\/api\/(site-settings|admin\/site-hero)\/?$/.test(p)) for (const v of [qp("id"), body?.id]) if (s(v)) { found = true; addSite(s(v)); }
 
+  // agent-writer-guard-v1: the Write your pages tools send the site as "site", or the page being written as "id"
+  if (/^\/admin\/api\/area-copy-(draft|check)\/?$/.test(p) && s(body?.site)) { found = true; if (!isUuid(s(body.site))) return { allowed: false, reason: "Bad site" }; addSite(s(body.site)); }
+  const writerPageId = /^\/admin\/api\/(intent-write|area-copy-check)\/?$/.test(p) ? body?.id : null;
+
   // Things that belong to a site
-  const pageIds = [body?.page_id, ...(Array.isArray(body?.items) ? body.items.map((i: any) => i?.id) : [])].map(s).filter(Boolean);
+  const pageIds = [body?.page_id, writerPageId, ...(Array.isArray(body?.items) ? body.items.map((i: any) => i?.id) : [])].map(s).filter(Boolean);
   if (pageIds.length) {
     found = true;
     const { data } = await sb.from("intent_pages").select("id, site_id").in("id", pageIds);
