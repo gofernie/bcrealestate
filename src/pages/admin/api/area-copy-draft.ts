@@ -1,6 +1,8 @@
 // area-copy-draft-v1: draft a site's own version of an area page from a person's answers (human facts + AI writing).
 // Agent sites get the agent's voice; bc.realestate gets a neutral, factual voice. Either way the facts come from the
 // answers and the shared copy only, nothing invented, and the wording is fresh (not a rewrite of the shared copy).
+import { mixOf, mixRules, NOT_A_BROCHURE, AI_ADDED_KEY, cleanList, listingPatterns } from "../../../lib/aiMix"; // ai-mix-v1
+import { INTRO_BRIEF } from "../../../lib/introBrief"; // intro-brief-v1
 import type { APIRoute } from "astro";
 import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
 import { createClient } from "@supabase/supabase-js";
@@ -37,16 +39,19 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const voice = isPortal
     ? "Write in the voice of Chris Crump, a REALTOR with 15 years selling on Vancouver Island and in the Kootenays, who writes these area pages himself. Use first person where it comes from the answers (\"buyers I work with often...\", \"I'd check...\"), keep his plain, direct way of talking, and keep honest downsides as he said them. Stay about the area, not about Chris. No marketing phrases, no filler like \"nestled\", \"vibrant\" or \"something for everyone\", and nothing that isn't in the answers or the shared notes." // first-person-portal-v1
     : `Write in the voice of the local REALTOR who runs ${site.site_name || site.domain}. First person is fine where it comes from the answers ("buyers I work with often…"), but keep it about the area, not the agent, and don't overdo it.`;
+  const mix = mixOf(b.mix), patterns = mix === "mix" ? await listingPatterns(cityRaw, { area: areaName.toLowerCase(), polygon_geojson: area.polygon_geojson, slug: `${area.area_slug}-homes` }) : ""; // ai-mix-v1
   const prompt = [
     `Write the copy for an area page about ${areaName}, a neighbourhood in ${cityName}, British Columbia, on ${site.domain}.`,
     voice,
-    `FACTS: use only facts found in the person's answers and the background notes below. Do not add any fact, name, distance, price, statistic or claim that is not there. If something is unclear, leave it out. No numbers that go out of date (prices, counts).`,
+    mixRules(mix), `No numbers that go out of date (prices, counts).`,
+    NOT_A_BROCHURE,
     `KEEP EVERY SPECIFIC: every proper name in the answers (businesses, restaurants, cafes, beaches, parks, streets, schools, roads) must appear in the page by name, with what the person said about it. Never replace a name with a generic phrase like 'good restaurants' or 'local cafes'.`,
-    `NO REPEATS: each section has its own job. Intro = one specific hook. Overview = what the place is like day to day. Guide = who buys, the homes, what to check, local knowledge. Say each point once in the whole page; if the answers are short, write less rather than restating. Do not add vague closing lines like 'a local secret' unless the answer gives the actual detail.`, // keep-names-v1
+    `NO REPEATS: each section has its own job. Intro = the full first impression: the strongest specifics, told once. It may name something the guide later explains in detail, but never in the same words. Overview = what the place is like day to day. Guide = who buys, the homes, what to check, local knowledge. Say each point once in the whole page; never restate to fill space. Do not add vague closing lines like 'a local secret' unless the answer gives the actual detail.`, // keep-names-v1
     `ORIGINALITY: the background notes are published elsewhere. Do not reuse their sentences or phrasing; build the page around the person's answers, which are the original part.`,
     `STYLE: plain, specific Canadian English, short sentences, no hype words (nestled, boasts, vibrant, gem, haven, paradise), no em dashes. Inside the JSON strings never use double quotes; use single quotes if you need to quote something.`,
-    `Return only JSON, no other text: {"intro_copy": "1-2 sentences for under the page heading", "neighbourhood_copy": "3 paragraphs separated by a blank line; paragraph 1 is a short overview", "seo_long": "2-3 more paragraphs separated by a blank line, including what to check before buying if the answers cover it", "meta_description": "about 150 characters", "seo_heading": "${areaName} Area Guide"}`,
+    `Return only JSON, no other text: {"intro_copy": "${INTRO_BRIEF}", "neighbourhood_copy": "3 paragraphs separated by a blank line; paragraph 1 is a 3-4 sentence overview that stands alone", "seo_long": "${mix === "mix" ? "3-5 more paragraphs separated by a blank line: who it suits and who it doesn't, the homes, the trade-offs, and what to check before buying" : "2-3 more paragraphs separated by a blank line, including what to check before buying if the answers cover it"}", "meta_description": "about 150 characters", "seo_heading": "${areaName} Area Guide", ${AI_ADDED_KEY}}`,
     `THE PERSON'S ANSWERS:\n${QUESTIONS.filter(([k]) => answers[k]).map(([k, q]) => `- ${q}\n  ${answers[k]}`).join("\n")}`,
+    patterns,
     shared ? `BACKGROUND NOTES (facts only, do not copy wording):\n${shared}` : "",
   ].filter(Boolean).join("\n\n");
 
@@ -64,6 +69,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   let draft: any = null;
   try { draft = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch { const m = text.match(/\{[\s\S]*\}/); try { draft = m ? JSON.parse(m[0]) : null; } catch {} }
   if (!draft) return json({ error: `The draft came back in the wrong shape (${o.stop_reason || "unknown"}). Try again. Start: ${text.slice(0, 160)}` }, 502); // draft-shapefix-v1
+  const ai_added = cleanList(draft.ai_added); delete draft.ai_added;
   const all = [draft.intro_copy, draft.neighbourhood_copy, draft.seo_long].filter(Boolean).join("\n\n");
-  return json({ draft, overlap: Math.round(copyOverlap(all, shared) * 100) });
+  return json({ draft, ai_added, overlap: Math.round(copyOverlap(all, shared) * 100) });
 };

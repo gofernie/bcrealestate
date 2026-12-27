@@ -1,3 +1,5 @@
+import { mixOf, mixRules, NOT_A_BROCHURE, AI_ADDED_KEY, cleanList, listingPatterns } from "../../../lib/aiMix"; // ai-mix-v1
+import { INTRO_BRIEF } from "../../../lib/introBrief"; // intro-brief-v1
 import type { APIRoute } from "astro";
 import { getAdminUser } from "../../../lib/guideAccess";
 import { logAi } from "../../../lib/aiLog"; // copy-cost-v1
@@ -21,6 +23,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     let market = ""; try { market = String(await marketBlock(db, city) || ""); } catch {}
     const agent = String(site?.agent_name || site?.name || "").trim();
     const a = b.answers || {};
+    const mix = mixOf(b.mix), patterns = mix === "mix" ? await listingPatterns(city, page) : ""; // ai-mix-v1
     const prompt = `You write the copy for one real estate search page on ${agent ? agent + "'s" : "a"} website in ${city}, BC.
 
 PAGE: "${b.heading || page.hero_heading || ""}"
@@ -35,6 +38,12 @@ ${[...Array(Math.max(3, (b.questions || []).length)).keys()].map((i) => `- ${(b.
 MARKET DATA (background only):
 ${market.slice(0, 4000)}
 
+${patterns}
+
+${mixRules(mix)}
+
+${NOT_A_BROCHURE}
+
 RULES
 - Canadian spelling. Plain, warm, confident. Short sentences. No hype words (stunning, nestled, dream home, boasts).
 - Number-light: describe patterns, not exact prices, counts or days on market, so the copy doesn't go stale.
@@ -44,12 +53,13 @@ RULES
 - Don't mention AI or the filters by name.
 
 Return ONLY JSON with these keys:
-{"intro_copy": "1-2 sentences, under 45 words, sits under the page title",
+{"intro_copy": "${INTRO_BRIEF}",
  "seo_heading": "the H2 below the hero, under 60 characters",
  "neighbourhood_copy": "'What buyers should know': 2-3 short paragraphs separated by a blank line",
  "buyer_guide_heading": "under 60 characters",
  "buyer_guide_copy": "4-6 paragraphs separated by blank lines, each starting with a **bold lead-in.**",
- "meta_description": "140-158 characters, includes the main keyword and 'for sale', ends with a reason to click"}`;
+ "meta_description": "140-158 characters, includes the main keyword and 'for sale', ends with a reason to click",
+ ${AI_ADDED_KEY}}`;
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
@@ -60,6 +70,7 @@ Return ONLY JSON with these keys:
     if (!r.ok) return json({ error: o?.error?.message || "AI " + r.status }, 500);
     const text = (o.content || []).map((c: any) => c.text || "").join("");
     const s = text.indexOf("{"), e = text.lastIndexOf("}");
-    return json({ fields: JSON.parse(text.slice(s, e + 1)) });
+    const fields = JSON.parse(text.slice(s, e + 1)), ai_added = cleanList(fields.ai_added); delete fields.ai_added;
+    return json({ fields, ai_added });
   } catch (err: any) { return json({ error: String(err?.message || err) }, 500); }
 };

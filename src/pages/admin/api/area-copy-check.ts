@@ -1,6 +1,7 @@
 // area-copy-check-v1: review drafted copy before saving: score it for originality, local detail, usefulness to buyers
 // and voice, flag generic/AI phrases, ask the agent for missing facts and suggest wording fixes. Advice only; never blocks Save.
 // check-intent-v1: also reviews intent/type pages (kind: "intent", id) from the intent-page editor.
+import { INTRO_MIN_WORDS } from "../../../lib/introBrief"; // intro-brief-v1
 import type { APIRoute } from "astro";
 import { logAi } from "../../../lib/aiLog";
 import { createClient } from "@supabase/supabase-js";
@@ -61,7 +62,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
 - local_detail: named streets, neighbourhoods, buildings, parks, schools, businesses, routes, real buyer types
 - buyer_usefulness: helps a buyer decide: who it suits, who it doesn't, tradeoffs, what to check before buying
 - voice: sounds like a real local agent talking, not marketing or AI writing
-- structure: no repetition between sections, intro and meta description say something specific, paragraphs earn their place`,
+- structure: no repetition between sections, the hero intro gives a full, specific first impression (under ${INTRO_MIN_WORDS} words is thin), the meta description says something specific, paragraphs earn their place`,
     `Then give an overall score from 0 to 100 and a verdict: "Ready to publish", "Good, a few tweaks" or "Needs more local detail".`,
     `List up to 8 phrases from the page that read as generic, marketing or AI-sounding, copied exactly as they appear. Inside JSON strings use only single quotes (never double quotes) and keep each item under 40 words.`,
     `Split your advice in two. "questions": up to 5 short, friendly questions asking the agent for facts only they know that would make the page clearly better (e.g. 'A modest increase in price compared with which area?', 'Which buildings would you steer a first-time buyer to?'). Ask first about things the page hints at but leaves vague. "tweaks": up to 4 wording or structure fixes that need no new facts (repeats, vague phrases, spelling). Never invent facts, names or numbers, and never ask for prices or counts that go out of date.`, // check-questions-v1
