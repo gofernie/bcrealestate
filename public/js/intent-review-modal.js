@@ -3751,8 +3751,15 @@ if (sheetAddress) {
   if (beds > 0) facts.push([beds, beds === 1 ? "bed" : "beds"]);
   if (baths > 0) facts.push([baths, baths === 1 ? "bath" : "baths"]);
   if (sqft > 0) facts.push([sqft.toLocaleString(), "sq ft"]);
+  // Lot size arrives as "0.5 acres", "6,534 sq ft" or "21780 ft": show acres above a quarter acre, else sq ft.
   const lot = String(card.dataset.lotSize || "").trim().match(/^([\d.,]+)\s*(.*)$/);
-  if (lot) facts.push([lot[1], `${lot[2].replace(/^acres$/i, "acre")} lot`.trim()]);
+  if (lot) {
+    const size = Number(lot[1].replace(/,/g, "")), unit = lot[2].toLowerCase();
+    const feet = /^(sq\.?\s*ft\.?|sqft|ft|ft2|ft²)?$/.test(unit);
+    if (feet && size > 10890) facts.push([(size / 43560).toLocaleString("en-CA", { maximumFractionDigits: 2 }), "acre lot"]);
+    else if (feet && size > 0) facts.push([size.toLocaleString("en-CA"), "sq ft lot"]);
+    else if (size > 0) facts.push([lot[1], `${lot[2].replace(/^acres$/i, "acre")} lot`]);
+  }
   sheetMeta.replaceChildren(...facts.map(([n, label]) => {
     const item = document.createElement("span");
     const num = document.createElement("b");
@@ -6306,8 +6313,11 @@ preloadPhotoWindow();
       sheetFloorplanBtn.textContent = "Photos";
     }
   } else {
-    sheetPhotoCount.textContent =
-      `${activePhotoIndex + 1} / ${activePhotoUrls.length} photos`;
+    // The word "photos" is its own span so phones can hide it (count-short-v1).
+    const word = document.createElement("span");
+    word.className = "photo-count-word";
+    word.textContent = " photos";
+    sheetPhotoCount.replaceChildren(`${activePhotoIndex + 1} / ${activePhotoUrls.length}`, word);
 
     if (sheetFloorplanBtn && floorplanUrls.length) {
       sheetFloorplanBtn.textContent =

@@ -61,12 +61,13 @@
     font:600 13px/1 "DM Sans",system-ui,sans-serif;background:rgba(20,20,20,.72);color:#fff;cursor:pointer;
     backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 2px 10px rgba(0,0,0,.25)}
   .ls-btn.on{background:var(--accent,#2f5d50)}
+  .ls-btn::after{content:"";position:absolute;inset:-5px -4px}
   .ls-btn{white-space:nowrap}.ls-btn.ls-icon span{display:none}.ls-vh{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important}.ls-btn.ls-icon svg{width:18px;height:18px}.ls-btn svg{width:15px;height:15px}
   .ls-layer{position:fixed;z-index:${Z};display:none;cursor:crosshair;touch-action:none;overflow:hidden}
   .ls-layer.on{display:block}
   .ls-hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;
     font:500 13px/1.2 "DM Sans",system-ui,sans-serif;padding:7px 12px;border-radius:999px;pointer-events:none;white-space:nowrap}
-  @media(max-width:760px){.ls-hint{top:66px}}
+  @media(max-width:760px){.ls-hint{top:56px}}
   .ls-box{position:absolute;border:2px solid #fff;border-radius:4px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);pointer-events:none;display:none}
   .ls-panel{position:fixed;left:50%;bottom:0;transform:translate(-50%,105%);width:min(560px,100vw);max-height:58vh;overflow:auto;
     z-index:${Z};background:#faf7f0;color:#1f1f1f;border-radius:16px 16px 0 0;box-shadow:0 -10px 34px rgba(0,0,0,.28);
@@ -170,11 +171,13 @@
     }
     el.title = el.title || 'Share';
     if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', 'Share');
-    const h = getComputedStyle(el).height;
     el.style.setProperty('padding', '0', 'important');
-    el.style.setProperty('height', h, 'important');
-    el.style.setProperty('width', h, 'important');
-    el.style.setProperty('min-width', h, 'important');
+    if (el.id !== 'sheet-photo-share-btn') { // the listing sheet sizes its own button in CSS
+      const h = getComputedStyle(el).height;
+      el.style.setProperty('height', h, 'important');
+      el.style.setProperty('width', h, 'important');
+      el.style.setProperty('min-width', h, 'important');
+    }
     el.style.setProperty('justify-content', 'center', 'important');
     // Same glass look as the expand / close buttons beside it.
     el.style.setProperty('background-color', 'rgba(10,18,25,.55)', 'important');
@@ -277,7 +280,9 @@
       backgroundColor: active ? '#fff' : 'var(--accent,#2f5d50)',
       color: active ? '#1f1f1f' : '#fff',
       border: '1px solid rgba(255,255,255,.55)',
-      padding: '0 14px',
+      padding: sh && sh.height < 40 ? '0 11px' : '0 14px',
+      fontSize: '13px',
+      fontWeight: '700',
       height: sh ? sh.height + 'px' : '40px',
       boxShadow: '0 4px 14px rgba(0,0,0,.28)',
     });
@@ -292,10 +297,10 @@
   // Phones get a short label so the button doesn't cover the photo.
   function setLabel() {
     const phone = matchMedia('(max-width: 760px)').matches;
-    const text = active ? 'Done' : phone ? 'Shop' : 'Search this look';
+    const text = active ? 'Done' : phone ? 'Find this' : 'Search this look';
     const span = btn.querySelector('span');
     if (span.textContent !== text) span.textContent = text;
-    btn.setAttribute('aria-label', active ? 'Done' : phone ? 'Shop this look' : 'Search this look');
+    btn.setAttribute('aria-label', active ? 'Done' : phone ? 'Find this look' : 'Search this look');
   }
 
   function setActive(on) {
@@ -410,7 +415,7 @@
   function render(d) {
     if (d.home_style) { openPanel(homesHtml(d)); return; }
     if (!d.shoppable || !d.results || !d.results.length) {
-      openPanel(`<div class="ls-head"><div><div class="ls-kicker">Hmm</div><h3>${esc(d.item || 'Nothing to shop there')}</h3></div><button class="ls-x" aria-label="Close">&times;</button></div>
+      openPanel(`<div class="ls-head"><div><div class="ls-kicker">Hmm</div><h3>${esc(d.item || 'Nothing to look up there')}</h3></div><button class="ls-x" aria-label="Close">&times;</button></div>
         <p class="ls-desc">Try drawing a tighter box around one piece, like a chair, light or rug.</p>`);
       return;
     }
@@ -431,7 +436,7 @@
       </div>
       <p class="ls-note">Similar pieces, not the exact item in this home.${tagged ? ' As an Amazon Associate we earn from qualifying purchases.' : ''}</p>` : '';
     openPanel(`<div class="ls-head"><div class="ls-head-main">${thumbHtml(d)}<div><div class="ls-kicker">Looks like</div><h3>${esc(d.item)}</h3></div></div><button class="ls-x" aria-label="Close">&times;</button></div>
-      <p class="ls-desc">${esc(d.description)}</p>${shop}${guessHtml(d)}`);
+      <p class="ls-desc">${esc(d.description)}</p>${guessHtml(d)}${shop}`);
   }
 
   // Thumbnail of the boxed area, cropped from the listing photo with CSS (no extra download).
