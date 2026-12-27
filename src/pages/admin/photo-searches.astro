@@ -1,57 +1,17 @@
 ---
 // look-events v1: is "Search this look" / "Find this" being used, on which sites, and for what?
-import { createClient } from "@supabase/supabase-js";
 import AdminTopNav from "../../components/AdminTopNav.astro";
+import { lookStats, pct } from "../../lib/lookEvents";
 export const prerender = false;
-const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const days = [7, 30, 90].includes(Number(Astro.url.searchParams.get("days"))) ? Number(Astro.url.searchParams.get("days")) : 30;
 const local = Astro.url.searchParams.get("local") === "1"; // ?local=1 shows tests from your own computer
 const since = new Date(Date.now() - days * 86400000).toISOString();
-const isLocal = (h: string) => /(^|\.)localhost$|^127\./.test(h);
-
-const PAGE = 1000, MAX_PAGES = 40;
-const rows: any[] = [];
-let problem = "", capped = false;
-for (let i = 0; i < MAX_PAGES; i++) {
-  const { data, error } = await db.from("look_events").select("created_at,event,host,visit,device,listing_id,item,target,detail")
-    .gte("created_at", since).order("id", { ascending: false }).range(i * PAGE, i * PAGE + PAGE - 1);
-  if (error) { problem = error.message; break; }
-  rows.push(...(data || []));
-  if ((data || []).length < PAGE) break;
-  if (i === MAX_PAGES - 1) capped = true;
-}
-const R = rows.filter((r) => isLocal(r.host) === local);
-
-type Sum = { saw: number; opened: number; searched: number; clicked: number; searches: number; store: number; original: number };
-const sum = (list: any[]): Sum => {
-  const visits = (e: string) => new Set(list.filter((r) => r.event === e).map((r) => r.visit)).size;
-  const clicks = list.filter((r) => r.event === "clicked");
-  return {
-    saw: visits("shown"), opened: visits("opened"), searched: visits("searched"), clicked: visits("clicked"),
-    searches: list.filter((r) => r.event === "searched").length,
-    store: clicks.filter((r) => r.target === "store").length,
-    original: clicks.filter((r) => r.target === "original").length,
-  };
-};
-const all = sum(R);
-const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 1000) / 10}%` : "\u2014");
-const groupBy = (key: (r: any) => string, list = R) => {
-  const m = new Map<string, any[]>();
-  for (const r of list) { const k = key(r); if (!k) continue; (m.get(k) || m.set(k, []).get(k)!).push(r); }
-  return m;
-};
-const sites = [...groupBy((r) => r.host)].map(([host, l]) => ({ host, ...sum(l) })).sort((a, b) => b.searches - a.searches || b.saw - a.saw);
-const devices = [...groupBy((r) => r.device || "desktop")].map(([name, l]) => ({ name, ...sum(l) }));
-const items = [...groupBy((r) => String(r.item || "").toLowerCase(), R.filter((r) => r.event === "searched" || r.event === "clicked"))]
-  .map(([item, l]) => ({ item, searches: l.filter((r) => r.event === "searched").length, clicks: l.filter((r) => r.event === "clicked").length }))
-  .sort((a, b) => b.searches - a.searches || b.clicks - a.clicks).slice(0, 15);
-const recent = R.filter((r) => r.event === "searched" || r.event === "clicked").slice(0, 40);
+const { all, sites, devices, items, recent, problem, missing, capped } = await lookStats(since, local);
 const when = (t: string) => new Date(t).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Edmonton" });
 const what = (r: any) => r.event === "searched" ? (r.detail === "nothing" ? "Searched, nothing found" : "Searched")
   : r.target === "original" ? "Clicked the original" : r.target === "homes" ? "Clicked similar homes" : "Clicked to the store";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const link = (d: number) => `?days=${d}${local ? "&local=1" : ""}`;
-const missing = /look_events/.test(problem) && /(find|exist|schema)/i.test(problem);
 ---
 <html lang="en">
 <head>
