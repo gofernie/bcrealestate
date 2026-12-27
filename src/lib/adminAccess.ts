@@ -152,8 +152,8 @@ export async function checkApiAccess(request: Request, url: URL, access: AdminAc
   if (/^\/api\/(site-settings|admin\/site-hero)\/?$/.test(p)) for (const v of [qp("id"), body?.id]) if (s(v)) { found = true; addSite(s(v)); }
 
   // agent-writer-guard-v1: the Write your pages tools send the site as "site", or the page being written as "id"
-  if (/^\/admin\/api\/area-copy-(draft|check|titles)\/?$/.test(p) && s(body?.site)) { found = true; if (!isUuid(s(body.site))) return { allowed: false, reason: "Bad site" }; addSite(s(body.site)); }
-  const writerPageId = /^\/admin\/api\/(intent-write|area-copy-check|area-copy-titles)\/?$/.test(p) ? body?.id : null;
+  if (/^\/admin\/api\/area-copy-(draft|check|titles|polish)\/?$/.test(p) && s(body?.site)) { found = true; if (!isUuid(s(body.site))) return { allowed: false, reason: "Bad site" }; addSite(s(body.site)); }
+  const writerPageId = /^\/admin\/api\/(intent-write|area-copy-check|area-copy-titles|area-copy-polish)\/?$/.test(p) ? body?.id : null;
 
   // Things that belong to a site
   const pageIds = [body?.page_id, writerPageId, ...(Array.isArray(body?.items) ? body.items.map((i: any) => i?.id) : [])].map(s).filter(Boolean);
