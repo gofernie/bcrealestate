@@ -3733,21 +3733,33 @@ window.saveViewedIntentListingKey?.(card);
 window.updateViewedBadges?.();
 
 if (sheetPrice) sheetPrice.textContent = card.dataset.price || "-";
-if (sheetAddress) sheetAddress.textContent = card.dataset.address || "Address";
+if (sheetAddress) {
+  sheetAddress.textContent = card.dataset.address || "Address";
+  // sheet-facts-v1: neighbourhood + city after the address. Drawn with CSS (attr) because other scripts read this text as the address.
+  const nice = (v) => String(v || "").replace(/[-_]+/g, " ").trim().toLowerCase().replace(/(^|\s)[a-z]/g, (m) => m.toUpperCase());
+  const shown = (card.querySelector?.(".card-city")?.textContent || "").split("·").map((t) => t.trim()).filter(Boolean);
+  const where = shown.length ? shown : [nice(card.dataset.area), nice(card.dataset.city)].filter(Boolean);
+  // Skip placeholder areas, and drop the city when the area already names it ("Fernie Alpine Resort").
+  const known = where.filter((t) => !/^(unknown|other|none|null|undefined|n\/?a)$/i.test(t));
+  sheetAddress.dataset.where = known.filter((t, i) => !known.slice(0, i).some((x) => x.toLowerCase().includes(t.toLowerCase()))).join(", ");
+}
 
     if (sheetMeta) {
-  sheetMeta.innerHTML = [
-    `${card.dataset.beds || "-"} bd`,
-    `${card.dataset.baths || "-"} ba`,
-    card.dataset.sqft
-      ? `${Number(card.dataset.sqft).toLocaleString()} sq ft`
-      : "",
-    card.dataset.lotSize
-      ? `Lot ${card.dataset.lotSize}`
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" &bull; ");
+  // sheet-facts-v1: "4 beds | 3 baths | 2,384 sq ft | 6,534 sq ft lot". Facts we don't have are left out (no "- bd").
+  const facts = [];
+  const beds = Number(card.dataset.beds), baths = Number(card.dataset.baths), sqft = Number(card.dataset.sqft);
+  if (beds > 0) facts.push([beds, beds === 1 ? "bed" : "beds"]);
+  if (baths > 0) facts.push([baths, baths === 1 ? "bath" : "baths"]);
+  if (sqft > 0) facts.push([sqft.toLocaleString(), "sq ft"]);
+  const lot = String(card.dataset.lotSize || "").trim().match(/^([\d.,]+)\s*(.*)$/);
+  if (lot) facts.push([lot[1], `${lot[2].replace(/^acres$/i, "acre")} lot`.trim()]);
+  sheetMeta.replaceChildren(...facts.map(([n, label]) => {
+    const item = document.createElement("span");
+    const num = document.createElement("b");
+    num.textContent = n;
+    item.append(num, " " + label);
+    return item;
+  }));
 }
 
    if (sheetDescription) {
@@ -6939,11 +6951,13 @@ function openDesktopPhotoOverlay() {
     share.setAttribute("title", "Share photo or listing");
     share.dataset.desktopPhotoAction = "share";
     share.style.cssText =
-      "position:absolute;z-index:3;top:13px;right:60px;min-width:88px;height:38px;" +
-      "display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 11px;" +
+      "position:absolute;z-index:3;top:13px;right:60px;width:38px;height:38px;" +
+      "display:inline-flex;align-items:center;justify-content:center;gap:0;padding:0;" +
       "border:1px solid rgba(255,255,255,.34);border-radius:10px;" +
       "background:rgba(8,12,16,.58);color:#fff;font:700 13px/1 system-ui,sans-serif;" +
       "white-space:nowrap;cursor:pointer;";
+    share.querySelector("[data-photo-share-label]").style.cssText =
+      "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);"; // icon only, same on every photo
     share.querySelector("svg").style.cssText =
       "width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;";
     share.addEventListener("click", shareActivePhoto);

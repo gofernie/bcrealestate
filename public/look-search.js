@@ -66,6 +66,7 @@
   .ls-layer.on{display:block}
   .ls-hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;
     font:500 13px/1.2 "DM Sans",system-ui,sans-serif;padding:7px 12px;border-radius:999px;pointer-events:none;white-space:nowrap}
+  @media(max-width:760px){.ls-hint{top:66px}}
   .ls-box{position:absolute;border:2px solid #fff;border-radius:4px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);pointer-events:none;display:none}
   .ls-panel{position:fixed;left:50%;bottom:0;transform:translate(-50%,105%);width:min(560px,100vw);max-height:58vh;overflow:auto;
     z-index:${Z};background:#faf7f0;color:#1f1f1f;border-radius:16px 16px 0 0;box-shadow:0 -10px 34px rgba(0,0,0,.28);
@@ -185,7 +186,7 @@
   // Photo counter ("1 / 57 photos"): move it to the bottom-right, lined up with the home info line.
   let countEl = null;
   function moveCount(r) {
-    if (photo && photo.closest('#desktop-photo-overlay')) return; // the big viewer keeps its count top-left
+    if (photo && photo.closest('#desktop-photo-overlay, #preview-sheet:not(.is-landscape-gallery)')) return; // placed by CSS there
     if (!countEl || !countEl.isConnected) {
       countEl = null;
       for (const el of document.querySelectorAll('span,div,p,small,b,strong')) {
@@ -251,7 +252,7 @@
       const s = el.getBoundingClientRect();
       if (!s.width || s.top < r.top - 80 || s.top > r.top + 160 || s.right < r.left || s.left > r.right + 80) continue;
       const hit = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2);
-      if (hit && (hit === el || el.contains(hit))) return { el, left: s.left, right: s.right, top: s.top, bottom: s.bottom, height: s.height };
+      if (hit && (hit === el || el.contains(hit) || layer.contains(hit))) return { el, left: s.left, right: s.right, top: s.top, bottom: s.bottom, height: s.height };
     }
     return null;
   }
@@ -270,7 +271,7 @@
     if (sh && !sh.el.dataset.lsCompact) { compactShare(sh.el); sh = shareBtn(r); }
     if (sh) moveCount(r);
     skin(sh && sh.el);
-    btn.setAttribute('aria-label', active ? 'Done' : 'Search this look');
+    setLabel();
     // Stand out from the plain glass icons.
     Object.assign(btn.style, {
       backgroundColor: active ? '#fff' : 'var(--accent,#2f5d50)',
@@ -288,10 +289,19 @@
     layer.classList.toggle('on', active);
   }
 
+  // Phones get a short label so the button doesn't cover the photo.
+  function setLabel() {
+    const phone = matchMedia('(max-width: 760px)').matches;
+    const text = active ? 'Done' : phone ? 'Shop' : 'Search this look';
+    const span = btn.querySelector('span');
+    if (span.textContent !== text) span.textContent = text;
+    btn.setAttribute('aria-label', active ? 'Done' : phone ? 'Shop this look' : 'Search this look');
+  }
+
   function setActive(on) {
     active = on;
     btn.classList.toggle('on', on);
-    btn.querySelector('span').textContent = on ? 'Done' : 'Search this look';
+    setLabel();
     layer.classList.toggle('on', on && !!photo);
     if (!on) boxEl.style.display = 'none';
   }
