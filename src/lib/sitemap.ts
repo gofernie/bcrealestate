@@ -1,3 +1,4 @@
+import { areaTwins } from "./areaTwins";
 import { createClient } from "@supabase/supabase-js";
 import { storiesFor } from "./stories";
 
@@ -55,7 +56,9 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   /* market-intel-sitemap-v1 */ const today = new Date().toISOString().slice(0, 10);
   for (const city of cities) add(`${base}/${city}/market-intelligence`, today);
   if (host === PRIMARY) add(`${base}/greater-victoria/market-intelligence`, today);
+  const twins = await areaTwins(supabase, pagesResult.data || []); // area-twin-v1: these 301 to the neighbourhood page
   for (const page of pagesResult.data || []) {
+    if (twins.has(String(page.id))) continue;
     const city = slugify(page.city), slug = slugify(page.slug);
     const __copyWords = [page.intro_copy, page.neighbourhood_copy, page.seo_long].filter(Boolean).join(" ").split(/\s+/).filter(Boolean).length; // seo-sitemap-copy-v1: same 250-word rule as the page's noindex
     if ((/(^|-)(under|over)-\d|(^|-)\d+-bedrooms?(-|$)|one-floor|newer-homes|homes-\d{1,3}-\d{3}(-\d{3})?$/i.test(slug) && __copyWords < 250) || new RegExp("^" + city + "-(homes|condos|townhomes|land|mobile-homes)$").test(slug)) continue; // seo-sitemap-clean-v1: unwritten combo pages are noindexed; {city}-homes etc. redirect to /{city}/homes

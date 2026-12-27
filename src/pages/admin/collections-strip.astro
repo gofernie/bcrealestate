@@ -12,6 +12,7 @@ import { ensureHomeCard, isCardToken } from "../../lib/homeCards";
 import { SETUP_TYPES } from "../../lib/siteSetup";
 import { collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl } from "../../lib/collections";
 export const prerender = false;
+const HOME_MAX = 12; // home-spares-v1: 8 cards show; the rest are spares that move up when a card has no homes for sale
 
 const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
 const me = await getAdminUser(Astro.cookies);
@@ -32,7 +33,7 @@ if (Astro.request.method === "POST") {
   const cardErrors: string[] = [];
   if (pageKey === "homepage") {
     const made: string[] = [];
-    for (const x of order.slice(0, 8)) {
+    for (const x of order.slice(0, HOME_MAX)) {
       if (!isCardToken(x)) { made.push(x); continue; }
       const r = await ensureHomeCard(supabase, s as any, x);
       if (r.id) made.push(r.id); else cardErrors.push(r.error || "a page could not be made");
@@ -45,7 +46,7 @@ if (Astro.request.method === "POST") {
   let err: any = null;
   if (pageKey === "homepage") {
     /* home-grid-v1: the homepage 8-card grid uses featured_rank (same as Your pages' drag order) */
-    const top = picked.slice(0, 8); const topSet = new Set(top);
+    const top = picked.slice(0, HOME_MAX); const topSet = new Set(top);
     const ups: any[] = [];
     for (const id of ids) ups.push(supabase.from("intent_pages").update({ featured_rank: topSet.has(id) ? top.indexOf(id) + 1 : null }).eq("id", id).eq("site_id", s.id));
     err = (await Promise.all(ups)).find((r: any) => r.error)?.error || null;
@@ -62,9 +63,9 @@ if (Astro.request.method === "POST") {
   if (err) msg = /strip_rank|collection_strips/.test(String(err.message)) ? "One-time setup needed: run the two collection strip migrations in the Supabase SQL editor (see the note above)." : "Save failed: " + err.message;
   else {
     purgeCityCache(supabase, String(s.city || ""), s.id).catch((e: any) => console.error("strip purge failed", e));
-    msg = pageKey === "homepage" ? (picked.length ? `Saved the home page grid: ${Math.min(picked.length, 8)} card${picked.length === 1 ? "" : "s"}. Give it a minute, then refresh the home page.` : "Saved. Nothing picked, so the home page shows your biggest collections.") : pageKey === "default"
+    msg = pageKey === "homepage" ? (picked.length ? `Saved the home page grid: ${Math.min(picked.length, HOME_MAX)} pick${picked.length === 1 ? "" : "s"}. Give it a minute, then refresh the home page.` : "Saved. Nothing picked, so the home page shows your biggest collections.") : pageKey === "default"
       ? (picked.length ? `Saved the default: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "Saved. No default picks, so pages without their own use the automatic mix.")
-      : (picked.length ? `Saved for this page: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "This page now uses the default strip.");
+      : (picked.length ? `Saved for this page: ${picked.length} collection${picked.length === 1 ? "" : "s"}.` : "This page now uses the cards for every page.");
   }
   if (cardErrors.length) msg += " Some cards were left out: " + cardErrors.join("; ") + ".";
   return Astro.redirect(`/admin/collections-strip?site=${encodeURIComponent(siteId)}&page=${encodeURIComponent(pageKey)}&msg=${encodeURIComponent(msg)}`, 303);
@@ -89,16 +90,16 @@ const photoOf = (p: any) => {
   if (u) used.add(u);
   return u;
 };
-const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, hrank: Number(p.featured_rank) || 0, photo: photoOf(p) }));
+const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, hrank: Number(p.featured_rank) || 0, photo: photoOf(p), none: inv.length > 0 && collectionMatches(p, inv).length === 0 }));
 const { data: stripRows, error: stripErr } = site ? await supabase.from("collection_strips").select("page_key,picks").eq("site_id", site.id) : { data: [], error: null };
 const noTable = !!stripErr && /collection_strips/.test(String(stripErr.message));
 const overrides = new Map<string, string[]>((stripRows || []).map((r: any) => [r.page_key, Array.isArray(r.picks) ? r.picks : []]));
-const { data: areaRows } = site ? await supabase.from("area_boundaries").select("area_slug,area_name").in("city", [cityKey, cityKey.replace(/-/g, " ")]).order("area_name") : { data: [] };
+const { data: areaRows } = site ? await supabase.from("area_boundaries").select("area_slug,area_name,polygon_geojson").in("city", [cityKey, cityKey.replace(/-/g, " ")]).order("area_name") : { data: [] };
 const TYPE_RE = /^(homes|houses|condos|condo|townhomes|townhouses|mobile-homes|mobiles|land|lots)$/;
 const bare = (slug: string) => (slug.startsWith(cityKey + "-") ? slug.slice(cityKey.length + 1) : slug);
 const pageGroups: { title: string; items: { key: string; label: string }[] }[] = site ? [
   { title: "Home page", items: [{ key: "homepage", label: "Home page grid (8 cards)" }] },
-  { title: "Footer strip: default", items: [{ key: "default", label: "All pages (default)" }] },
+  { title: "Bottom of other pages", items: [{ key: "default", label: "Every page (unless it has its own)" }] },
   { title: "Main pages", items: [
     { key: "areas", label: "Areas" }, { key: "buildings", label: "Buildings" }, { key: "guides", label: "Guides" },
     { key: "market-intelligence", label: "Market Intel" }, ...(cityKey === "fernie" ? [{ key: "ski-conditions", label: "Ski conditions" }] : []),
@@ -107,11 +108,11 @@ const pageGroups: { title: string; items: { key: string; label: string }[] }[] =
   { title: "Collections", items: all.filter((c: any) => !TYPE_RE.test(bare(c.slug))).map((c: any) => ({ key: c.slug, label: c.title })).sort((x, y) => x.label.localeCompare(y.label)) },
   { title: "Areas", items: (areaRows || []).map((a: any) => ({ key: String(a.area_slug), label: a.area_name || a.area_slug })) },
 ] : [];
-const pageItem = pageGroups.flatMap((g) => g.items).find((i) => i.key === pageKey) || { key: "default", label: "All pages (default)" };
+const pageItem = pageGroups.flatMap((g) => g.items).find((i) => i.key === pageKey) || { key: "default", label: "Every page (unless it has its own)" };
 if (pageItem.key !== pageKey) pageKey = "default";
 const isHome = pageKey === "homepage";
 const isDefault = pageKey === "default" || isHome; /* homepage behaves like a page-wide list, not a per-page override */
-const pickIds: string[] = isHome ? all.filter((c: any) => c.hrank > 0).sort((a: any, b: any) => a.hrank - b.hrank).slice(0, 8).map((c: any) => c.id) : isDefault ? all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.rank - b.rank).map((c: any) => c.id) : (overrides.get(pageKey) || []);
+const pickIds: string[] = isHome ? all.filter((c: any) => c.hrank > 0).sort((a: any, b: any) => a.hrank - b.hrank).slice(0, HOME_MAX).map((c: any) => c.id) : isDefault ? all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.rank - b.rank).map((c: any) => c.id) : (overrides.get(pageKey) || []);
 const byId = new Map(all.map((c: any) => [c.id, c]));
 const picked = pickIds.map((id) => byId.get(id)).filter(Boolean) as any[];
 const rest: any[] = all.filter((c: any) => !pickIds.includes(c.id) && c.slug !== pageKey).sort((a: any, b: any) => a.title.localeCompare(b.title));
@@ -121,11 +122,12 @@ if (isHome) {
   const hidden = new Set((hiddenRows || []).map((r: any) => String(r.slug)));
   const live = new Set(all.map((c: any) => c.slug));
   const note = (isHidden: boolean) => (isHidden ? "Hidden page. Adding it and saving makes it public." : "No page yet. Adding it and saving creates one.");
-  for (const a of areaRows || []) { const sl = `${a.area_slug}-homes`; if (!live.has(sl)) rest.push({ id: "area:" + a.area_slug, title: a.area_name || a.area_slug, slug: sl, photo: "", fresh: true, note: note(hidden.has(sl)) } as any); }
+  for (const a of areaRows || []) { const sl = `${a.area_slug}-homes`; if (live.has(sl)) continue; const card = { area: String(a.area_name || a.area_slug).toLowerCase(), polygon_geojson: a.polygon_geojson, slug: sl }; rest.push({ id: "area:" + a.area_slug, title: a.area_name || a.area_slug, slug: sl, photo: photoOf(card), none: inv.length > 0 && collectionMatches(card, inv).length === 0, fresh: true, note: "" } as any); } // the neighbourhood page itself always exists
   for (const t of SETUP_TYPES) { const twin = `${cityKey}-${t.slug}`; if (!live.has(t.slug) && !live.has(twin)) rest.push({ id: "type:" + t.slug, title: t.label, slug: t.slug, photo: "", fresh: true, note: note(hidden.has(t.slug) || hidden.has(twin)) } as any); }
 }
 const areaOf = (p: any) => (areaRows || []).find((a: any) => p.slug === `${a.area_slug}-homes`);
 const isType = (p: any) => SETUP_TYPES.some((t) => t.slug === bare(p.slug));
+const pathOf = (p: any) => areaOf(p)?.area_slug || p.slug;
 const editLabel = (p: any) => (areaOf(p) || isType(p) ? "Write this page" : "Edit this page");
 const editHref = (p: any) => {
   const base = `/admin/area-copy?site=${encodeURIComponent(site?.id || "")}`;
@@ -156,14 +158,18 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       .hint { font-weight: 400; color: #7a837e; font-size: .86rem; margin: 0 0 14px; }
       .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .92rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
       .list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; min-height: 52px; }
-      .list.empty::after { content: "Nothing picked: the strip uses the automatic mix."; color: #7a837e; font-size: .88rem; padding: 14px; border: 1.5px dashed #d9d6cf; border-radius: 10px; }
+      .list.empty::after { content: "Nothing picked: cards are chosen automatically."; color: #7a837e; font-size: .88rem; padding: 14px; border: 1.5px dashed #d9d6cf; border-radius: 10px; }
       .row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid #e6e3dc; border-radius: 10px; background: #fff; }
       .row img, .row .ph { width: 72px; height: 48px; object-fit: cover; border-radius: 6px; background: #ece8e0; flex: none; }
-      .row .t { flex: 1; min-width: 0; } .row .t b { display: block; } .row .t small { color: #7a837e; } .row .t small a { color: #2f6f73; font-weight: 600; }
+      .row .t { flex: 1; min-width: 0; } .row .t b { display: block; } .row .t small { color: #7a837e; } .row .t small { display: block; } .row .t small[hidden] { display: none; } .row .t small.none { color: #b42318; } .row .t small a { color: #2f6f73; font-weight: 600; }
       .row .n { width: 26px; text-align: center; font-weight: 700; color: #2f6f73; }
       .row button { border: 1px solid #d9d6cf; background: #fff; border-radius: 8px; padding: 6px 10px; font: 600 .82rem "DM Sans", sans-serif; cursor: pointer; }
       .row button:hover { border-color: #2f6f73; color: #2f6f73; }
       .row button:disabled { opacity: .35; cursor: default; }
+      .row { cursor: grab; } .row .grip { color: #a9b0ab; font-size: 1.1rem; line-height: 1; padding: 10px 2px; touch-action: none; user-select: none; }
+      .row:hover .grip { color: #2f6f73; }
+      .row.dragging { opacity: .75; border-color: #2f6f73; box-shadow: 0 8px 22px rgba(20, 32, 28, .18); }
+      body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none !important; }
       .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
       @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
       .group h3 { margin: 14px 0 8px; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: #7a837e; }
@@ -182,8 +188,8 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       <AdminSidebar active="pages" siteId={siteId} />
       <main class="main">
         <h1>Home page cards</h1>
-        {isHome ? <p class="sub">Choose the photo cards under "Find your kind of home" on your home page, and their order. Use any mix of areas, home types and collections, up to 8. A card with no homes for sale is skipped. To change the strip above the footer instead, pick another page below.</p> :
-        <p class="sub">Choose which collections appear in the "Explore more collections" strip above the footer, and in what order. The page someone is on is always skipped. Pick more than 4 and each page shows a different 4 from your picks. Area and home-type pages keep their own matched rows. Pick none and the strip mixes all your collections automatically.</p>}
+        {isHome ? <p class="sub">Choose the photo cards under "Find your kind of home" on your home page, and their order. Use any mix of areas, home types and collections. The first 8 with homes for sale show. Add up to 4 more as spares, and they move up when a card has nothing for sale. To change the row at the bottom of other pages, pick one below.</p> :
+        <p class="sub">Choose the "Explore more collections" cards at the bottom of every page except the home page, and their order. The page someone is on is always skipped. Pick more than 4 and each page shows a different 4 from your picks. Area and home-type pages keep their own matched rows. Pick none and the row mixes all your collections automatically.</p>}
         {msg && <div class="msg">{msg}</div>}
         {(noColumn || noTable) && <div class="msg">One-time setup: run <code>supabase/migrations/20261216090000_collection_strip.sql</code> and <code>20261216100000_collection_strips.sql</code> in the Supabase SQL editor, then reload this page.</div>}
         {pageErr && <div class="msg">{pageErr.message}</div>}
@@ -200,7 +206,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
 
         {site && (
           <div class="card">
-            <h2>Which page? <span class="hint" style="font-size:.82rem">· the number is how many picks it has; pages without their own use the default</span></h2>
+            <h2>Which page? <span class="hint" style="font-size:.82rem">· the number is how many picks it has; pages without their own use the ones for every page</span></h2>
             {pageGroups.filter((g) => g.items.length).map((g) => (
               <div class="group">
                 <h3>{g.title}</h3>
@@ -215,32 +221,32 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
         )}
 
         {site && (
-          <form method="POST" class="card" id="strip-form" data-mode={isHome ? "home" : "strip"}>
+          <form method="POST" class="card" id="strip-form" data-mode={isHome ? "home" : "strip"} data-max={HOME_MAX}>
             <input type="hidden" name="site" value={site.id} />
             <input type="hidden" name="page" value={pageKey} />
-            <p class="editing">Editing: <b>{pageItem.label}</b>{!isDefault && (overrides.has(pageKey) ? <span> · has its own strip</span> : <span> · using the default until you save picks here</span>)}</p>
+            <p class="editing">Editing: <b>{pageItem.label}</b>{!isDefault && (overrides.has(pageKey) ? <span> · has its own cards</span> : <span> · using the cards for every page until you save picks here</span>)}</p>
             <input type="hidden" name="order" value={picked.map((p: any) => p.id).join(",")} />
             <div class="cols">
               <div>
-                <h2>{isHome ? "On the home page" : <Fragment>In the strip{!isDefault && " on this page"}</Fragment>}</h2>
-                <p class="hint">{isHome ? "Up to 8, in rows of 4: 1–4 is the top row, 5–8 the second row. Use ↑ ↓ to reorder." : "Top to bottom is left to right. Use ↑ ↓ to reorder."}</p>
+                <h2>{isHome ? "On the home page" : <Fragment>{isDefault ? "At the bottom of other pages" : "At the bottom of this page"}</Fragment>}</h2>
+                <p class="hint">{isHome ? "The numbered cards show, in rows of 4: 1–4 is the top row, 5–8 the second. Drag to reorder, or use ↑ ↓." : "Top to bottom is left to right. Drag to reorder, or use ↑ ↓."}</p>
                 <ul class:list={["list", { empty: !picked.length }]} data-list="in">
                   {picked.map((p: any) => (
-                    <li class="row" data-id={p.id}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{p.slug} · <a href={editHref(p)}>{editLabel(p)}</a></small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
+                    <li class="row" data-id={p.id} data-none={p.none ? "1" : undefined}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
                   ))}
                 </ul>
               </div>
               <div>
                 <h2>{isHome ? "Everything you can add" : "Your collections"}</h2>
-                <p class="hint">{isHome ? "Areas, home types and your own collections." : "Add the ones you want in the strip."}</p>
+                <p class="hint">{isHome ? "Areas, home types and your own collections. Drag one across, or use Add." : "Drag the ones you want across, or use Add."}</p>
                 <ul class="list" data-list="out">
                   {rest.map((p: any) => (
-                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined}><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>{p.fresh ? p.note : <Fragment>/{p.slug} · <a href={editHref(p)}>{editLabel(p)}</a></Fragment>}</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
+                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined} data-none={p.none ? "1" : undefined}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>{p.fresh && p.note ? p.note : <Fragment>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
                   ))}
                 </ul>
               </div>
             </div>
-            <div class="bar"><span class="hint" style="margin:0" data-count></span><span>{!isDefault && overrides.has(pageKey) && <button class="btn ghost" type="submit" name="order" value="" formnovalidate onclick="this.form.querySelector('input[name=order]').disabled=true">Use the default instead</button>} {isHome && picked.length < 8 && <button class="btn ghost" type="button" id="fill-starters" data-site={site.id} data-city={cityKey} data-city-label={cityLabel} data-picked={picked.map((p: any) => p.id).join(",")} data-slugs={all.map((c: any) => c.slug).join(",")}>Fill with starter collections</button>} <button class="btn" type="submit">{isHome ? "Save home page grid" : "Save strip"}</button></span></div>
+            <div class="bar"><span class="hint" style="margin:0" data-count></span><span>{!isDefault && overrides.has(pageKey) && <button class="btn ghost" type="submit" name="order" value="" formnovalidate onclick="this.form.querySelector('input[name=order]').disabled=true">Use the cards for every page instead</button>} {isHome && picked.length < 8 && <button class="btn ghost" type="button" id="fill-starters" data-site={site.id} data-city={cityKey} data-city-label={cityLabel} data-picked={picked.map((p: any) => p.id).join(",")} data-slugs={all.map((c: any) => c.slug).join(",")}>Fill with starter collections</button>} <button class="btn" type="submit">{isHome ? "Save home page grid" : "Save cards"}</button></span></div>
           </form>
         )}
       </main>
@@ -249,27 +255,67 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       (function () {
         var f = document.getElementById("strip-form"); if (!f) return;
         var inL = f.querySelector('[data-list="in"]'), outL = f.querySelector('[data-list="out"]'), order = f.querySelector('input[name="order"]'), count = f.querySelector("[data-count]");
-        var dirty = false;
+        var dirty = false, HOME_MAX = Number(f.getAttribute("data-max")) || 12;
         window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
         f.addEventListener("submit", function () { dirty = false; });
         function sync() {
           var rows = [].slice.call(inL.children);
-          rows.forEach(function (r, i) { r.querySelector(".n").textContent = String(i + 1); r.querySelector("[data-up]").hidden = false; r.querySelector("[data-down]").hidden = false; r.querySelector("[data-up]").disabled = i === 0; r.querySelector("[data-down]").disabled = i === rows.length - 1; r.querySelector("[data-toggle]").textContent = "Remove"; });
-          [].slice.call(outL.children).forEach(function (r) { r.querySelector(".n").textContent = ""; r.querySelector("[data-up]").hidden = true; r.querySelector("[data-down]").hidden = true; r.querySelector("[data-toggle]").textContent = "Add"; });
+          var home = f.getAttribute("data-mode") === "home", shown = 0;
+          rows.forEach(function (r, i) {
+            var hid = home && r.hasAttribute("data-none"), spare = home && !hid && shown >= 8; if (!hid && !spare) shown++;
+            r.querySelector(".n").textContent = hid || spare ? "–" : String(shown); r.querySelector(".spare").hidden = !spare; r.querySelector("[data-up]").hidden = false; r.querySelector("[data-down]").hidden = false; r.querySelector("[data-up]").disabled = i === 0; r.querySelector("[data-down]").disabled = i === rows.length - 1; r.querySelector("[data-toggle]").textContent = "Remove"; });
+          [].slice.call(outL.children).forEach(function (r) { r.querySelector(".n").textContent = ""; r.querySelector(".spare").hidden = true; r.querySelector("[data-up]").hidden = true; r.querySelector("[data-down]").hidden = true; r.querySelector("[data-toggle]").textContent = "Add"; });
           inL.classList.toggle("empty", !rows.length);
           order.value = rows.map(function (r) { return r.getAttribute("data-id"); }).join(",");
-          var home = f.getAttribute("data-mode") === "home";
-          count.textContent = home ? (rows.length ? rows.length + " of 8 · " + (rows.length > 4 ? "2 rows" : "1 row") : "None picked: home page shows your biggest collections") : (rows.length ? rows.length + " picked" + (rows.length > 4 ? " (each page shows 4 of them)" : "") : "None picked: automatic mix");
+          count.textContent = home ? (rows.length ? shown + " of 8 showing" + (rows.length > shown ? " · " + (rows.length - shown) + " hidden or spare" : "") + (shown < 8 ? " · add " + (8 - shown) + " more to fill the grid" : "") : "None picked: home page shows your biggest collections") : (rows.length ? rows.length + " picked" + (rows.length > 4 ? " (each page shows 4 of them)" : "") : "None picked: automatic mix");
         }
         f.addEventListener("click", function (e) {
           var b = e.target.closest("button[type=button]"); if (!b) return;
           var r = b.closest(".row"); if (!r) return;
           dirty = true;
-          if (b.hasAttribute("data-toggle")) { if (r.parentElement !== inL && f.getAttribute("data-mode") === "home" && inL.children.length >= 8) { count.textContent = "The home page holds 8 — remove one first"; return; } (r.parentElement === inL ? outL : inL).appendChild(r); }
+          if (b.hasAttribute("data-toggle")) { if (r.parentElement !== inL && f.getAttribute("data-mode") === "home" && inL.children.length >= HOME_MAX) { count.textContent = "That's the most you can pick (12). Remove one first."; return; } (r.parentElement === inL ? outL : inL).appendChild(r); }
           else if (b.hasAttribute("data-up") && r.previousElementSibling) r.parentElement.insertBefore(r, r.previousElementSibling);
           else if (b.hasAttribute("data-down") && r.nextElementSibling) r.parentElement.insertBefore(r.nextElementSibling, r);
           sync();
         });
+        /* cards-drag-v1: drag a card up, down or across to the other list. Mouse: grab the card anywhere; touch: use the dots. */
+        var drag = null, tick = 0;
+        function isFull(r) { return f.getAttribute("data-mode") === "home" && r.parentElement !== inL && inL.children.length >= HOME_MAX; }
+        function listAt(x, y) {
+          var best = null, d = Infinity;
+          [inL, outL].forEach(function (l) { var b = l.getBoundingClientRect(); if (x < b.left - 12 || x > b.right + 12) return; var v = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0; if (v < d) { d = v; best = l; } });
+          return best;
+        }
+        function place() {
+          var r = drag.row, l = listAt(drag.x, drag.y); if (!l) return;
+          if (l === inL && isFull(r)) { sync(); count.textContent = "That's the most you can pick (12). Remove one first."; return; }
+          var next = [].slice.call(l.children).find(function (c) { if (c === r) return false; var b = c.getBoundingClientRect(); return drag.y < b.top + b.height / 2; }) || null;
+          if (r.parentElement === l && (r.nextElementSibling === next)) return;
+          l.insertBefore(r, next); dirty = true; sync();
+        }
+        function scrollEdge() {
+          if (!drag || !drag.on) return;
+          var step = drag.y < 70 ? -12 : drag.y > window.innerHeight - 70 ? 12 : 0;
+          if (step) { window.scrollBy(0, step); place(); }
+          tick = requestAnimationFrame(scrollEdge);
+        }
+        function end() { if (!drag) return; cancelAnimationFrame(tick); drag.row.classList.remove("dragging"); document.body.classList.remove("is-dragging"); drag = null; }
+        f.addEventListener("dragstart", function (e) { e.preventDefault(); });
+        f.addEventListener("pointerdown", function (e) {
+          if (e.button || drag) return;
+          var r = e.target.closest(".row"); if (!r || e.target.closest("button, a")) return;
+          if (e.pointerType !== "mouse" && !e.target.closest(".grip")) return;
+          drag = { row: r, id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, on: false };
+        });
+        document.addEventListener("pointermove", function (e) {
+          if (!drag || e.pointerId !== drag.id) return;
+          if (e.pointerType === "mouse" && !e.buttons) { end(); return; }
+          drag.x = e.clientX; drag.y = e.clientY;
+          if (!drag.on) { if (Math.abs(drag.x - drag.sx) + Math.abs(drag.y - drag.sy) < 5) return; drag.on = true; drag.row.classList.add("dragging"); document.body.classList.add("is-dragging"); var sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges(); tick = requestAnimationFrame(scrollEdge); }
+          e.preventDefault(); place();
+        });
+        document.addEventListener("pointerup", end);
+        document.addEventListener("pointercancel", end);
         sync();
       })();
     </script>

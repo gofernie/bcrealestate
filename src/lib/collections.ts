@@ -1,6 +1,7 @@
 // collections-lib-v1: shared helpers for collection cards (intent pages shown as photo cards with live counts).
 // Used by the homepage CollectionsPreview. Same matching rules as the intent pages and /collections.
 import { createClient } from "@supabase/supabase-js";
+import { areaTwins } from "./areaTwins";
 import { polygonRings, insidePolygon } from "./intentCounts";
 
 const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -43,6 +44,9 @@ export async function collectionPages(city: string, siteId?: string | null): Pro
     return [];
   }
 }
+
+/** Neighbourhood rows whose card should open the real area page: page id -> area slug. area-twin-v1 */
+export const collectionAreaTwins = (pages: any[]) => areaTwins(sb, pages);
 
 const areaMemo = new Map<string, { exp: number; rows: any[] }>();
 /** Neighbourhood pages for a city (slug + name), remembered for 30 minutes. collections-areas-v1 */
