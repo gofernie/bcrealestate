@@ -1,0 +1,121 @@
+---
+// look-events v1: is "Search this look" / "Find this" being used, on which sites, and for what?
+import { createClient } from "@supabase/supabase-js";
+import AdminTopNav from "../../components/AdminTopNav.astro";
+export const prerender = false;
+const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+const days = [7, 30, 90].includes(Number(Astro.url.searchParams.get("days"))) ? Number(Astro.url.searchParams.get("days")) : 30;
+const local = Astro.url.searchParams.get("local") === "1"; // ?local=1 shows tests from your own computer
+const since = new Date(Date.now() - days * 86400000).toISOString();
+const isLocal = (h: string) => /(^|\.)localhost$|^127\./.test(h);
+
+const PAGE = 1000, MAX_PAGES = 40;
+const rows: any[] = [];
+let problem = "", capped = false;
+for (let i = 0; i < MAX_PAGES; i++) {
+  const { data, error } = await db.from("look_events").select("created_at,event,host,visit,device,listing_id,item,target,detail")
+    .gte("created_at", since).order("id", { ascending: false }).range(i * PAGE, i * PAGE + PAGE - 1);
+  if (error) { problem = error.message; break; }
+  rows.push(...(data || []));
+  if ((data || []).length < PAGE) break;
+  if (i === MAX_PAGES - 1) capped = true;
+}
+const R = rows.filter((r) => isLocal(r.host) === local);
+
+type Sum = { saw: number; opened: number; searched: number; clicked: number; searches: number; store: number; original: number };
+const sum = (list: any[]): Sum => {
+  const visits = (e: string) => new Set(list.filter((r) => r.event === e).map((r) => r.visit)).size;
+  const clicks = list.filter((r) => r.event === "clicked");
+  return {
+    saw: visits("shown"), opened: visits("opened"), searched: visits("searched"), clicked: visits("clicked"),
+    searches: list.filter((r) => r.event === "searched").length,
+    store: clicks.filter((r) => r.target === "store").length,
+    original: clicks.filter((r) => r.target === "original").length,
+  };
+};
+const all = sum(R);
+const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 1000) / 10}%` : "\u2014");
+const groupBy = (key: (r: any) => string, list = R) => {
+  const m = new Map<string, any[]>();
+  for (const r of list) { const k = key(r); if (!k) continue; (m.get(k) || m.set(k, []).get(k)!).push(r); }
+  return m;
+};
+const sites = [...groupBy((r) => r.host)].map(([host, l]) => ({ host, ...sum(l) })).sort((a, b) => b.searches - a.searches || b.saw - a.saw);
+const devices = [...groupBy((r) => r.device || "desktop")].map(([name, l]) => ({ name, ...sum(l) }));
+const items = [...groupBy((r) => String(r.item || "").toLowerCase(), R.filter((r) => r.event === "searched" || r.event === "clicked"))]
+  .map(([item, l]) => ({ item, searches: l.filter((r) => r.event === "searched").length, clicks: l.filter((r) => r.event === "clicked").length }))
+  .sort((a, b) => b.searches - a.searches || b.clicks - a.clicks).slice(0, 15);
+const recent = R.filter((r) => r.event === "searched" || r.event === "clicked").slice(0, 40);
+const when = (t: string) => new Date(t).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Edmonton" });
+const what = (r: any) => r.event === "searched" ? (r.detail === "nothing" ? "Searched, nothing found" : "Searched")
+  : r.target === "original" ? "Clicked the original" : r.target === "homes" ? "Clicked similar homes" : "Clicked to the store";
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const link = (d: number) => `?days=${d}${local ? "&local=1" : ""}`;
+const missing = /look_events/.test(problem) && /(find|exist|schema)/i.test(problem);
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Photo searches · Locus Admin</title>
+  <style>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 60px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; } h2 { font-size: 1.1rem; margin: 28px 0 10px; } .sub { color: #5d6868; margin: 0 0 16px; max-width: 70ch; }
+    .days { display: flex; gap: 6px; margin: 0 0 18px; } .days a { padding: 7px 13px; border: 1px solid #d6dcda; border-radius: 8px; background: #fff; color: #1f2a2a; font-size: 14px; font-weight: 600; text-decoration: none; }
+    .days a[aria-current] { background: #2f6f73; border-color: #2f6f73; color: #fff; }
+    .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .steps div { background: #fff; border-radius: 12px; padding: 16px; } .steps span { display: block; color: #5d6868; font-size: 14px; }
+    .steps b { display: block; margin: 4px 0 2px; font-size: 1.9rem; } .steps em { font-style: normal; color: #5d6868; font-size: 13px; }
+    .scroll { overflow-x: auto; border-radius: 12px; } table { width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef1f0; white-space: nowrap; } td.wide { white-space: normal; min-width: 180px; }
+    th { font-size: 12px; color: #5d6868; background: #fbfbfa; } .n { text-align: right; font-variant-numeric: tabular-nums; }
+    .muted { color: #6b7575; } .empty, .warn { background: #fff; border-radius: 12px; padding: 16px; color: #5d6868; } .warn { border: 1px solid #e3c9a0; color: #6b4a12; }
+    .tip { font-size: 13px; color: #5d6868; margin-top: 22px; max-width: 75ch; }
+    @media (max-width: 760px) { .steps { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <main class="wrap">
+    <h1>Photo searches</h1>
+    <p class="sub">Whether buyers use "Search this look" (called "Find this" on phones), and whether they click through.{local && " Showing tests from your own computer only."}</p>
+    <nav class="days" aria-label="Date range">{[7, 30, 90].map((d) => <a href={link(d)} aria-current={d === days ? "page" : undefined}>{d} days</a>)}</nav>
+
+    {missing ? <p class="warn">The look_events table isn't in the database yet. Run supabase/migrations/20261227090000_look_events.sql in the Supabase SQL editor, then reload.</p>
+      : problem ? <p class="warn">Couldn't load the numbers: {problem}</p> : (
+      <Fragment>
+        <section class="steps" aria-label="Visits at each step">
+          <div><span>Saw the button</span><b>{all.saw.toLocaleString()}</b><em>visits</em></div>
+          <div><span>Opened it</span><b>{all.opened.toLocaleString()}</b><em>{pct(all.opened, all.saw)} of those who saw it</em></div>
+          <div><span>Searched</span><b>{all.searched.toLocaleString()}</b><em>{all.searches.toLocaleString()} searches in total</em></div>
+          <div><span>Clicked a result</span><b>{all.clicked.toLocaleString()}</b><em>{pct(all.clicked, all.searched)} of those who searched</em></div>
+        </section>
+
+        <h2>By site</h2>
+        {sites.length ? <div class="scroll"><table>
+          <thead><tr><th>Site</th><th class="n">Saw it</th><th class="n">Opened</th><th class="n">Searched</th><th class="n">Searches</th><th class="n">Store clicks</th><th class="n">Original clicks</th></tr></thead>
+          <tbody>{sites.map((s) => <tr><td><b>{s.host}</b></td><td class="n">{s.saw}</td><td class="n">{s.opened} <span class="muted">({pct(s.opened, s.saw)})</span></td><td class="n">{s.searched}</td><td class="n">{s.searches}</td><td class="n">{s.store}</td><td class="n">{s.original}</td></tr>)}</tbody>
+        </table></div> : <div class="empty">Nothing yet. Counting starts once this is live and buyers open indoor photos.</div>}
+
+        {devices.length > 0 && <Fragment><h2>Phone or desktop</h2><div class="scroll"><table>
+          <thead><tr><th>Device</th><th class="n">Saw it</th><th class="n">Opened</th><th class="n">Searched</th><th class="n">Clicked</th></tr></thead>
+          <tbody>{devices.map((s) => <tr><td><b>{cap(s.name)}</b></td><td class="n">{s.saw}</td><td class="n">{s.opened} <span class="muted">({pct(s.opened, s.saw)})</span></td><td class="n">{s.searched}</td><td class="n">{s.clicked}</td></tr>)}</tbody>
+        </table></div></Fragment>}
+
+        {items.length > 0 && <Fragment><h2>What they look for</h2><div class="scroll"><table>
+          <thead><tr><th>Item</th><th class="n">Searches</th><th class="n">Clicks</th></tr></thead>
+          <tbody>{items.map((i) => <tr><td class="wide">{cap(i.item)}</td><td class="n">{i.searches}</td><td class="n">{i.clicks}</td></tr>)}</tbody>
+        </table></div></Fragment>}
+
+        {recent.length > 0 && <Fragment><h2>Latest</h2><div class="scroll"><table>
+          <thead><tr><th>When</th><th>Site</th><th>What happened</th><th>Item</th><th>Listing</th></tr></thead>
+          <tbody>{recent.map((r) => <tr><td class="muted">{when(r.created_at)}</td><td>{r.host}</td><td>{what(r)}</td><td class="wide">{r.item || ""}{r.event === "clicked" && r.detail ? <span class="muted"> ({r.detail})</span> : ""}</td><td class="muted">{r.listing_id || ""}</td></tr>)}</tbody>
+        </table></div></Fragment>}
+        {capped && <p class="tip">Only the latest 40,000 events are counted here. Pick a shorter range for exact numbers.</p>}
+      </Fragment>
+    )}
+    <p class="tip">Counts are anonymous: no names, emails or IP addresses. A visit is one browser tab. Opening this page stops this browser from being counted on this site, so your own tests here don't add up. Your visits to the other sites still count.</p>
+  </main>
+  <script is:inline>try { localStorage.setItem("look_no_count", "1"); } catch (e) {}</script>
+</body>
+</html>

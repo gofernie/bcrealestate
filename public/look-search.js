@@ -69,6 +69,11 @@
   .ls-hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;
     font:500 13px/1.2 "DM Sans",system-ui,sans-serif;padding:7px 12px;border-radius:999px;pointer-events:none;white-space:nowrap}
   @media(max-width:760px){.ls-hint{top:56px}}
+  .ls-hint{transition:opacity .15s ease}.ls-layer.ls-drawn .ls-hint{opacity:0}
+  /* look-clear-v1: while searching, nothing sits on the photo except Done and the hint */
+  html body #preview-sheet .panel__image-stage.is-looking > *:not(#sheet-image),
+  html body #desktop-photo-overlay.is-looking > div > button,
+  html body #desktop-photo-overlay.is-looking > div > div:not(.desktop-photo-thumbs){opacity:0!important;pointer-events:none!important;transition:opacity .15s ease!important}
   .ls-box{position:absolute;border:2px solid #fff;border-radius:4px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);pointer-events:none;display:none}
   .ls-panel{position:fixed;left:50%;bottom:0;transform:translate(-50%,105%);width:min(560px,100vw);max-height:58vh;overflow:auto;
     z-index:${Z};background:#faf7f0;color:#1f1f1f;border-radius:16px 16px 0 0;box-shadow:0 -10px 34px rgba(0,0,0,.28);
@@ -114,6 +119,34 @@
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', 'Search this look');
   document.body.appendChild(panel);
+
+  // look-events-v1: anonymous counts (saw / opened / searched / clicked) for /admin/photo-searches.
+  let skipCount = false;
+  try { skipCount = localStorage.getItem('look_no_count') === '1' && !/localhost$/.test(location.hostname); } catch (e) {}
+  try { if (window.top !== window && window.top.location.pathname.indexOf('/admin') === 0) skipCount = true; } catch (e) {}
+  if (location.pathname.indexOf('/admin') === 0) skipCount = true;
+  let visit = '', seenThisVisit = false;
+  try {
+    visit = sessionStorage.getItem('look_visit') || '';
+    seenThisVisit = sessionStorage.getItem('look_seen') === '1';
+    if (!visit) { visit = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); sessionStorage.setItem('look_visit', visit); }
+  } catch (e) {}
+  if (!visit) visit = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  function count(event, extra) {
+    if (skipCount) return;
+    try {
+      const card = window.__sheetActiveCard;
+      const body = JSON.stringify(Object.assign({ event, visit, device: matchMedia('(max-width: 760px)').matches ? 'phone' : 'desktop', listingId: (card && (card.dataset.listingId || card.dataset.mls)) || null }, extra));
+      if (!(navigator.sendBeacon && navigator.sendBeacon('/api/look-event', new Blob([body], { type: 'application/json' })))) fetch('/api/look-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {});
+    } catch (e) {}
+  }
+  function countSeen() {
+    if (seenThisVisit) return;
+    seenThisVisit = true;
+    try { sessionStorage.setItem('look_seen', '1'); } catch (e) {}
+    count('shown');
+  }
+  let lastItem = '';
 
   let photo = null;
   let active = false;
@@ -251,8 +284,10 @@
 
   // Visible "Share" button near the top of this photo, if any.
   function shareBtn(r) {
+    const frame = photo && photo.closest('.panel__image-stage, #desktop-photo-overlay');
     for (const el of document.querySelectorAll('button,a')) {
       if (el.textContent.trim() !== 'Share') continue;
+      if (frame && !frame.contains(el)) continue; // not the Share button of the modal behind the big viewer
       const s = el.getBoundingClientRect();
       if (!s.width || s.top < r.top - 80 || s.top > r.top + 160 || s.right < r.left || s.left > r.right + 80) continue;
       const hit = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2);
@@ -274,6 +309,7 @@
     if (!photo) { btn.style.display = 'none'; layer.classList.remove('on'); return; } if (photoKind(photo) !== true) { btn.style.display = 'none'; layer.classList.remove('on'); return; }
     const r = photo.getBoundingClientRect();
     btn.style.display = 'inline-flex';
+    countSeen();
     // look-pill-v1: a labelled, accent-coloured button in the same row as Share. No Share button: bottom-right of the photo.
     let sh = shareBtn(r);
     if (sh && r.width <= innerWidth * 0.7 && !sh.el.matches('#sheet-photo-share-btn,[data-desktop-photo-action="share"]')) sh = null;
@@ -298,6 +334,7 @@
     btn.style.top = (beside ? sh.top : sh ? sh.bottom + 8 : Math.max(8, r.bottom - btn.offsetHeight - 14)) + 'px';
     Object.assign(layer.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     layer.classList.toggle('on', active);
+    syncClear();
   }
 
   // Phones get a short label so the button doesn't cover the photo.
@@ -309,8 +346,17 @@
     btn.setAttribute('aria-label', active ? 'Done' : phone ? 'Find this look' : 'Search this look');
   }
 
+  // look-clear-v1: mark the photo's frame while searching, so its text, arrows and buttons are hidden.
+  function syncClear() {
+    const frame = active && photo ? photo.closest('.panel__image-stage, #desktop-photo-overlay') : null;
+    document.querySelectorAll('.is-looking').forEach((el) => { if (el !== frame) el.classList.remove('is-looking'); });
+    if (frame) frame.classList.add('is-looking');
+  }
+
   function setActive(on) {
     active = on;
+    layer.classList.remove('ls-drawn');
+    syncClear();
     btn.classList.toggle('on', on);
     setLabel();
     layer.classList.toggle('on', on && !!photo);
@@ -340,6 +386,7 @@
     const r = layer.getBoundingClientRect();
     drag = { r, x0: e.clientX - r.left, y0: e.clientY - r.top, x: 0, y: 0, w: 0, h: 0 };
     layer.setPointerCapture(e.pointerId);
+    layer.classList.add('ls-drawn');
     boxEl.style.display = 'none';
   });
   layer.addEventListener('pointermove', (e) => {
@@ -359,12 +406,19 @@
   });
   ['click', 'mousedown', 'touchstart'].forEach((t) => layer.addEventListener(t, (e) => e.stopPropagation()));
 
-  btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setActive(!active); if (!active) closePanel(); });
+  btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); setActive(!active); if (active) count('opened'); else closePanel(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (active || panel.classList.contains('open'))) { e.stopPropagation(); closePanel(); setActive(false); } }, true);
 
   function openPanel(html) { panel.innerHTML = html; panel.classList.add('open'); }
   function closePanel() { panel.classList.remove('open'); boxEl.style.display = 'none'; }
-  panel.addEventListener('click', (e) => { if (e.target.closest('.ls-x')) closePanel(); e.stopPropagation(); });
+  const countClick = (e) => {
+    const a = e.target.closest('a[href]');
+    if (!a || (e.type === 'auxclick' && e.button !== 1)) return;
+    const target = a.closest('.ls-shop') ? 'store' : /google\./.test(a.hostname) ? 'original' : 'homes';
+    count('clicked', { target, item: lastItem, detail: a.textContent.replace(/\s*→\s*$/, '') });
+  };
+  panel.addEventListener('auxclick', countClick);
+  panel.addEventListener('click', (e) => { countClick(e); if (e.target.closest('.ls-x')) closePanel(); e.stopPropagation(); });
 
   async function search(img, box) {
     openPanel('<div class="ls-head"><div class="ls-load"><div class="ls-spin"></div>Finding similar pieces&hellip;</div><button class="ls-x" aria-label="Close">&times;</button></div>');
@@ -379,6 +433,8 @@
       const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Search failed (' + r.status + '), try again.');
+      lastItem = String(d.home_style || d.item || '');
+      count('searched', { item: lastItem, detail: d.home_style || (d.shoppable && d.results && d.results.length) ? 'ok' : 'nothing' });
       render(Object.assign(d, { _src: body.photoUrl, _box: box, _nw: img.naturalWidth, _nh: img.naturalHeight }));
     } catch (err) {
       openPanel(`<div class="ls-head"><p class="ls-desc">${esc(err.message)}</p><button class="ls-x" aria-label="Close">&times;</button></div>`);
