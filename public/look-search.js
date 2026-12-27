@@ -175,9 +175,9 @@
     el.style.setProperty('width', h, 'important');
     el.style.setProperty('min-width', h, 'important');
     el.style.setProperty('justify-content', 'center', 'important');
-    // Fainter glass look so the photo shows through.
-    el.style.setProperty('background-color', 'rgba(17,17,17,.36)', 'important');
-    el.style.setProperty('border-color', 'rgba(255,255,255,.28)', 'important');
+    // Same glass look as the expand / close buttons beside it.
+    el.style.setProperty('background-color', 'rgba(10,18,25,.55)', 'important');
+    el.style.setProperty('border-color', 'rgba(255,255,255,.35)', 'important');
     el.style.setProperty('box-shadow', 'none', 'important');
     el.style.setProperty('backdrop-filter', 'blur(6px)', 'important');
   }
@@ -185,6 +185,7 @@
   // Photo counter ("1 / 57 photos"): move it to the bottom-right, lined up with the home info line.
   let countEl = null;
   function moveCount(r) {
+    if (photo && photo.closest('#desktop-photo-overlay')) return; // the big viewer keeps its count top-left
     if (!countEl || !countEl.isConnected) {
       countEl = null;
       for (const el of document.querySelectorAll('span,div,p,small,b,strong')) {
@@ -226,10 +227,17 @@
     const countMid = textMid(el);
     const infoMid = info ? textMid(info) : null;
     const ib = info ? info.getBoundingClientRect() : null;
-    const bottom = infoMid != null && countMid != null
+    let bottom = infoMid != null && countMid != null
       ? Math.round(pr.bottom - infoMid - (eb.bottom - countMid))
       : 14;
     const right = ib ? Math.max(8, Math.round(ib.left - r.left) + Math.round(pr.right - r.right)) : 14;
+    // Narrow screens: if the info line runs under the count, lift the count one line.
+    if (info) {
+      const rg = document.createRange();
+      rg.selectNodeContents(info);
+      const t = rg.getBoundingClientRect();
+      if (t.right > pr.right - right - eb.width - 8) bottom = Math.round(pr.bottom - t.top + 6);
+    }
     el.style.setProperty('top', 'auto', 'important');
     el.style.setProperty('left', 'auto', 'important');
     el.style.setProperty('bottom', bottom + 'px', 'important');
@@ -256,26 +264,26 @@
     if (!photo) { btn.style.display = 'none'; layer.classList.remove('on'); return; } if (photoKind(photo) !== true) { btn.style.display = 'none'; layer.classList.remove('on'); return; }
     const r = photo.getBoundingClientRect();
     btn.style.display = 'inline-flex';
-    // Big lightbox: sit beside Share. Small modal: bottom-right of the photo.
-    let sh = r.width > innerWidth * 0.7 ? shareBtn(r) : null;
+    // look-pill-v1: a labelled, accent-coloured button in the same row as Share. No Share button: bottom-right of the photo.
+    let sh = shareBtn(r);
+    if (sh && r.width <= innerWidth * 0.7 && !sh.el.matches('#sheet-photo-share-btn,[data-desktop-photo-action="share"]')) sh = null;
     if (sh && !sh.el.dataset.lsCompact) { compactShare(sh.el); sh = shareBtn(r); }
     if (sh) moveCount(r);
     skin(sh && sh.el);
-    // Beside Share: icon-only square (less busy, esp. on phones); label only while active.
-    const icon = !!sh && !active;
-    btn.classList.toggle('ls-icon', icon);
-    btn.title = icon ? 'Search this look' : '';
     btn.setAttribute('aria-label', active ? 'Done' : 'Search this look');
-    if (icon) {
-      btn.style.padding = '0';
-      btn.style.width = btn.style.height || '40px';
-      btn.style.justifyContent = 'center';
-    } else {
-      btn.style.width = '';
-      btn.style.justifyContent = '';
-    }
-    btn.style.left = (sh ? sh.right - btn.offsetWidth : r.right - btn.offsetWidth - 14) + 'px';
-    btn.style.top = (sh ? sh.bottom + 8 : Math.max(8, r.bottom - btn.offsetHeight - 14)) + 'px';
+    // Stand out from the plain glass icons.
+    Object.assign(btn.style, {
+      backgroundColor: active ? '#fff' : 'var(--accent,#2f5d50)',
+      color: active ? '#1f1f1f' : '#fff',
+      border: '1px solid rgba(255,255,255,.55)',
+      padding: '0 14px',
+      height: sh ? sh.height + 'px' : '40px',
+      boxShadow: '0 4px 14px rgba(0,0,0,.28)',
+    });
+    // Left of Share; if that would leave the photo (very narrow), drop to the row below.
+    const beside = sh && sh.left - btn.offsetWidth - 8 >= r.left + 8;
+    btn.style.left = (beside ? sh.left - btn.offsetWidth - 8 : sh ? sh.right - btn.offsetWidth : r.right - btn.offsetWidth - 14) + 'px';
+    btn.style.top = (beside ? sh.top : sh ? sh.bottom + 8 : Math.max(8, r.bottom - btn.offsetHeight - 14)) + 'px';
     Object.assign(layer.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     layer.classList.toggle('on', active);
   }
@@ -396,21 +404,22 @@
         <p class="ls-desc">Try drawing a tighter box around one piece, like a chair, light or rug.</p>`);
       return;
     }
-    // Quiet Article suggestion: one line plus small search pills (no hard sell).
-    const articleLink = (q) => {
-      const l = (q.links || []).find((x) => x.name === 'Article') || (q.links || [])[0];
-      return l ? l.url : 'https://www.article.com/search?q=' + encodeURIComponent(q.phrase);
+    // Quiet Amazon.ca suggestion: one line plus small search pills (no hard sell).
+    const shopLink = (q) => {
+      const l = (q.links || []).find((x) => x.name === 'Amazon.ca') || (q.links || [])[0];
+      return l ? l.url : 'https://www.amazon.ca/s?k=' + encodeURIComponent(q.phrase);
     };
     const showShop = d.furnishing !== false;
+    const tagged = /[?&]tag=/.test(shopLink(d.results[0]));
     const pills = d.results
-      .map((q) => `<a href="${esc(articleLink(q))}" target="_blank" rel="sponsored noopener">${esc(q.phrase)}</a>`)
+      .map((q) => `<a href="${esc(shopLink(q))}" target="_blank" rel="sponsored noopener">${esc(q.phrase)}</a>`)
       .join('');
     const shop = showShop ? `
       <div class="ls-shop">
-        <p class="ls-shop-t">Like this look? Browse similar pieces at <a href="${esc(articleLink(d.results[0]))}" target="_blank" rel="sponsored noopener">Article</a><svg class="ls-leaf" viewBox="0 0 24 20" role="img" aria-label="Canadian"><polygon points="12,2 13.4,4.9 15,4.1 14.4,7.7 16.7,5.2 17.2,6.6 19.8,6.1 18.9,9 20.1,9.6 16.3,12.8 16.9,14.2 12.6,13.5 12.7,18 11.3,18 11.4,13.5 7.1,14.2 7.7,12.8 3.9,9.6 5.1,9 4.2,6.1 6.8,6.6 7.3,5.2 9.6,7.7 9,4.1 10.6,4.9"/></svg></p>
+        <p class="ls-shop-t">Like this look? Browse similar pieces at <a href="${esc(shopLink(d.results[0]))}" target="_blank" rel="sponsored noopener">Amazon.ca</a></p>
         <div class="ls-alts">${pills}</div>
       </div>
-      <p class="ls-note">Article is a Canadian furniture company. Similar pieces, not the exact item in this home. We may earn a commission.</p>` : '';
+      <p class="ls-note">Similar pieces, not the exact item in this home.${tagged ? ' As an Amazon Associate we earn from qualifying purchases.' : ''}</p>` : '';
     openPanel(`<div class="ls-head"><div class="ls-head-main">${thumbHtml(d)}<div><div class="ls-kicker">Looks like</div><h3>${esc(d.item)}</h3></div></div><button class="ls-x" aria-label="Close">&times;</button></div>
       <p class="ls-desc">${esc(d.description)}</p>${shop}${guessHtml(d)}`);
   }

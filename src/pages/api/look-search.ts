@@ -9,14 +9,14 @@ const env = (k: string): string | undefined =>
 // Partners: add/remove here. Tags come from env so nothing is hard-coded.
 const PARTNERS: { name: string; url: (q: string) => string }[] = [
   {
-    // Article only (Canadian, design-led). Set AWIN_AFFILIATE_ID in Netlify once approved on Awin.
-    name: 'Article',
+    // Amazon.ca search links. Set AMAZON_CA_TAG (Associates tracking ID, ends in -20) once signed up; untagged until then.
+    name: 'Amazon.ca',
     url: (q) => {
-      const target = `https://www.article.com/search?q=${encodeURIComponent(q)}`;
-      const affId = env('AWIN_AFFILIATE_ID');
-      return affId
-        ? `https://www.awin1.com/cread.php?awinmid=55215&awinaffid=${encodeURIComponent(affId)}&ued=${encodeURIComponent(target)}`
-        : target;
+      const u = new URL('https://www.amazon.ca/s');
+      u.searchParams.set('k', q);
+      const tag = env('AMAZON_CA_TAG')?.trim();
+      if (tag) u.searchParams.set('tag', tag);
+      return u.toString();
     },
   },
 ];
