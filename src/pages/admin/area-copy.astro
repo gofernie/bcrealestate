@@ -16,24 +16,24 @@ if (!me) return Astro.redirect("/login");
 const allowed = await allowedSiteIds(supabase, me);
 
 const FIELDS: [string, string, string, boolean][] = [
-  ["hero_heading", "Hero heading (h1)", "Use | for a line break", false],
+  ["hero_heading", "Page title", "The big title on the page. Use | for a line break", false],
+  ["seo_title", "Google title", "Shown in Google and on the browser tab, up to about 60 characters", false],
+  ["meta_description", "Google description", "Shown under the title in Google, up to about 155 characters", true],
   ["intro_copy", "Hero intro", "One or two sentences under the heading", true],
   ["neighbourhood_copy", "Overview + guide", "Paragraph 1 shows in the Area overview box; the rest starts the Area Guide. Blank line between paragraphs.", true],
   ["seo_long", "Guide, continued", "More guide paragraphs. The Area Guide section only shows when this has text.", true],
   ["seo_heading", "Guide heading (h2)", "e.g. Parkland Terraces Area Guide", false],
-  ["seo_title", "SEO title", "Browser tab / Google title", false],
-  ["meta_description", "Meta description", "Google snippet, about 150 characters", true],
 ];
 // copy-hub-types-v1: property-type pages are written right here, same flow as areas
 const TYPE_FIELDS: [string, string, string, boolean][] = [
-  ["hero_heading", "Hero heading (h1)", "Use | for a line break", false],
+  ["hero_heading", "Page title", "The big title on the page. Use | for a line break", false],
+  ["seo_title", "Google title", "Shown in Google and on the browser tab, up to about 60 characters", false],
+  ["meta_description", "Google description", "Shown under the title in Google, up to about 155 characters", true],
   ["intro_copy", "Hero intro", "One or two sentences under the heading", true],
   ["seo_heading", "Section heading (h2)", "Shown below the hero", false],
   ["neighbourhood_copy", "What buyers should know", "2-3 short paragraphs. Blank line between paragraphs.", true],
   ["buyer_guide_heading", "Buyer's guide heading", "The long section above Keep looking", false],
   ["buyer_guide_copy", "Buyer's guide", "4-6 paragraphs. Each can start with a **bold lead-in.**", true],
-  ["seo_title", "SEO title", "Browser tab / Google title", false],
-  ["meta_description", "Meta description", "Google snippet, about 150 characters", true],
 ];
 const TYPE_QUESTIONS = (label: string, city: string): [string, string][] => [
   ["q1", `If a buyer asked you about ${label.toLowerCase()} in ${city}, what would you tell them?`],
@@ -86,9 +86,14 @@ if (Astro.request.method === "POST") {
       return (await supabase.from("intent_pages").update(t).eq("id", c.id)).error;
     };
     if (action === "delete") {
-      if (ex) await supabase.from("site_area_pages").delete().eq("id", ex.id);
-      await syncCard({ intro_copy: null, seo_long: null });
-      msg = "Removed this site's version. The page uses the shared copy again.";
+      // area-copy-restore-v1: nothing is deleted. The version is switched off, so the page shows the shared copy and it can be brought back.
+      const { error } = ex ? await supabase.from("site_area_pages").update({ is_published: false }).eq("id", ex.id) : { error: null };
+      if (!error) await syncCard({ intro_copy: null, seo_long: null });
+      msg = error ? "That didn't work: " + error.message : "The page now shows the shared text. Your version is kept, and you can restore it below.";
+    } else if (action === "restore") {
+      const { data: back, error } = ex ? await supabase.from("site_area_pages").update({ is_published: true }).eq("id", ex.id).select("intro_copy,neighbourhood_copy,seo_long").single() : { data: null, error: null };
+      if (back) await syncCard({ intro_copy: back.intro_copy, seo_long: [back.neighbourhood_copy, back.seo_long].filter(Boolean).join("\n\n") || null });
+      msg = error ? "Restore failed: " + error.message : back ? "Your version is back on the page." : "There is no saved version to restore.";
     } else {
       const row: any = { is_published: true };
       for (const [k] of FIELDS) row[k] = clean(fd.get(k)); // blank = use the shared copy for that field
@@ -111,8 +116,10 @@ const cityKey = String(site?.city || "").toLowerCase().replace(/\s+/g, "-");
 const { data: areas } = site ? await supabase.from("area_boundaries").select("id,area_slug,area_name").in("city", [String(site?.city || "").toLowerCase(), cityKey]).order("area_name") : { data: [] };
 const boundary = (areas || []).find((a: any) => a.area_slug === areaSlug) || null;
 const { data: shared } = boundary ? await supabase.from("area_boundaries").select("*").eq("id", boundary.id).maybeSingle() : { data: null };
-const { data: own } = boundary && site ? await supabase.from("site_area_pages").select("*").eq("site_id", site.id).eq("area_boundary_id", boundary.id).maybeSingle() : { data: null };
+const { data: ownRow } = boundary && site ? await supabase.from("site_area_pages").select("*").eq("site_id", site.id).eq("area_boundary_id", boundary.id).maybeSingle() : { data: null };
 // writing-split-v1: text from the old Home page searches screen fills the boxes when this page has no version yet
+const own: any = ownRow && ownRow.is_published !== false ? ownRow : null;
+const parked = !!ownRow && !own; // area-copy-restore-v1: switched off, can be restored
 const { data: card } = boundary && site ? await supabase.from("intent_pages").select("intro_copy,seo_long,featured_rank,setup_answers").eq("site_id", site.id).eq("slug", `${boundary.area_slug}-homes`).maybeSingle() : { data: null };
 const cardMine = !!card && (card.featured_rank != null || !!card.setup_answers);
 const cardParas = String(card?.seo_long || "").split(/\r?\n\s*\r?\n/).map((x: string) => x.trim()).filter(Boolean);
@@ -178,6 +185,9 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
       .shared { background: #f7f6f2; border: 1px dashed #d9d6cf; border-radius: 10px; padding: 10px 12px; font-size: .86rem; color: #4d5752; white-space: pre-wrap; max-height: 240px; overflow: auto; }
       .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .95rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
       .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; }
+      .undo { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid #eee9e0; }
+      .undo button { border: 0; background: none; padding: 0; font: inherit; font-size: .85rem; color: #7a837e; text-decoration: underline; cursor: pointer; }
+      .undo button:hover { color: #b42318; }
       .btn.danger { background: #fff; color: #b42318; border: 1px solid #e6c2bd; }
       .tag { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: #e8f1ee; color: #2f6f73; }
       .areas { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -185,6 +195,23 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
       .areas a.on { background: #1f2a26; color: #fff; border-color: #1f2a26; }
       .areas a .dot { color: #2f6f73; }
       @media (max-width: 900px) { .row { grid-template-columns: 1fr; } }
+    </style>
+    {/* made by the page's scripts, so these can't be scoped styles */}
+    <style is:inline>
+      .titles { background: #f3f7f6; border-radius: 12px; padding: 14px 16px; margin: 0 0 18px; }
+      html .titles #titles-status { margin-left: 8px; }
+      .titles p { margin: 14px 0 6px; font-weight: 600; font-size: .9rem; }
+      .titles .idea { display: flex; justify-content: space-between; gap: 14px; width: 100%; text-align: left; font: inherit; font-size: .92rem; line-height: 1.4; color: #1f2a26; background: #fff; border: 1px solid #d9d6cf; border-radius: 10px; padding: 9px 12px; margin: 0 0 6px; cursor: pointer; }
+      .titles .idea:hover, .titles .idea.on { border-color: #2f6f73; }
+      .titles .idea small { flex: none; color: #7a837e; }
+      .titles .idea.on small { color: #2f6f73; font-weight: 700; }
+      .titles .idea:focus-visible { outline: 2px solid #2f6f73; outline-offset: 2px; }
+      .titles .idea small { font-size: .78rem; white-space: nowrap; padding-top: 2px; }
+      #check-out .tag { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: #e8f1ee; color: #2f6f73; }
+      #check-out .hint { font-weight: 400; color: #7a837e; font-size: .8rem; }
+      #check-out .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; }
+      #check-out textarea { font: inherit; padding: 10px 12px; border: 1px solid #d9d6cf; border-radius: 10px; background: #fff; }
+      #check-out .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .95rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
     </style>
   </head>
   <body>
@@ -260,6 +287,11 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
               {typeRow?.view && <a href={typeRow.view} target="_blank" rel="noopener" style="color:#2f6f73;font-weight:600;">View page ↗</a>}
               <a href={`/admin/intent-pages/${typePage.id}/edit`} class="hint" style="margin-left:auto;">Filters &amp; settings →</a>
             </p>
+            <div class="titles">
+              <button type="button" class="btn ghost" id="titles-btn">Suggest titles</button>
+              <span class="hint" id="titles-status">Three ideas each for the page title, Google title and Google description, from what's written below.</span>
+              <div id="titles-out"></div>
+            </div>
             {TYPE_FIELDS.map(([k, label, hint, multi]) => (
               <div style="margin:0 0 18px;">
                 <label>{label} <span class="hint">· {hint}</span></label>
@@ -291,6 +323,13 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
           </div>
         )}
 
+        {site && boundary && tab !== "types" && parked && (
+          <form method="POST" class="msg" id="restore-form" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
+            <input type="hidden" name="site" value={site.id} /><input type="hidden" name="area" value={boundary.area_slug} />
+            <span style="flex:1;min-width:240px;">This page shows the shared text. Your earlier version of {boundary.area_name} is still saved. Saving a new version below replaces it.</span>
+            <button class="btn" name="_action" value="restore">Restore my version</button>
+          </form>
+        )}
         {site && boundary && tab !== "types" && (
           <div class="card" id="draft-card">
             <p style="margin:0 0 6px;"><strong>Write {isPortal ? "an original version" : "my version"} with AI</strong></p>
@@ -317,6 +356,11 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             {isPortal && <p class="msg" style="margin-top:0;">This is the bc.realestate site, which normally just uses the shared copy (edited in Area boundaries). Use this only if you really want bc.realestate to differ.</p>}
             {carried && <p class="msg" style="margin-top:0;">Filled in with what was written on the Home page searches screen. Save to use it on this page too.</p>}
             {cardDiffers && <p class="msg" style="margin-top:0;">The page your home page card opens still has different text: "{card?.intro_copy}" Saving here replaces it with the version below.</p>}
+            <div class="titles">
+              <button type="button" class="btn ghost" id="titles-btn">Suggest titles</button>
+              <span class="hint" id="titles-status">Three ideas each for the page title, Google title and Google description, from what's written below.</span>
+              <div id="titles-out"></div>
+            </div>
             {FIELDS.map(([k, label, hint, multi]) => (
               <div class="row">
                 <div>
@@ -333,8 +377,10 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               <button type="button" class="btn ghost" id="check-btn">Check this page</button><div id="check-out" style="flex-basis:100%;order:9;"></div>
               <button class="btn" name="_action" value="save">Save this site's version</button>
-              {own && <button class="btn danger" name="_action" value="delete" onclick="return confirm('Remove this site\'s version and go back to the shared copy?')">Remove site version</button>}
             </div>
+            {own && (
+              <p class="undo"><button name="_action" value="delete" onclick="return confirm('Take your own writing off this page?\n\nVisitors will see the shared bc.realestate text instead, and Google will treat the bc.realestate page as the main one.\n\nYour version is kept and you can restore it here.')">Take my version off and use the shared text</button></p>
+            )}
           </form>
         )}
       </main>
@@ -365,6 +411,41 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             form.scrollIntoView({ behavior: "smooth", block: "start" }); var __cb = document.getElementById("check-btn"); if (__cb) __cb.click(); // area-copy-check-v1
           } catch (e) { st.textContent = "Could not reach the writer. Try again."; }
           finally { btn.disabled = false; }
+        });
+      })();
+    </script>
+    <script is:inline>
+      // title-suggest-v1: ideas for the three title boxes; clicking one fills its box (nothing saved until Save)
+      (function () {
+        var tb = document.getElementById("titles-btn"); if (!tb) return;
+        var st = document.getElementById("titles-status"), out = document.getElementById("titles-out"), form = tb.closest("form");
+        var box = function (k) { return form.querySelector('[name="' + k + '"]'); };
+        tb.addEventListener("click", async function () {
+          var isType = form.dataset.kind === "type", fields = {};
+          ["intro_copy", "neighbourhood_copy", "buyer_guide_copy", "seo_long"].forEach(function (k) { var el = box(k); fields[k] = el ? el.value : ""; });
+          tb.disabled = true; st.textContent = "Thinking… about 10 seconds.";
+          try {
+            var r = await fetch("/admin/api/area-copy-titles", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(isType ? { kind: "intent", id: form.dataset.id, fields: fields } : { site: box("site").value, area: box("area").value, fields: fields }) });
+            var o = await r.json().catch(function () { return {}; });
+            if (!r.ok || !o.suggestions) { st.textContent = o.error || "Something went wrong. Try again."; return; }
+            out.textContent = "";
+            [["hero_heading", "Page title"], ["seo_title", "Google title"], ["meta_description", "Google description"]].forEach(function (g) {
+              var list = o.suggestions[g[0]] || []; if (!list.length) return;
+              var h = document.createElement("p"); h.textContent = g[1]; out.appendChild(h);
+              var made = list.map(function (t) {
+                var b = document.createElement("button"); b.type = "button"; b.className = "idea";
+                var s = document.createElement("span"); s.textContent = t; var n = document.createElement("small"); n.textContent = t.length + " characters";
+                b.appendChild(s); b.appendChild(n); out.appendChild(b);
+                b.addEventListener("click", function () {
+                  var el = box(g[0]); el.value = t; el.style.background = "#fffbe6";
+                  made.forEach(function (m) { m.classList.toggle("on", m === b); m.querySelector("small").textContent = m === b ? "Used" : m.querySelector("span").textContent.length + " characters"; });
+                });
+                return b;
+              });
+            });
+            st.textContent = "Click an idea to put it in its box below. Nothing changes on your site until you save."; tb.textContent = "Suggest more";
+          } catch (e) { st.textContent = "Could not reach the writer. Try again."; }
+          finally { tb.disabled = false; }
         });
       })();
     </script>

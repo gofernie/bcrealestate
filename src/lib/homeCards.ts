@@ -24,7 +24,7 @@ export async function ensureHomeCard(supabase: any, site: { id: string; city: st
     const row: any = { area: name.toLowerCase(), polygon_geojson: bd.polygon_geojson || null, is_published: true };
     let own: any = {};
     if (!ex || (!clean(ex.intro_copy) && !clean(ex.seo_long))) {
-      const { data } = await supabase.from("site_area_pages").select("intro_copy,neighbourhood_copy,seo_long,meta_description").eq("site_id", site.id).eq("area_boundary_id", bd.id).limit(1);
+      const { data } = await supabase.from("site_area_pages").select("intro_copy,neighbourhood_copy,seo_long,meta_description").eq("site_id", site.id).eq("area_boundary_id", bd.id).eq("is_published", true).limit(1);
       own = data?.[0] || {};
       row.intro_copy = clean(own.intro_copy);
       row.seo_long = [own.neighbourhood_copy, own.seo_long].map(clean).filter(Boolean).join("\n\n") || null;
