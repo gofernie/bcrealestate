@@ -10,7 +10,8 @@ import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
 import { purgeCityCache } from "../../lib/cachePurge";
 import { ensureHomeCard, isCardToken } from "../../lib/homeCards";
 import { SETUP_TYPES } from "../../lib/siteSetup";
-import { collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl } from "../../lib/collections";
+import { areaTwins } from "../../lib/areaTwins";
+import { collectionMoney, collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl } from "../../lib/collections";
 export const prerender = false;
 const HOME_MAX = 12; // home-spares-v1: 8 cards show; the rest are spares that move up when a card has no homes for sale
 
@@ -90,13 +91,16 @@ const photoOf = (p: any) => {
   if (u) used.add(u);
   return u;
 };
-const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, hrank: Number(p.featured_rank) || 0, photo: photoOf(p), none: inv.length > 0 && collectionMatches(p, inv).length === 0 }));
+const statOf = (p: any) => { const m = collectionMatches(p, inv), prices = m.map((l: any) => Number(l.price || 0)).filter(Boolean); return { count: m.length, from: prices.length ? "From " + collectionMoney(Math.min(...prices)) : "", none: inv.length > 0 && m.length === 0 }; };
+const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, hrank: Number(p.featured_rank) || 0, photo: photoOf(p), ...statOf(p) }));
 const { data: stripRows, error: stripErr } = site ? await supabase.from("collection_strips").select("page_key,picks").eq("site_id", site.id) : { data: [], error: null };
 const noTable = !!stripErr && /collection_strips/.test(String(stripErr.message));
 const overrides = new Map<string, string[]>((stripRows || []).map((r: any) => [r.page_key, Array.isArray(r.picks) ? r.picks : []]));
 const { data: areaRows } = site ? await supabase.from("area_boundaries").select("area_slug,area_name,polygon_geojson").in("city", [cityKey, cityKey.replace(/-/g, " ")]).order("area_name") : { data: [] };
 const TYPE_RE = /^(homes|houses|condos|condo|townhomes|townhouses|mobile-homes|mobiles|land|lots)$/;
 const bare = (slug: string) => (slug.startsWith(cityKey + "-") ? slug.slice(cityKey.length + 1) : slug);
+// a neighbourhood's "<area>-homes" row redirects to the real area page, so it is only listed under Areas
+const twinIds = site ? await areaTwins(supabase, pageRows || []) : new Map<string, string>();
 const pageGroups: { title: string; items: { key: string; label: string }[] }[] = site ? [
   { title: "Home page", items: [{ key: "homepage", label: "Home page grid (8 cards)" }] },
   { title: "Bottom of other pages", items: [{ key: "default", label: "Every page (unless it has its own)" }] },
@@ -105,12 +109,14 @@ const pageGroups: { title: string; items: { key: string; label: string }[] }[] =
     { key: "market-intelligence", label: "Market Intel" }, ...(cityKey === "fernie" ? [{ key: "ski-conditions", label: "Ski conditions" }] : []),
   ] },
   { title: "Home types", items: all.filter((c: any) => TYPE_RE.test(bare(c.slug))).map((c: any) => ({ key: c.slug, label: c.title })).sort((x, y) => x.label.localeCompare(y.label)) },
-  { title: "Collections", items: all.filter((c: any) => !TYPE_RE.test(bare(c.slug))).map((c: any) => ({ key: c.slug, label: c.title })).sort((x, y) => x.label.localeCompare(y.label)) },
+  { title: "Collections", items: all.filter((c: any) => !TYPE_RE.test(bare(c.slug)) && !twinIds.has(String(c.id))).map((c: any) => ({ key: c.slug, label: c.title })).sort((x, y) => x.label.localeCompare(y.label)) },
   { title: "Areas", items: (areaRows || []).map((a: any) => ({ key: String(a.area_slug), label: a.area_name || a.area_slug })) },
 ] : [];
 const pageItem = pageGroups.flatMap((g) => g.items).find((i) => i.key === pageKey) || { key: "default", label: "Every page (unless it has its own)" };
 if (pageItem.key !== pageKey) pageKey = "default";
 const isHome = pageKey === "homepage";
+const matchedPage = ["Home types", "Areas"].includes(pageGroups.find((g) => g.items.some((i) => i.key === pageKey))?.title || ""); // these show cards matched to the page unless they have their own
+const livePage = site && pageKey !== "default" ? `https://${String(site.domain || "").replace(/^www\./, "")}/${isHome ? (site.domain === "bc.realestate" ? cityKey : "") : `${cityKey}/${pageKey}`}` : "";
 const isDefault = pageKey === "default" || isHome; /* homepage behaves like a page-wide list, not a per-page override */
 const pickIds: string[] = isHome ? all.filter((c: any) => c.hrank > 0).sort((a: any, b: any) => a.hrank - b.hrank).slice(0, HOME_MAX).map((c: any) => c.id) : isDefault ? all.filter((c: any) => c.rank > 0).sort((a: any, b: any) => a.rank - b.rank).map((c: any) => c.id) : (overrides.get(pageKey) || []);
 const byId = new Map(all.map((c: any) => [c.id, c]));
@@ -122,12 +128,15 @@ if (isHome) {
   const hidden = new Set((hiddenRows || []).map((r: any) => String(r.slug)));
   const live = new Set(all.map((c: any) => c.slug));
   const note = (isHidden: boolean) => (isHidden ? "Hidden page. Adding it and saving makes it public." : "No page yet. Adding it and saving creates one.");
-  for (const a of areaRows || []) { const sl = `${a.area_slug}-homes`; if (live.has(sl)) continue; const card = { area: String(a.area_name || a.area_slug).toLowerCase(), polygon_geojson: a.polygon_geojson, slug: sl }; rest.push({ id: "area:" + a.area_slug, title: a.area_name || a.area_slug, slug: sl, photo: photoOf(card), none: inv.length > 0 && collectionMatches(card, inv).length === 0, fresh: true, note: "" } as any); } // the neighbourhood page itself always exists
+  for (const a of areaRows || []) { const sl = `${a.area_slug}-homes`; if (live.has(sl)) continue; const card = { area: String(a.area_name || a.area_slug).toLowerCase(), polygon_geojson: a.polygon_geojson, slug: sl }; rest.push({ id: "area:" + a.area_slug, title: a.area_name || a.area_slug, slug: sl, photo: photoOf(card), ...statOf(card), fresh: true, note: "" } as any); } // the neighbourhood page itself always exists
   for (const t of SETUP_TYPES) { const twin = `${cityKey}-${t.slug}`; if (!live.has(t.slug) && !live.has(twin)) rest.push({ id: "type:" + t.slug, title: t.label, slug: t.slug, photo: "", fresh: true, note: note(hidden.has(t.slug) || hidden.has(twin)) } as any); }
 }
 const areaOf = (p: any) => (areaRows || []).find((a: any) => p.slug === `${a.area_slug}-homes`);
 const isType = (p: any) => SETUP_TYPES.some((t) => t.slug === bare(p.slug));
 const pathOf = (p: any) => areaOf(p)?.area_slug || p.slug;
+// cards-demo-v1: what shows when nothing is picked here: home = biggest first, other pages = the cards for every page
+const demoCard = (c: any) => ({ title: c.title, photo: c.photo, count: c.count, from: c.from });
+const demoFallback = matchedPage ? [] : (isHome || !all.some((c: any) => c.rank > 0) ? [...all].sort((a: any, b: any) => b.count - a.count) : all.filter((c: any) => c.rank > 0 && c.slug !== pageKey).sort((a: any, b: any) => a.rank - b.rank)).filter((c: any) => c.count > 0).slice(0, isHome ? 8 : 4).map(demoCard);
 const editLabel = (p: any) => (areaOf(p) || isType(p) ? "Write this page" : "Edit this page");
 const editHref = (p: any) => {
   const base = `/admin/area-copy?site=${encodeURIComponent(site?.id || "")}`;
@@ -143,7 +152,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
     <meta charset="utf-8" />
     <title>Home page cards · Locus Admin</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style is:inline>
       *, *::before, *::after { box-sizing: border-box; }
       body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
@@ -157,11 +166,11 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #d9d6cf; border-radius: 10px; background: #fff; }
       .hint { font-weight: 400; color: #7a837e; font-size: .86rem; margin: 0 0 14px; }
       .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: 600 .92rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
-      .list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; min-height: 52px; }
+      .list { display: grid; align-content: start; gap: 8px; margin: 0; padding: 0; list-style: none; min-height: 52px; }
       .list.empty::after { content: "Nothing picked: cards are chosen automatically."; color: #7a837e; font-size: .88rem; padding: 14px; border: 1.5px dashed #d9d6cf; border-radius: 10px; }
       .row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid #e6e3dc; border-radius: 10px; background: #fff; }
       .row img, .row .ph { width: 72px; height: 48px; object-fit: cover; border-radius: 6px; background: #ece8e0; flex: none; }
-      .row .t { flex: 1; min-width: 0; } .row .t b { display: block; } .row .t small { color: #7a837e; } .row .t small { display: block; } .row .t small[hidden] { display: none; } .row .t small.none { color: #b42318; } .row .t small a { color: #2f6f73; font-weight: 600; }
+      .row .t { flex: 1; min-width: 0; } .row .t b { display: block; } .row .t small { color: #7a837e; } .row .t small { display: block; } .row .t small[hidden] { display: none; } .row .t small.homes { color: #1f2a26; font-weight: 600; } .row .t small.none { color: #b42318; } .row .t small a { color: #2f6f73; font-weight: 600; }
       .row .n { width: 26px; text-align: center; font-weight: 700; color: #2f6f73; }
       .row button { border: 1px solid #d9d6cf; background: #fff; border-radius: 8px; padding: 6px 10px; font: 600 .82rem "DM Sans", sans-serif; cursor: pointer; }
       .row button:hover { border-color: #2f6f73; color: #2f6f73; }
@@ -170,6 +179,37 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       .row:hover .grip { color: #2f6f73; }
       .row.dragging { opacity: .75; border-color: #2f6f73; box-shadow: 0 8px 22px rgba(20, 32, 28, .18); }
       body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none !important; }
+      .map { display: flex; gap: 28px; align-items: center; flex-wrap: wrap; }
+      .map-pages { display: flex; gap: 18px; flex: none; }
+      .map-text { flex: 1; min-width: 240px; } .map-text h2 { font-size: 1.2rem; margin: 0 0 8px; } .map-text .hint { margin: 0 0 8px; }
+      .map-live { color: #2f6f73; font-weight: 600; font-size: .9rem; }
+      .wire { display: block; width: 190px; text-decoration: none; color: #7a837e; opacity: .6; transition: opacity .15s; }
+      .wire:hover, .wire.on { opacity: 1; }
+      .wire-name { display: block; font-size: .82rem; font-weight: 600; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .wire.on .wire-name { color: #1f2a26; }
+      .wire-page { display: flex; flex-direction: column; gap: 5px; height: 236px; padding: 7px; border: 1.5px solid #d9d6cf; border-radius: 9px; background: #fff; } .wire.on .wire-page { border-color: #1f2a26; }
+      .w-nav { display: flex; gap: 4px; padding: 1px 0 2px; } .w-nav i { height: 4px; width: 16px; border-radius: 2px; background: #d9d6cf; } .w-nav i:first-child { width: 30px; margin-right: auto; background: #a9b0ab; }
+      .w-hero, .w-block { display: flex; align-items: center; justify-content: center; border-radius: 4px; background: #f0eee8; font-size: 10px; color: #8a918c; }
+      .w-hero { height: 44px; background: #dfe3df; } .w-block { flex: 1; } .w-title { flex: none; height: 26px; }
+      .w-foot { height: 9px; border-radius: 3px; background: #c9ccc8; }
+      .w-spot { padding: 6px; border-radius: 5px; background: #f0eee8; } .w-spot b { display: block; font-size: 10px; line-height: 1.2; margin: 0 0 5px; color: #8a918c; }
+      .wire.on .w-spot { background: #dcece9; box-shadow: 0 0 0 2px #2f6f73; } .wire.on .w-spot b { color: #1f4d50; }
+      .w-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; } .w-grid i { height: 24px; border-radius: 3px; background: #d9d6cf center / cover no-repeat; } .wire.on .w-grid i { background-color: #a8cbc7; }
+      @media (max-width: 520px) { .map-pages { width: 100%; } .wire { flex: 1; width: auto; min-width: 0; } }
+      .demo { border: 1px solid #d9d6cf; border-radius: 12px; overflow: hidden; margin: 0 0 22px; }
+      .demo-bar { display: flex; align-items: center; gap: 6px; padding: 9px 14px; background: #f0eee8; font-size: .82rem; color: #5b6660; } .demo-bar i { width: 9px; height: 9px; border-radius: 50%; background: #cfcbc2; } .demo-bar span { margin-left: 8px; }
+      .demo-bar em { margin-left: auto; font-style: normal; font-weight: 600; color: #9a5b00; visibility: hidden; } .demo.changed .demo-bar em { visibility: visible; }
+      .demo-body { padding: 16px 18px 18px; background: #f3f5f3; }
+      .demo-h { margin: 0 0 12px; font: 600 1.3rem/1.15 Fraunces, Georgia, serif; color: #14201c; }
+      .demo-grid { max-width: 780px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+      .demo-card { position: relative; aspect-ratio: 3 / 2; border-radius: 6px; overflow: hidden; background: #a9bbb7 center / cover no-repeat; color: #fff; }
+      .demo-card { user-select: none; } .demo-card[data-id] { cursor: grab; } .demo-card[data-id]:hover { box-shadow: 0 0 0 2px #2f6f73; }
+      .demo-card.lifted { opacity: .7; box-shadow: 0 0 0 3px #2f6f73, 0 10px 24px rgba(20, 32, 28, .25); }
+      .demo-card.gap { background: none; border: 1.5px dashed #c3c9c4; color: #7a837e; display: flex; align-items: center; justify-content: center; font-size: .8rem; }
+      .demo-card div { position: absolute; inset: auto 0 0; padding: 34px 10px 9px; background: linear-gradient(to top, rgba(0,0,0,.78), rgba(0,0,0,.3) 60%, transparent); }
+      .demo-card b { display: block; padding-right: 58px; font: 600 .98rem/1.15 Fraunces, Georgia, serif; } .demo-card small { display: block; margin-top: 3px; font-size: .74rem; font-weight: 600; }
+      .demo-card span { position: absolute; right: 8px; bottom: 9px; padding: 3px 7px; border-radius: 3px; background: rgba(255,255,255,.94); color: #14201c; font-size: .68rem; font-weight: 700; }
+      .demo-note { margin: 10px 0 0; font-size: .84rem; color: #5b6660; } .demo-note:empty { display: none; }
+      @media (max-width: 700px) { .demo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
       @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
       .group h3 { margin: 14px 0 8px; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: #7a837e; }
@@ -205,6 +245,47 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
         )}
 
         {site && (
+          <div class="card map">{/* cards-map-v1: a small picture of the page with the part being edited lit up */}
+            <div class="map-pages">
+              <a class:list={["wire", { on: isHome }]} href={`/admin/collections-strip?site=${encodeURIComponent(site.id)}&page=homepage`} aria-label="Edit the home page cards">
+                <span class="wire-name">Home page</span>
+                <span class="wire-page">
+                  <span class="w-nav"><i></i><i></i><i></i><i></i></span>
+                  <span class="w-hero">Photo and search</span>
+                  <span class="w-spot"><b>Find your kind of home</b><span class="w-grid" data-map={isHome ? "1" : undefined}>{Array.from({ length: 8 }).map(() => <i></i>)}</span></span>
+                  <span class="w-block">All listings</span>
+                  <span class="w-foot"></span>
+                </span>
+              </a>
+              <a class:list={["wire", { on: !isHome }]} href={`/admin/collections-strip?site=${encodeURIComponent(site.id)}&page=default`} aria-label="Edit the cards at the bottom of other pages">
+                <span class="wire-name">{isDefault ? "Every other page" : pageItem.label}</span>
+                <span class="wire-page">
+                  <span class="w-nav"><i></i><i></i><i></i><i></i></span>
+                  <span class="w-block w-title">Page title</span>
+                  <span class="w-block w-tall">Listings, guide or map</span>
+                  <span class="w-spot"><b>Explore more collections</b><span class="w-grid" data-map={!isHome ? "1" : undefined}>{Array.from({ length: 4 }).map(() => <i></i>)}</span></span>
+                  <span class="w-foot"></span>
+                </span>
+              </a>
+            </div>
+            <div class="map-text">
+              <h2>You're editing: {isHome ? "the 8 cards on your home page" : isDefault ? "the 4 cards at the bottom of every other page" : `the 4 cards at the bottom of ${pageItem.label}`}</h2>
+              <p class="hint">{isHome
+                ? "They sit under the big photo and search, above all your listings."
+                : isDefault
+                  ? "Used on any page that doesn't have its own picks. Neighbourhood and home type pages show cards that match them instead."
+                  : overrides.has(pageKey)
+                    ? "This page has its own picks, so nothing else changes it."
+                    : matchedPage
+                      ? "Right now it shows cards that match this page. Save picks here to choose your own."
+                      : "Right now it uses the cards for every page. Save picks here to give it its own."}</p>
+              <p class="hint">The green part of the picture is what changes, and it updates as you move cards.</p>
+              {livePage && <a class="map-live" href={livePage} target="_blank" rel="noopener">See the live page ↗</a>}
+            </div>
+          </div>
+        )}
+
+        {site && (
           <div class="card">
             <h2>Which page? <span class="hint" style="font-size:.82rem">· the number is how many picks it has; pages without their own use the ones for every page</span></h2>
             {pageGroups.filter((g) => g.items.length).map((g) => (
@@ -224,15 +305,23 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
           <form method="POST" class="card" id="strip-form" data-mode={isHome ? "home" : "strip"} data-max={HOME_MAX}>
             <input type="hidden" name="site" value={site.id} />
             <input type="hidden" name="page" value={pageKey} />
-            <p class="editing">Editing: <b>{pageItem.label}</b>{!isDefault && (overrides.has(pageKey) ? <span> · has its own cards</span> : <span> · using the cards for every page until you save picks here</span>)}</p>
+            <p class="editing">Editing: <b>{pageItem.label}</b>{!isDefault && (overrides.has(pageKey) ? <span> · has its own cards</span> : <span> · {matchedPage ? "showing cards that match this page until you save picks here" : "using the cards for every page until you save picks here"}</span>)}</p>
             <input type="hidden" name="order" value={picked.map((p: any) => p.id).join(",")} />
+            <div class="demo" data-fallback={JSON.stringify(demoFallback)} data-matched={matchedPage ? "1" : undefined}>
+              <div class="demo-bar"><i></i><i></i><i></i><span>Live preview · {isHome ? "your home page" : isDefault ? "bottom of your other pages" : `bottom of ${pageItem.label}`}</span><em data-demo-state>Not saved yet</em></div>
+              <div class="demo-body">
+                <p class="demo-h">{isHome ? "Find your kind of home" : `Explore more ${cityLabel} collections`}</p>
+                <div class="demo-grid" data-demo></div>
+                <p class="demo-note" data-demo-note></p>
+              </div>
+            </div>
             <div class="cols">
               <div>
                 <h2>{isHome ? "On the home page" : <Fragment>{isDefault ? "At the bottom of other pages" : "At the bottom of this page"}</Fragment>}</h2>
-                <p class="hint">{isHome ? "The numbered cards show, in rows of 4: 1–4 is the top row, 5–8 the second. Drag to reorder, or use ↑ ↓." : "Top to bottom is left to right. Drag to reorder, or use ↑ ↓."}</p>
+                <p class="hint">{isHome ? "The numbered cards show, in rows of 4: 1–4 is the top row, 5–8 the second. Drag here or in the preview, or use ↑ ↓." : "Top to bottom is left to right. Drag to reorder, or use ↑ ↓."}</p>
                 <ul class:list={["list", { empty: !picked.length }]} data-list="in">
                   {picked.map((p: any) => (
-                    <li class="row" data-id={p.id} data-none={p.none ? "1" : undefined}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
+                    <li class="row" data-id={p.id} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
                   ))}
                 </ul>
               </div>
@@ -241,7 +330,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
                 <p class="hint">{isHome ? "Areas, home types and your own collections. Drag one across, or use Add." : "Drag the ones you want across, or use Add."}</p>
                 <ul class="list" data-list="out">
                   {rest.map((p: any) => (
-                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined} data-none={p.none ? "1" : undefined}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b><small>{p.fresh && p.note ? p.note : <Fragment>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
+                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>{p.fresh && p.note ? p.note : <Fragment>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
                   ))}
                 </ul>
               </div>
@@ -258,6 +347,25 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
         var dirty = false, HOME_MAX = Number(f.getAttribute("data-max")) || 12;
         window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
         f.addEventListener("submit", function () { dirty = false; });
+        /* cards-demo-v1: draws the row the way visitors see it, from the cards picked right now */
+        var saved = order.value;
+        function demo(home, live) {
+          var wrap = f.querySelector(".demo"), grid = wrap.querySelector("[data-demo]"), note = wrap.querySelector("[data-demo-note]"), max = home ? 8 : 4;
+          var picks = live.filter(function (r) { return !r.hasAttribute("data-none"); }).map(function (r) { var im = r.querySelector("img"); return { id: r.getAttribute("data-id"), title: r.querySelector(".t b").textContent, photo: im ? im.src : "", count: Number(r.getAttribute("data-homes") || 0), from: r.getAttribute("data-from") }; });
+          var none = !inL.children.length, cards = (none ? JSON.parse(wrap.getAttribute("data-fallback") || "[]") : picks).slice(0, max);
+          grid.textContent = "";
+          cards.forEach(function (c) {
+            var el = document.createElement("div"), d = document.createElement("div"), b = document.createElement("b"), n = document.createElement("span");
+            el.className = "demo-card"; if (c.id) { el.setAttribute("data-id", c.id); el.title = "Drag to move"; if (drag && drag.on && drag.row.getAttribute("data-id") === c.id) el.classList.add("lifted"); } if (c.photo) el.style.backgroundImage = 'url("' + c.photo.replace(/"/g, "%22") + '")';
+            b.textContent = c.title; d.appendChild(b); if (c.from) { var sm = document.createElement("small"); sm.textContent = c.from; d.appendChild(sm); }
+            n.textContent = c.count + (c.count === 1 ? " home" : " homes"); el.appendChild(d); if (c.count) el.appendChild(n); grid.appendChild(el);
+          });
+          if (!none) for (var i = cards.length; i < max; i++) { var g = document.createElement("div"); g.className = "demo-card gap"; g.textContent = home ? "Empty spot" : "Filled automatically"; grid.appendChild(g); }
+          note.textContent = none && wrap.hasAttribute("data-matched") ? "Nothing picked here, so this page shows cards that match it. Add cards to choose your own."
+            : none ? (home ? "Nothing picked, so your biggest collections show." : "Nothing picked here, so these show instead.")
+            : !home && picks.length > max ? "You picked " + picks.length + ". Each page shows 4 of them, so the mix changes from page to page." : "";
+          wrap.classList.toggle("changed", [].map.call(inL.children, function (r) { return r.getAttribute("data-id"); }).join(",") !== saved);
+        }
         function sync() {
           var rows = [].slice.call(inL.children);
           var home = f.getAttribute("data-mode") === "home", shown = 0;
@@ -266,6 +374,9 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
             r.querySelector(".n").textContent = hid || spare ? "–" : String(shown); r.querySelector(".spare").hidden = !spare; r.querySelector("[data-up]").hidden = false; r.querySelector("[data-down]").hidden = false; r.querySelector("[data-up]").disabled = i === 0; r.querySelector("[data-down]").disabled = i === rows.length - 1; r.querySelector("[data-toggle]").textContent = "Remove"; });
           [].slice.call(outL.children).forEach(function (r) { r.querySelector(".n").textContent = ""; r.querySelector(".spare").hidden = true; r.querySelector("[data-up]").hidden = true; r.querySelector("[data-down]").hidden = true; r.querySelector("[data-toggle]").textContent = "Add"; });
           inL.classList.toggle("empty", !rows.length);
+          var slots = document.querySelectorAll("[data-map] i"), live = home ? rows.filter(function (r) { return !r.hasAttribute("data-none"); }) : rows; // cards-map-v1
+          demo(home, live);
+          [].forEach.call(slots, function (el, i) { var im = live[i] && live[i].querySelector("img"); el.style.backgroundImage = im ? 'url("' + im.src.replace(/"/g, "%22") + '")' : ""; el.title = live[i] ? live[i].querySelector(".t b").textContent : ""; });
           order.value = rows.map(function (r) { return r.getAttribute("data-id"); }).join(",");
           count.textContent = home ? (rows.length ? shown + " of 8 showing" + (rows.length > shown ? " · " + (rows.length - shown) + " hidden or spare" : "") + (shown < 8 ? " · add " + (8 - shown) + " more to fill the grid" : "") : "None picked: home page shows your biggest collections") : (rows.length ? rows.length + " picked" + (rows.length > 4 ? " (each page shows 4 of them)" : "") : "None picked: automatic mix");
         }
@@ -286,7 +397,19 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
           [inL, outL].forEach(function (l) { var b = l.getBoundingClientRect(); if (x < b.left - 12 || x > b.right + 12) return; var v = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0; if (v < d) { d = v; best = l; } });
           return best;
         }
+        /* cards-demo-drag-v1: the preview cards drag too, and a card from either list can be dropped on the preview */
+        function onDemo(r) {
+          var hit = document.elementFromPoint(drag.x, drag.y), el = hit && f.contains(hit) ? hit.closest(".demo-card") : null; if (!el) return false;
+          var id = el.getAttribute("data-id"); if (id === r.getAttribute("data-id")) return true;
+          if (!id && inL.children.length && !el.classList.contains("gap")) return true;
+          if (isFull(r)) { sync(); count.textContent = "That's the most you can pick (12). Remove one first."; return true; }
+          var rows = [].slice.call(inL.children), t = rows.find(function (c) { return c.getAttribute("data-id") === id; });
+          if (!t && r === inL.lastElementChild) return true;
+          inL.insertBefore(r, t ? (rows.indexOf(r) > -1 && rows.indexOf(r) < rows.indexOf(t) ? t.nextElementSibling : t) : null);
+          dirty = true; sync(); return true;
+        }
         function place() {
+          if (onDemo(drag.row) || drag.demo) return;
           var r = drag.row, l = listAt(drag.x, drag.y); if (!l) return;
           if (l === inL && isFull(r)) { sync(); count.textContent = "That's the most you can pick (12). Remove one first."; return; }
           var next = [].slice.call(l.children).find(function (c) { if (c === r) return false; var b = c.getBoundingClientRect(); return drag.y < b.top + b.height / 2; }) || null;
@@ -299,10 +422,17 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
           if (step) { window.scrollBy(0, step); place(); }
           tick = requestAnimationFrame(scrollEdge);
         }
-        function end() { if (!drag) return; cancelAnimationFrame(tick); drag.row.classList.remove("dragging"); document.body.classList.remove("is-dragging"); drag = null; }
+        function end() { if (!drag) return; cancelAnimationFrame(tick); drag.row.classList.remove("dragging"); document.body.classList.remove("is-dragging"); var was = drag.on; drag = null; if (was) [].forEach.call(f.querySelectorAll(".lifted"), function (e) { e.classList.remove("lifted"); }); }
         f.addEventListener("dragstart", function (e) { e.preventDefault(); });
         f.addEventListener("pointerdown", function (e) {
           if (e.button || drag) return;
+          var dc = e.target.closest(".demo-card[data-id]");
+          if (dc) {
+            if (e.pointerType === "touch") return; // touch: use the dots in the list, so the page can still scroll
+            var from = [].slice.call(inL.children).find(function (c) { return c.getAttribute("data-id") === dc.getAttribute("data-id"); }); if (!from) return;
+            e.preventDefault();
+            drag = { row: from, demo: true, id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, on: false }; return;
+          }
           var r = e.target.closest(".row"); if (!r || e.target.closest("button, a")) return;
           if (e.pointerType !== "mouse" && !e.target.closest(".grip")) return;
           drag = { row: r, id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, on: false };
