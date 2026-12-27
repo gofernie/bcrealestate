@@ -61,6 +61,7 @@
     font:600 13px/1 "DM Sans",system-ui,sans-serif;background:rgba(20,20,20,.72);color:#fff;cursor:pointer;
     backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 2px 10px rgba(0,0,0,.25)}
   .ls-btn.on{background:var(--accent,#2f5d50)}
+  .ls-btn{transition:opacity .35s ease}.ls-btn.ls-quiet{opacity:0;pointer-events:none;transition-duration:.12s}
   .ls-btn::after{content:"";position:absolute;inset:-5px -4px}
   .ls-btn{white-space:nowrap}.ls-btn.ls-icon span{display:none}.ls-vh{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important}.ls-btn.ls-icon svg{width:18px;height:18px}.ls-btn svg{width:15px;height:15px}
   .ls-layer{position:fixed;z-index:${Z};display:none;cursor:crosshair;touch-action:none;overflow:hidden}
@@ -260,8 +261,13 @@
     return null;
   }
 
+  // Listing sheet: fade out with the rest of the controls while someone flips photos (photo-browse-v1).
+  addEventListener('locus:photo-browse', () => { if (!active && photo && photo.closest('#preview-sheet')) btn.classList.add('ls-quiet'); });
+  addEventListener('locus:photo-idle', () => { btn.classList.remove('ls-quiet'); place(); });
+
   function place() {
     if (drag) return;
+    if (btn.classList.contains('ls-quiet')) { const p = findPhoto(); if (p && p.closest('#preview-sheet')) { photoKind(p); return; } btn.classList.remove('ls-quiet'); }
     const img = findPhoto();
     if (img !== photo) { photo = img; closePanel(); if (!img) setActive(false); }
     if (photo) mount(photo);
