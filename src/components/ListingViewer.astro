@@ -217,6 +217,38 @@
     });
   }
   function mlsOf(x) { return String((x && (x.mls || (x.o && x.o.mls))) || ""); }
+  // lv-fallback-v1: the admin feed can answer with a login page or an error page. Try it twice, then use the public
+  // listing feed (active homes only; sold details never come from there).
+  function getJson(u) {
+    return fetch(u).then(function (r) {
+      if (!/json/.test(r.headers.get("content-type") || "")) { var e = new Error("not json " + r.status); e.login = /\/login/.test(r.url); throw e; }
+      return r.json();
+    });
+  }
+  function fromPublic(mls) {
+    return getJson("/api/listing-detail?id=" + encodeURIComponent(mls)).then(function (p) {
+      var x = p.listing; if (!x) throw new Error("no listing");
+      var big = function (u) { return /cdn\.repliers\.io/.test(u) && !/[?&]class=/.test(u) ? u + (u.indexOf("?") > -1 ? "&" : "?") + "class=large" : u; };
+      return {
+        mls: x.mls_number, address: x.address, description: x.description, beds: x.beds, baths: x.baths, sqft: x.sqft, year: x.year_built,
+        images: (p.images || x.images || []).map(function (i) { return typeof i === "string" ? i : (i && (i.url || i.src)) || ""; }).filter(Boolean).map(big),
+        lot: Number(x.lot_size_sqft) || (Number(x.lot_size_acres) ? Number(x.lot_size_acres) * 43560 : null), listPrice: x.price, brokerage: x.listing_brokerage,
+        propertyType: x.normalized_type || x.property_type, building: x.building_name, area: x.normalized_area, lat: Number(x.lat) || null, lng: Number(x.lng) || null,
+        waterfront: x.waterfront === true ? (x.waterfront_type || "Yes") : null, view: x.view_type || (x.ocean_view ? "Ocean" : null),
+        tour: x.video_url || null, realtorCa: x.realtor_ca_url || null, listedAt: x.listed_at || null, originalPrice: Number(x.original_price) || null,
+        rooms: (p.rooms || []).filter(function (m) { return m.room_label || m.label; }).map(function (m) { return { name: m.room_label || m.label, level: m.level, size: m.length && m.width ? m.length + " × " + m.width : m.length || m.width || "" }; })
+      };
+    });
+  }
+  function load(mls, kind) {
+    if (srcFn) return fetch(srcFn(mls)).then(function (r) { return r.json(); });
+    var u = "/admin/api/cma?photos=" + encodeURIComponent(mls);
+    return getJson(u).catch(function () { return new Promise(function (ok) { setTimeout(ok, 700); }).then(function () { return getJson(u); }); }).catch(function (e) {
+      console.error("listing viewer: admin feed failed", e);
+      if (kind === "sold") throw e;
+      return fromPublic(mls).catch(function () { throw e; });
+    });
+  }
   function open(opts) {
     opts = opts || {};
     var o = Object.assign({}, opts.o || {}); if (!o.mls) o.mls = opts.mls;
@@ -235,7 +267,7 @@
     mode("photos");
     if (!stepping) { $q(".pv-details").innerHTML = details(kind, o, null); $q(".pv-rooms").innerHTML = ""; $q(".pv-thumbs").innerHTML = ""; $q(".pv-desc").textContent = "Loading…"; }
     $q(".pv-count").textContent = "";
-    fetch(srcFn ? srcFn(o.mls) : "/admin/api/cma?photos=" + encodeURIComponent(o.mls)).then(function (r) { return r.json(); }).then(function (j) {
+    load(o.mls, kind).then(function (j) {
       if (t !== tok) return;
       cur.j = j.error ? null : j;
       if (!o.address && j.address) $q(".pv-title").textContent = j.address;
@@ -248,7 +280,12 @@
       if (imgs.length) show(0); else { $q(".pv-main").removeAttribute("src"); $q(".pv-count").textContent = "No photos"; }
       $q(".pv-scroll").scrollTop = 0;
       if (typeof opts.onDetails === "function") { try { opts.onDetails($q(".pv-details"), kind, o, j); } catch (e) { console.error(e); } }
-    }).catch(function () { if (t === tok) $q(".pv-desc").textContent = "Couldn't load this listing."; });
+    }).catch(function (e) {
+      if (t !== tok) return;
+      imgs = []; $q(".pv-main").removeAttribute("src"); $q(".pv-thumbs").innerHTML = ""; $q(".pv-rooms").innerHTML = ""; $q(".pv-details").innerHTML = details(kind, o, null);
+      if (e && e.login) $q(".pv-desc").innerHTML = 'You\'ve been signed out. <a href="/login?returnTo=' + esc(encodeURIComponent(location.pathname + location.search)) + '">Sign in again</a> to see this listing.';
+      else $q(".pv-desc").textContent = "Couldn't load this listing.";
+    });
   }
   function step(d) {
     if (!cur) return; var list = cur.opts.list || []; if (list.length < 2) return;
