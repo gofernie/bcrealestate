@@ -57,6 +57,20 @@ if (Astro.request.method === "POST") {
   siteId = String(fd.get("site") || ""); areaSlug = String(fd.get("area") || "");
   const action = String(fd.get("_action") || "save");
   if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/area-copy?msg=" + encodeURIComponent("You can only edit your own site"));
+  if (action === "save_photo") { // page-photo-v1: the photo for a home type page (home page card, social shares, and the banner)
+    const tid = String(fd.get("type_id") || ""), photo = String(fd.get("photo") || "").trim();
+    const { data: tp } = await supabase.from("intent_pages").select("*").eq("id", tid).maybeSingle();
+    if (!tp || tp.site_id !== siteId) msg = "That page isn't on this site.";
+    else if (photo && !/^https:\/\/\S{1,1500}$/.test(photo)) msg = "That photo link doesn't work. Try another photo.";
+    else {
+      const row: any = { hero_image_url: photo || null };
+      if (tp.card_image_url) row.card_image_url = null; // an older card-only photo would hide the new one
+      const { error } = await supabase.from("intent_pages").update(row).eq("id", tid);
+      msg = error ? "Save failed: " + error.message : photo ? "Photo saved. It shows on this page's card in about a minute." : "Photo removed. The card uses a listing photo again.";
+      if (!error) await purgeCityCache(supabase, String(tp.city || ""), siteId);
+    }
+    return Astro.redirect(`/admin/area-copy?site=${encodeURIComponent(siteId)}&tab=types&type=${encodeURIComponent(tid)}&msg=${encodeURIComponent(msg)}`);
+  }
   if (action === "save_type") { // copy-hub-types-v1
     const tid = String(fd.get("type_id") || "");
     const { data: tp } = await supabase.from("intent_pages").select("id,site_id,city").eq("id", tid).maybeSingle();
@@ -353,6 +367,83 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
               </div>
             </div>
           </div>
+        )}
+
+        {site && tab === "types" && typePage && (
+          <form method="POST" class="card" id="page-photo" data-site={site.id} data-city={cityKey} data-query={`${cityLabel} BC`}>{/* page-photo-v1 */}
+            <input type="hidden" name="_action" value="save_photo" /><input type="hidden" name="site" value={site.id} /><input type="hidden" name="type_id" value={typePage.id} />
+            <input type="hidden" name="photo" value={typePage.card_image_url || typePage.hero_image_url || ""} />
+            <p style="margin:0 0 6px;"><strong>Photo for {cityLabel} {typeLabel}</strong></p>
+            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Shows on this page's card on your home page, and when the page is shared. Without one, the card uses a photo from a current listing. It saves on its own, so save any writing below first.</p>
+            <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">
+              {typePage.card_image_url || typePage.hero_image_url
+                ? <img src={typePage.card_image_url || typePage.hero_image_url} alt="Current photo" style="width:210px;aspect-ratio:3/2;object-fit:cover;border-radius:8px;background:#ece8e0;" />
+                : <span class="hint" style="display:flex;align-items:center;justify-content:center;width:210px;aspect-ratio:3/2;border:1.5px dashed #d9d6cf;border-radius:8px;">No photo yet</span>}
+              <div>
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" data-file hidden />
+                <button type="button" class="btn" data-upload>Upload a photo</button>
+                <button type="button" class="btn ghost" data-find>Find one on Unsplash</button>
+                {(typePage.card_image_url || typePage.hero_image_url) && <button type="button" class="btn danger" data-remove>Remove</button>}
+                <p class="hint" data-status aria-live="polite" style="margin:10px 0 0;min-height:1.2em;"></p>
+                <a href={`/admin/hero-photos?site=${encodeURIComponent(site.id)}&key=${encodeURIComponent("type:" + String(typePage.slug).replace(new RegExp("^" + cityKey + "-"), ""))}`} style="color:#2f6f73;font-weight:600;font-size:.86rem;">Add more photos to the page's banner</a>
+              </div>
+            </div>
+            <div data-search hidden style="margin-top:16px;">
+              <div style="display:flex;gap:8px;"><input type="text" data-q aria-label="Search Unsplash" /><button type="button" class="btn ghost" data-go>Search</button></div>
+              <div data-grid style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px;"></div>
+            </div>
+          </form>
+        )}
+        {site && tab === "types" && typePage && (
+          <script is:inline>
+            (function () {
+              var f = document.getElementById("page-photo"); if (!f) return;
+              var $ = function (s) { return f.querySelector(s); }, st = $("[data-status]"), file = $("[data-file]");
+              function say(m, bad) { st.textContent = m; st.style.color = bad ? "#b42318" : ""; }
+              function use(url) { f.elements.photo.value = url; say("Saving\u2026"); f.submit(); }
+              $("[data-upload]").onclick = function () { file.click(); };
+              file.onchange = async function () {
+                var img = file.files[0]; if (!img) return;
+                say("Uploading\u2026"); $("[data-upload]").disabled = true;
+                try {
+                  // Netlify rejects big uploads, so shrink large photos here first
+                  if (img.size > 1.5 * 1024 * 1024) {
+                    try {
+                      var bm = await createImageBitmap(img, { imageOrientation: "from-image" }), k = Math.min(1, 2400 / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
+                      c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+                      var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(bm, 0, 0, c.width, c.height);
+                      var blob = await new Promise(function (res) { c.toBlob(res, "image/jpeg", 0.85); });
+                      if (blob && blob.size < img.size) img = new File([blob], "photo.jpg", { type: "image/jpeg" });
+                    } catch (e) {}
+                  }
+                  if (img.size > 4 * 1024 * 1024) throw new Error("That photo is too large. Try a JPG under 4 MB.");
+                  var fd = new FormData(); fd.append("siteId", f.dataset.site); fd.append("marketCity", f.dataset.city); fd.append("image", img);
+                  var r = await fetch("/api/admin/hero-image-upload", { method: "POST", body: fd }), d = await r.json().catch(function () { return {}; });
+                  if (!r.ok || !d.url) throw new Error(d.error || "Upload failed (" + r.status + ").");
+                  use(d.url);
+                } catch (e) { say(e.message, true); $("[data-upload]").disabled = false; file.value = ""; }
+              };
+              var rm = $("[data-remove]"); if (rm) rm.onclick = function () { if (confirm("Remove this photo? The card will use a listing photo instead.")) use(""); };
+              var q = $("[data-q]"), grid = $("[data-grid]"); q.value = f.dataset.query;
+              async function search() {
+                if (!q.value.trim()) return; say("Searching\u2026"); grid.textContent = "";
+                try {
+                  var r = await fetch("/api/admin/social-unsplash?o=landscape&q=" + encodeURIComponent(q.value.trim()) + "&page=1"), d = await r.json().catch(function () { return {}; });
+                  if (!r.ok) throw new Error(d.error || "Search failed.");
+                  (d.results || []).forEach(function (p) {
+                    var b = document.createElement("button"), i = document.createElement("img"); b.type = "button"; b.title = "Photo by " + p.name + " on Unsplash";
+                    b.style.cssText = "padding:0;border:0;border-radius:8px;overflow:hidden;cursor:pointer;aspect-ratio:3/2;background:#ece8e0"; i.src = p.thumb; i.alt = b.title; i.style.cssText = "display:block;width:100%;height:100%;object-fit:cover"; b.appendChild(i);
+                    b.onclick = function () { if (p.download) fetch("/api/admin/social-unsplash", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ download: p.download }) }).catch(function () {}); use(p.raw + "&w=1600&q=80&fit=max"); };
+                    grid.appendChild(b);
+                  });
+                  say((d.results || []).length ? "Click a photo to use it." : "No photos found. Try other words.");
+                } catch (e) { say(e.message, true); }
+              }
+              $("[data-find]").onclick = function () { $("[data-search]").hidden = false; search(); };
+              $("[data-go]").onclick = search;
+              q.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); search(); } };
+            })();
+          </script>
         )}
 
         {site && tab === "types" && (
