@@ -2837,7 +2837,36 @@ function syncRealtorCaBadge(card) {
   sheetRealtorCaBadge.hidden = !safeRealtorCaUrl;
   sheetRealtorCaLink.href = safeRealtorCaUrl || "#";
 }
+/* open-same-photo-v1: open on the photo the card was showing. Matched by photo, not number, because the card and the
+   sheet can hold different lists (the card drops duplicates, and the sheet's full set only arrives after it opens). */
+let wantedPhoto = null; // { card, url }
+function photoKey(url) {
+  const value = String(url || "");
+  const proxied = value.match(/[?&]url=([^&]+)/);
+  try { return decodeURIComponent(proxied ? proxied[1] : value).split("?")[0]; } catch { return value.split("?")[0]; }
+}
+function wantedPhotoIndex(card, urls) {
+  if (!wantedPhoto || wantedPhoto.card !== card) return -1;
+  const key = photoKey(wantedPhoto.url);
+  return urls.findIndex((url) => photoKey(url) === key);
+}
+
+/* The photo showing on this listing's open map popup or card right now, "" when it's still the first one. */
+function photoShownFor(card) {
+  const id = card.dataset.listingId || card.dataset.mls || "";
+  const pin = [...document.querySelectorAll(".leaflet-popup [data-map-listing-id]")].find(
+    (el) => id && el.getAttribute("data-map-listing-id") === id
+  );
+  for (const root of [pin?.closest(".leaflet-popup"), card]) {
+    const shown = root?.querySelector?.(".lp-wrap")?.__lpCurrent?.();
+    if (shown) return shown;
+  }
+  return "";
+}
+
 function openSheet(card, options = {}) {
+  const shownOnCard = photoShownFor(card);
+  wantedPhoto = shownOnCard ? { card, url: shownOnCard } : null;
   /* exact-photo-url-open-v4 */
   const sharedPhotoNumber = Number.parseInt(
     new URLSearchParams(window.location.search).get("photo") || "",
@@ -2931,6 +2960,9 @@ window.requestAnimationFrame(() => {
 fetchListingDetailIfNeeded(card).then((wasUpdated) => {
   if (!wasUpdated || activeCard !== card) return;
 
+  // If they already moved to another photo while the detail loaded, stay on that one.
+  if (wantedPhoto && wantedPhoto.card === card) wantedPhoto.url = activePhotoUrls[activePhotoIndex] || wantedPhoto.url;
+
   // Refresh the sheet now that the full listing detail is available.
   renderCard(card);
 
@@ -2984,6 +3016,10 @@ syncMobileMediaCounts();
         Math.min(sharedPhotoIndex, activePhotoUrls.length - 1)
       );
     }
+
+    const wantedIndex = wantedPhotoIndex(card, activePhotoUrls);
+    if (wantedIndex >= 0) activePhotoIndex = wantedIndex;
+    wantedPhoto = null;
 
     updatePhotoCounter();
 
@@ -3658,6 +3694,15 @@ activePhotoIndex = Number.isFinite(requestedPhotoIndex)
       Math.max(activePhotoUrls.length - 1, 0)
     )
   : 0;
+if (wantedPhoto && wantedPhoto.card === card) {
+  let at = wantedPhotoIndex(card, activePhotoUrls);
+  if (at < 0 && card.dataset.detailHydrated !== "true") {
+    // the full photo set isn't here yet: show the wanted photo now, and it gets its real number once the set arrives
+    activePhotoUrls.push(photoKey(wantedPhoto.url) + "?class=large");
+    at = activePhotoUrls.length - 1;
+  }
+  if (at >= 0) activePhotoIndex = at;
+}
 lastRegularPhotoIndex = activePhotoIndex;
           console.log("openAtPhotoIndex", card.dataset.openAtPhotoIndex, "->", activePhotoIndex);
 

@@ -77,6 +77,16 @@ const typeIs = (l: any, want: string) => {
 };
 const has = (list: any[], k: string) => list.some((l) => k in l);
 
+/** "17 townhomes", "18 lots", "6 listings": names the home type when every listing in the card is that type. collections-count-type-v1 */
+export function collectionCount(listings: any[]): string {
+  const NAMES: [string, string, string][] = [["house", "house", "houses"], ["townhouse", "townhome", "townhomes"], ["mobile", "mobile home", "mobile homes"], ["land", "lot", "lots"], ["condo", "condo", "condos"], ["apartment", "condo", "condos"]];
+  const nameOf = (l: any) => NAMES.find(([want]) => typeIs(l, want));
+  const first = listings.length ? nameOf(listings[0]) : undefined;
+  const same = first && listings.every((l) => nameOf(l)?.[2] === first[2]);
+  const [one, many] = same ? [first[1], first[2]] : ["listing", "listings"];
+  return listings.length.toLocaleString() + " " + (listings.length === 1 ? one : many);
+}
+
 /** The listings an intent page shows. */
 export function collectionMatches(p: any, inventory: any[]): any[] {
   let m = [...(inventory || [])];

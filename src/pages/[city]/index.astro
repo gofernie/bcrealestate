@@ -17,6 +17,7 @@ import IntentModalController from "../../components/IntentModalController.astro"
 import SlugSaveSearch from "../../components/SlugSaveSearch.astro";
 import SiteNav from "../../components/SiteNav.astro";
 import LocalNews from "../../components/LocalNews.astro";
+import { areaFacts, areaFactsKey, inBoundary } from "../../lib/areaCardFacts";
 import HomeWorthCta from "../../components/HomeWorthCta.astro"; // home-worth-v1
 import CollectionsPreview from "../../components/CollectionsPreview.astro"; // collections-preview-v1
 import "../../styles/intent-modal.css";
@@ -74,7 +75,7 @@ const __pf_cityValid: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabas
   .maybeSingle()).catch((error: any) => ({ data: null, error })) : null;
 const __pf_relatedInv: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
   .from("listing_rows")
-  .select("normalized_type, property_type, normalized_area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, image_url, description")
+  .select("normalized_type, property_type, normalized_area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, image_url, listed_at, mls_number, description")
   .in("normalized_city", listingCityKeys)
   .eq("status", "A")).catch((error: any) => ({ data: null, error })) : null;
 const __pf_mapBounds: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
@@ -1624,6 +1625,25 @@ if (isGreaterVictoriaMarket) {
     name: district.name, count: district.count, href: `/${district.slug}/`,
   })).sort((a: any, b: any) => b.count - a.count || a.name.localeCompare(b.name));
 }
+
+/* area-facts-v1: photo, prices and home types for the Explore by area cards (reuses rows this page already loads) */
+const homeAreaFacts: Record<string, any> = {};
+try {
+  const onlyMobile = Astro.url.hostname.replace(/^www\./, "") === "nanaimomobiles.com" || Astro.url.searchParams.get("siteDomain") === "nanaimomobiles.com";
+  const factRows: any[] = (isGreaterVictoriaMarket ? greaterVictoriaData.listings : (await __pf_relatedInv)?.data || [])
+    .filter((r: any) => !onlyMobile || String(r?.normalized_type || "").toLowerCase() === "mobile");
+  const shapes: any[] = isGreaterVictoriaMarket ? [] : (await __pf_mapBounds)?.data || [];
+  homepageAreaCards.slice(0, 10).forEach((card: any) => {
+    const key = areaFactsKey(card.name);
+    const inArea = isGreaterVictoriaMarket
+      ? factRows.filter((r: any) => r.__gvDistrict === String(card.href || "").replace(/\//g, ""))
+      : (() => {
+          const shape = shapes.find((b: any) => areaFactsKey(b.area_slug || b.area_name) === key);
+          return shape ? factRows.filter((r: any) => inBoundary(shape.polygon_geojson, Number(r.lat ?? NaN), Number(r.lng ?? NaN))) : [];
+        })();
+    if (inArea.length) homeAreaFacts[key] = areaFacts(inArea);
+  });
+} catch (e) { console.error("area facts", e); }
 
 const newMatchIds = Array.from(
   new Set(
@@ -4302,7 +4322,7 @@ data-liked-tags="[]"
   .hs-save-card__btn:hover { background: #eef2f2; }
 </style>
 <script is:inline defer src="/js/inline/grid-save-cards-4c2298243f.js"></script>
-<script is:inline defer src="/js/inline/listing-photos-a7c2e91d04.js"></script>
+<script is:inline defer src="/js/inline/listing-photos-c96bd9d06a.js"></script>
 <div class="homepage-save-nudge-slot" style="margin-top: 32px;" data-save-search-prompt hidden={!hasActiveSearch}>
   <div class="homepage-save-nudge">
     <div class="homepage-save-nudge__copy">
@@ -5309,21 +5329,32 @@ data-liked-tags="[]"
 {/* explore-below-news-v1: "More ways to explore" moved under the news */}
 {/* more-ways-to-explore removed: the homepage collections section replaces it */}
 <style is:inline>
-  /* explore-bars-v2: ranked list, slim bar under each name */
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-grid { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 0 36px !important; border: 0 !important; background: none !important; counter-reset: hn; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card { position: relative !important; display: grid !important; grid-template-columns: 26px 1fr auto !important; align-items: baseline !important; column-gap: 6px; min-height: 0 !important; padding: 14px 2px 16px !important; border: 0 !important; border-bottom: 1px solid #ececec !important; background: none !important; counter-increment: hn; text-decoration: none !important; transition: background .15s; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all)::before { content: counter(hn, decimal-leading-zero); grid-column: 1; font: 600 .72rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #9aa1a6; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card:hover { background: #fafafa !important; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card strong { grid-column: 2; font-size: 1rem !important; color: #111 !important; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card span { grid-column: 3; grid-row: 1; font: 600 .86rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; color: #111 !important; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card .hn-bar { position: absolute; left: 34px; right: auto; bottom: 7px; height: 3px; top: auto !important; width: calc((100% - 40px) * var(--w-n, 0)); background: var(--accent, #2f6f73) !important; opacity: .55; border-radius: 2px; transition: width .7s ease, opacity .2s; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card:hover .hn-bar { opacity: 1; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card b { display: none !important; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card--all { order: 99; grid-row: auto !important; grid-column: 1 / -1 !important; grid-template-columns: 1fr !important; border-bottom: 0 !important; padding: 18px 2px 4px !important; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card--all strong { grid-column: 1 !important; color: var(--accent, #2f6f73) !important; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card--all strong::after { content: " \2192"; }
-  html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-card--all span { display: none !important; }
-  @media (max-width: 640px) { html body .locus-home-explore #explore-panel-areas .locus-home-neighbourhood-grid { grid-template-columns: 1fr !important; } }
+  /* explore-cards-v3: photo, prices, home types and a little street of houses (one per listing) for each area */
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; grid-template-rows: none !important; grid-auto-rows: auto !important; gap: 0 36px !important; border: 0 !important; background: none !important; overflow: visible !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) { position: relative !important; display: grid !important; grid-column: auto !important; grid-template-columns: 200px minmax(0, 1fr) auto !important; grid-template-rows: auto auto auto 1fr !important; align-items: start !important; gap: 0 16px !important; height: auto !important; min-height: 0 !important; padding: 16px 2px !important; border: 0 !important; border-bottom: 1px solid #e6e6e6 !important; background: none !important; text-decoration: none !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-pic { grid-column: 1; grid-row: 1 / -1; display: block; width: 200px; height: 140px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--accent, #2f6f73) 14%, #fff); }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-pic img { /* taller than the frame: white strips baked into some MLS photos get cropped off */ display: block !important; width: 100% !important; height: 128% !important; margin: 0 !important; position: relative; top: -14%; max-width: none !important; object-fit: cover !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) strong { grid-column: 2; grid-row: 1; white-space: normal !important; overflow: visible !important; font-size: 1.12rem !important; line-height: 1.25 !important; color: #111 !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all):hover strong { color: var(--accent, #2f6f73) !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) span { grid-column: 3; grid-row: 1; font: 600 .86rem/1.6 var(--dsans, system-ui, sans-serif) !important; color: #4b5257 !important; white-space: nowrap; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 1px 14px; font-style: normal; font-size: .9rem; line-height: 1.45; margin-top: 4px; color: #5b6268; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix i { font-style: normal; white-space: nowrap; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix u { text-decoration: none; font-weight: 700; color: #111; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-new { font-style: normal; font-weight: 700; color: var(--accent, #2f6f73); white-space: nowrap; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-houses { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px; margin-top: 9px; min-height: 17px; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-houses svg { display: block; flex: none; width: 15px; height: 17px; overflow: visible; transition: transform .2s ease; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all):hover .hn-houses svg:nth-child(odd) { transform: translateY(-2px); }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card b { display: none !important; }
+  html body .locus-home-explore #explore-panel-areas .hn-key { margin: 10px 2px 0 !important; font-size: .8rem !important; color: #6b7177 !important; }
+  html body .locus-home-explore #explore-panel-areas .hn-hide + .hn-key { display: none !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all { order: 99 !important; display: block !important; grid-row: auto !important; grid-column: 1 / -1 !important; height: auto !important; min-height: 0 !important; border: 0 !important; background: none !important; padding: 18px 2px 4px !important; text-decoration: none !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all strong { font-size: 1rem !important; color: var(--accent, #2f6f73) !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all strong::after { content: " \2192"; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all span { display: none !important; }
+  @media (max-width: 900px) { html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid { grid-template-columns: minmax(0, 1fr) !important; } }
+  @media (min-width: 901px) and (max-width: 1240px) { html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) { grid-template-columns: 148px minmax(0, 1fr) auto !important; } html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-pic { width: 148px; height: 104px; } }
+  @media (max-width: 480px) { html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) { grid-template-columns: 96px minmax(0, 1fr) auto !important; column-gap: 12px !important; } html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-pic { width: 96px; height: 96px; } html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix i { white-space: normal; } }
+  @media (prefers-reduced-motion: reduce) { html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-houses svg { transition: none; transform: none !important; } }
 </style>
 <style is:inline>
   /* top-sections-data-v1: agent card, popular searches and home-worth card in the same quiet data style as the market section */
@@ -5364,16 +5395,59 @@ data-liked-tags="[]"
 </style>
 <script is:inline defer src="/js/inline/explore-map-2187e77128.js"></script>
 <script is:inline>
-/* explore-bars-v1: the neighbourhood cards get re-rendered by script, so (re)apply the bars to whatever is there */
+/* explore-houses-v1: the neighbourhood cards get re-rendered by script, so (re)draw the houses on whatever is there */
 (function () {
+  var WALLS = ["#b5533c", "#2e4257", "#d9a441", "#6f8f7a", "#8a6a55", "#5d86a0"];
+  var SHAPES = [
+    // gable, tall narrow, chalet (wide roof), flat-roofed modern
+    ['M2 8h11v9H2z', 'M0 8.5 7.5 1 15 8.5z'],
+    ['M3 6h9v11H3z', 'M1.5 6.5 7.5 0l6 6.5z'],
+    ['M2.5 10h10v7h-10z', 'M0 11.5 7.5 3 15 11.5z'],
+    ['M1.5 6h12v11h-12z', 'M.5 4h14v2.5H.5z']
+  ];
+  function money(v) { return v >= 999500 ? "$" + (v / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M" : "$" + Math.round(v / 1e3) + "K"; }
+  function make(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+  function dress(a, facts) {
+    var key = ((a.querySelector("strong") || {}).textContent || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^pq-/, "");
+    var f = facts[key] || {};
+    var pic = make("i", "hn-pic");
+    if (f.img) { var im = make("img"); im.alt = ""; im.loading = "lazy"; im.decoding = "async"; im.width = 200; im.height = 180; if (f.img2 && f.img2 !== f.img) im.srcset = f.img + " 1x, " + f.img2 + " 2x"; im.onerror = function () { im.remove(); }; im.src = f.img; pic.appendChild(im); }
+    a.insertBefore(pic, a.firstChild);
+    var mix = f.mix || [];
+    if (mix.length || f.fresh) {
+      var m = make("em", "hn-mix");
+      mix.forEach(function (x) {
+        var one = make("i", "");
+        one.append(x.n + " " + (x.n === 1 ? x.one : x.many));
+        if (x.from) one.append(x.n === 1 ? " at " : " from ", make("u", "", money(x.from)));
+        m.appendChild(one);
+      });
+      if (f.fresh) m.appendChild(make("i", "hn-new", f.fresh + " new this week"));
+      a.appendChild(m);
+    }
+  }
+  function house(i) {
+    var s = SHAPES[(i * 3 + (i >> 2)) % 4], w = WALLS[(i * 5 + (i >> 1)) % 6];
+    return '<svg viewBox="0 0 15 17" focusable="false"><path d="' + s[0] + '" fill="' + w + '"/><path d="' + s[1] + '" fill="#2b2f33"/><path d="M4.2 11.5h2.3v2.3H4.2z" fill="#ffe9b0"/><path d="M8.4 12h2.4v5H8.4z" fill="#fff" fill-opacity=".85"/></svg>';
+  }
   function paint(g) {
     var cards = [].slice.call(g.querySelectorAll(".locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all)"));
     var n = function (a) { var m = (a.textContent || "").match(/(\d[\d,]*)\s+listing/i); return m ? Number(m[1].replace(/,/g, "")) : 0; };
     var max = Math.max.apply(null, cards.map(n).concat([1]));
+    // one house per listing up to 30; bigger markets use one house per 2, 5, 10... listings and say so underneath
+    var unit = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].filter(function (u) { return max / u <= 30; })[0] || 1000;
+    var key = g.nextElementSibling && g.nextElementSibling.className === "hn-key" ? g.nextElementSibling : null;
+    if (unit > 1) {
+      if (!key) { key = document.createElement("p"); key.className = "hn-key"; g.after(key); }
+      key.textContent = "Each house is about " + unit + " listings.";
+    } else if (key) key.remove();
     var pages = []; try { pages = JSON.parse(g.getAttribute("data-area-pages") || "[]"); } catch (e) {}
+    var facts = {}; try { facts = JSON.parse(g.getAttribute("data-area-facts") || "{}"); } catch (e) {}
     cards.forEach(function (a) {
-      var b = a.querySelector(".hn-bar"); if (!b) { b = document.createElement("i"); b.className = "hn-bar"; b.setAttribute("aria-hidden", "true"); a.appendChild(b); }
-      a.style.setProperty("--w-n", String(Math.max(0.04, n(a) / max)));
+      if (!a.querySelector(".hn-pic")) dress(a, facts);
+      var b = a.querySelector(".hn-houses"); if (!b) { b = document.createElement("i"); b.className = "hn-houses"; b.setAttribute("aria-hidden", "true"); a.appendChild(b); }
+      var c = n(a), k = c ? Math.max(1, Math.round(c / unit)) : 0;
+      if (b.getAttribute("data-k") !== String(k)) { b.setAttribute("data-k", String(k)); var h = ""; for (var x = 0; x < k; x++) h += house(x + cards.indexOf(a) * 2); b.innerHTML = h; }
       // area-links-v1: only link to an area page that exists; otherwise open the homepage search filtered to that area
       var parts = (a.getAttribute("href") || "").split("?")[0].split("/").filter(Boolean);
       if (parts.length === 2 && pages.indexOf(parts[1]) < 0) {
@@ -5446,6 +5520,7 @@ data-liked-tags="[]"
       <div
         class="locus-home-neighbourhood-grid"
         data-home-neighbourhood-grid
+        data-area-facts={JSON.stringify(homeAreaFacts)}
         data-area-pages={JSON.stringify((homeMapAreaBoundaries || []).map((b: any) => String(b.slug || "").replace(/\s+/g, "-")))}
       >
         {homepageAreaCards.slice(0, 10).map((card) => (

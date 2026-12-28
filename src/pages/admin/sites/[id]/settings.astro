@@ -1517,7 +1517,7 @@ const siteId = String(Astro.params.id || "");
               <div style="margin:10px 0 14px;">
                 <input id="homepageHeroUploadInput" type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden />
                 <button type="button" class="btn btn--ghost" id="uploadHomepageHero">Upload image</button>
-                <span class="hint">Choose a photo from your computer.</span>
+                <span class="hint" id="heroUploadStatus" aria-live="polite">Choose a photo from your computer.</span>
               </div>              <!-- hero-from-listing-v1 -->
               <div data-hero-listing style="margin:0 0 14px;">
                 <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -2701,6 +2701,44 @@ loadPage();
         : "";
     };
 
+    // hero-toast-v1: a pop-up that can't be missed, plus a jump to the new photo
+    let toastTimer = 0;
+    const heroToast = (message, { kind = "ok", save = false, stay = false } = {}) => {
+      let el = document.getElementById("heroToast");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "heroToast";
+        el.setAttribute("role", "status");
+        document.body.appendChild(el);
+      }
+      clearTimeout(toastTimer);
+      const bg = kind === "error" ? "#a52a2a" : kind === "busy" ? "#1f1b16" : "#1f6b3a";
+      el.style.cssText = `position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:99999;display:flex;align-items:center;gap:14px;max-width:calc(100vw - 32px);box-sizing:border-box;padding:14px 18px;border-radius:12px;background:${bg};color:#fff;font-size:1rem;font-weight:700;box-shadow:0 12px 36px rgba(0,0,0,.3);`;
+      el.replaceChildren();
+      const text = document.createElement("span");
+      text.textContent = message;
+      el.appendChild(text);
+      const addToastButton = (label, css, onClick) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.style.cssText = `border:0;border-radius:8px;font:inherit;font-size:.9rem;cursor:pointer;white-space:nowrap;${css}`;
+        button.addEventListener("click", onClick);
+        el.appendChild(button);
+        return button;
+      };
+      if (save) addToastButton("Save now", "padding:8px 14px;background:#fff;color:#1f1b16;", () => saveButton.click());
+      if (kind !== "busy") addToastButton("\u2715", "padding:4px 8px;background:transparent;color:#fff;", () => { el.style.display = "none"; }).setAttribute("aria-label", "Dismiss");
+      if (!stay && kind !== "busy") toastTimer = setTimeout(() => { el.style.display = "none"; }, 5000);
+    };
+    const showNewPhoto = () => {
+      const card = grid.lastElementChild;
+      if (!card) return;
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      card.style.outline = "4px solid #1f6b3a";
+      setTimeout(() => { card.style.outline = ""; }, 4000);
+    };
+
     const renderImages = () => {
       const images = libraryFor(selectedCity());
 
@@ -2846,8 +2884,10 @@ loadPage();
 
         if (selectedCity() === city) renderImages();
         setStatus("Imported. Click Save hero images to publish.");
+        heroToast("Photo added. Save to put it on the site.", { save: true, stay: true });
       } catch (error) {
         setStatus(error?.message || "Could not import image.", true);
+        heroToast(error?.message || "Could not import image.", { kind: "error", stay: true });
       } finally {
         addButton.disabled = false;
       }
@@ -2924,6 +2964,14 @@ loadPage();
 
     const uploadButton = document.getElementById("uploadHomepageHero");
     const uploadInput = document.getElementById("homepageHeroUploadInput");
+    // hero-upload-status-v1: show upload messages beside the button too, not only under the photo grid
+    const uploadStatus = document.getElementById("heroUploadStatus");
+    const setUploadStatus = (message, isError = false) => {
+      setStatus(message, isError);
+      if (!uploadStatus) return;
+      uploadStatus.textContent = message;
+      uploadStatus.style.color = isError ? "#a52a2a" : "";
+    };
 
     uploadButton?.addEventListener("click", () => uploadInput?.click());
 
@@ -2932,13 +2980,15 @@ loadPage();
       const city = selectedCity();
       if (!file) return;
       if (!city) {
-        setStatus("Choose a market first.", true);
+        setUploadStatus("Choose a market first.", true);
+        heroToast("Choose a market first.", { kind: "error" });
         uploadInput.value = "";
         return;
       }
 
       uploadButton.disabled = true;
-      setStatus("Uploading image...");
+      setUploadStatus("Uploading image...");
+      heroToast("Uploading photo\u2026", { kind: "busy" });
 
       try {
         // hero-upload-shrink-v1: Netlify rejects large request bodies, so shrink big photos in the browser first
@@ -2985,9 +3035,12 @@ loadPage();
         heroLibraryByCity[city] = [...libraryFor(city).filter((u) => u !== result.url), result.url];
         heroImagesByCity[city] = [result.url];
         renderImages();
-        setStatus("Uploaded. Click Save hero images to publish.");
+        setUploadStatus("Uploaded. Click Save hero images to publish.");
+        heroToast("Photo uploaded. Save to put it on the site.", { save: true, stay: true });
+        if (selectedCity() === city) showNewPhoto();
       } catch (error) {
-        setStatus(error?.message || "Upload failed.", true);
+        setUploadStatus(error?.message || "Upload failed.", true);
+        heroToast(error?.message || "Upload failed.", { kind: "error", stay: true });
       } finally {
         uploadButton.disabled = false;
         uploadInput.value = "";
@@ -3004,6 +3057,7 @@ loadPage();
 
       saveButton.disabled = true;
       setStatus("Saving...");
+      heroToast("Saving\u2026", { kind: "busy" });
 
       try {
         const response = await fetch(
@@ -3043,11 +3097,13 @@ loadPage();
         } catch {}
         renderImages();
         setStatus(`Saved for ${titleCase(city)} ✓`);
+        heroToast(`Hero photo saved for ${titleCase(city)} \u2713`);
       } catch (error) {
         setStatus(
           error?.message || "Could not save hero images.",
           true
         );
+        heroToast(error?.message || "Could not save hero images.", { kind: "error", stay: true });
       } finally {
         saveButton.disabled = false;
       }
