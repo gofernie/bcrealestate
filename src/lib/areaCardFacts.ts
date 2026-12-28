@@ -1,5 +1,6 @@
 // area-facts-v1: photo, "N houses from $X" for the main home types, and new-listing count for each "Explore by area" card on the city home page.
 import { collectionPhotoUrl, collectionSized } from "./collections";
+import { looksLikeLand, notReallyMobile } from "./listingKind";
 
 export type AreaFacts = { img?: string; img2?: string; mix: { n: number; one: string; many: string; from: number; img?: string; img2?: string }[]; fresh: number };
 
@@ -29,7 +30,7 @@ const kind = (row: any): [string, string] => {
   // a share is a small price; a full-price home that only mentions one in its remarks keeps its own type
   if (Number(row?.price || 0) < 500000 && FRACTION.test(String(row?.description || ""))) return ["shared-ownership unit", "shared-ownership units"];
   const t = String(row?.normalized_type || row?.property_type || "").toLowerCase();
-  if (/mobile|manufactured/.test(t)) return ["mobile home", "mobile homes"];
+  if (/mobile|manufactured/.test(t)) return notReallyMobile(row?.mls_number, row?.address) ? ["other", "other"] : ["mobile home", "mobile homes"]; // still in the area total
   if (/town/.test(t)) return ["townhome", "townhomes"];
   if (/condo|apart|strata/.test(t)) return ["condo", "condos"];
   if (/land|lot|acre/.test(t)) return ["lot", "lots"];
@@ -63,12 +64,14 @@ export function countable(all: any[]): any[] {
 export function areaFacts(all: any[], { max = 4, w = 200, h = 180, typePhotos = false } = {}): AreaFacts {
   const rows = countable(all);
 
+  // counted the way the search counts them: a "house" that is really a lot is only a lot; any other type that reads as a lot is found under both
   const groups = new Map<string, { names: [string, string]; rows: any[] }>();
+  const put = (names: [string, string], r: any) => { const g = groups.get(names[0]) || { names, rows: [] }; g.rows.push(r); groups.set(names[0], g); };
   for (const r of rows) {
     const names = kind(r);
-    const g = groups.get(names[0]) || { names, rows: [] };
-    g.rows.push(r);
-    groups.set(names[0], g);
+    const lot = names[0] !== "lot" && !/^shared/.test(names[0]) && looksLikeLand(r?.normalized_type, r?.property_type, r?.address, r?.description);
+    if (!(lot && names[0] === "house")) put(names, r);
+    if (lot) put(["lot", "lots"], r);
   }
   const median = (g: any[]) => { const p = g.map((r) => Number(r.price)).filter((x) => x > 0).sort((a, b) => a - b); return p[Math.floor(p.length / 2)] || 0; };
   const byCount = [...groups.values()].filter((g) => g.names[0] !== "other").sort((a, b) => b.rows.length - a.rows.length);

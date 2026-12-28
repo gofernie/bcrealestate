@@ -1,3 +1,4 @@
+import { notReallyMobile } from "../../lib/listingKind";
 import { loadGreaterVictoriaData, regionDistricts, regionSlug } from "../../lib/greaterVictoria";
 import type { APIRoute } from "astro";
 import { greaterVictoriaHomepageBoundaries } from "../../lib/greaterVictoriaHomepage";
@@ -485,25 +486,7 @@ export const GET: APIRoute = async ({ request }) => {
 
       if (!matches) return false;
 
-      if (
-        type === "mobile" &&
-        (
-          listing.mls === "1050567" ||
-          /^69\s+lake\s+place\b/i.test(String(listing.address || ""))
-        )
-      ) {
-        return false;
-      }
-
-      if (
-        type === "mobile" &&
-        (
-          listing.mls === "1050567" ||
-          /^69\s+lake\s+place\b/i.test(String(listing.address || ""))
-        )
-      ) {
-        return false;
-      }
+      if (type === "mobile" && notReallyMobile(listing.mls, listing.address)) return false;
     }
     if (age55 || otherPark || petsAllowed) {
       const park = getMobileHomePark(listing.address);
