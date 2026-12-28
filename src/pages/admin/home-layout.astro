@@ -1,0 +1,236 @@
+---
+// home-order-v1: drag the home page sections into order, or switch them off. Saved to sites.home_order; the page reads it in components/HomeSections.astro.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { purgeCityCache } from "../../lib/cachePurge";
+import { HOME_SECTIONS, HOME_LOCKED, homeOrder, homeHidden } from "../../lib/homeLayout";
+export const prerender = false;
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+const allowed = await allowedSiteIds(supabase, me);
+let msg = String(Astro.url.searchParams.get("msg") || "");
+let siteId = String(Astro.url.searchParams.get("site") || Astro.url.searchParams.get("site_id") || "");
+
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  siteId = String(fd.get("site") || "");
+  if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/home-layout?msg=" + encodeURIComponent("You can only edit your own site"));
+  const { data: s } = await supabase.from("sites").select("*").eq("id", siteId).maybeSingle();
+  if (!s) msg = "Pick a site first.";
+  else if (!("home_order" in s)) msg = "Not saved. Do the one-time setup below first.";
+  else {
+    const sent = String(fd.get("order") || "").split(",").map((x) => x.trim());
+    const order = [...homeOrder(sent), ...homeHidden(sent).map((k) => "-" + k)];
+    const standard = order.join() === homeOrder(null).join();
+    const { error } = await supabase.from("sites").update({ home_order: standard ? null : order }).eq("id", s.id);
+    msg = error ? "Save failed: " + error.message : "Saved. Your home page updates in about a minute.";
+    if (!error) await purgeCityCache(supabase, String(s.city || ""), s.id);
+  }
+  return Astro.redirect(`/admin/home-layout?site=${encodeURIComponent(siteId)}&msg=${encodeURIComponent(msg)}`, 303);
+}
+
+let sq = supabase.from("sites").select("*").order("site_name");
+if (allowed) sq = sq.in("id", allowed);
+const { data: sites } = await sq;
+if (!siteId && (sites || []).length === 1) siteId = sites![0].id;
+const site: any = (sites || []).find((s: any) => s.id === siteId) || null;
+const needsSetup = !!site && !("home_order" in site);
+const order = homeOrder(site?.home_order);
+const hidden = homeHidden(site?.home_order);
+const cityKey = String(site?.city || "").toLowerCase().replace(/\s+/g, "-");
+const domain = String(site?.domain || "").replace(/^www\./, "");
+const live = domain ? `https://${domain}/${domain === "bc.realestate" ? cityKey : ""}` : "";
+const id = encodeURIComponent(siteId);
+const EDIT: Record<string, [string, string]> = {
+  collections: ["Choose the cards", `/admin/collections-strip?site=${id}&page=homepage`],
+  agent: ["Edit your bio", `/admin/sites/${siteId}/settings#bio`],
+  areas: ["Write your lines", `/admin/area-lines?site=${id}`],
+  guides: ["Your guides", `/admin/guides?site=${id}`],
+};
+const byKey = new Map(HOME_SECTIONS.map((s) => [s.key, s]));
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Home page layout · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style is:inline>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 860px; margin: 0 auto; padding: 28px 24px 40px; }
+      h1 { margin: 0 0 4px; }
+      .sub { color: #5b6660; margin: 0 0 20px; max-width: 640px; line-height: 1.55; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; margin: 0 0 18px; } .msg code { display: block; margin-top: 6px; font-size: .86rem; }
+      .hl-card { background: #fff; border: 1px solid #e6e3dc; border-radius: 12px; padding: 18px 20px; margin: 0 0 18px; }
+      label { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 6px; }
+      select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #d9d6cf; border-radius: 8px; background: #fff; }
+      .btn { border: 0; border-radius: 8px; padding: 10px 18px; font: 600 .92rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; } .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; } .btn:disabled { opacity: .5; cursor: default; }
+
+      /* the picture of the page */
+      .page-pic { border: 1.5px solid #1f2a26; border-radius: 12px; background: #fff; overflow: hidden; }
+      .pp-nav { display: flex; align-items: center; gap: 8px; padding: 11px 16px; border-bottom: 1px solid #e6e3dc; } .pp-nav i { width: 26px; height: 6px; border-radius: 3px; background: #d9d6cf; } .pp-nav i:first-child { width: 74px; margin-right: auto; background: #a9b0ab; }
+      .pp-fixed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 18px; background: #dfe3df; color: #5b6660; font-size: .84rem; } .pp-fixed span { width: 58%; height: 20px; border-radius: 4px; background: #fff; }
+      .pp-foot { padding: 14px 16px; background: #2b3330; color: #b9c1bc; font-size: .84rem; text-align: center; }
+      .hl-list { list-style: none; margin: 0; padding: 12px; display: grid; gap: 10px; background: #f0eee8; }
+      .hl { display: grid; grid-template-columns: 22px 150px minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 12px 14px; border: 1.5px solid #d9d6cf; border-radius: 8px; background: #fff; cursor: grab; }
+      .hl:hover { border-color: #2f6f73; } .hl:hover .hl-draw { background: #dcece9; } .hl:hover .hl-draw :is(rect, circle) { fill: #7fb0ac; } .hl:hover .hl-draw path { stroke: #2f6f73; }
+      .hl.is-up { border-color: #2f6f73; box-shadow: 0 12px 28px rgba(20, 32, 28, .22); position: relative; z-index: 2; }
+      body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none !important; }
+      .hl-grip { color: #a9b0ab; font-size: 1.25rem; line-height: 1; text-align: center; padding: 12px 0; touch-action: none; user-select: none; } .hl:hover .hl-grip { color: #2f6f73; }
+      .hl-draw { display: block; width: 150px; height: 78px; border-radius: 6px; background: #f0eee8; transition: background .15s; } .hl-draw :is(rect, circle) { fill: #c3c9c4; transition: fill .15s; } .hl-draw .lt { fill: #fff !important; } .hl-draw path { fill: none; stroke: #8a918c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+      .hl b { display: block; font-size: 1.02rem; } .hl small { display: block; margin-top: 2px; color: #5b6660; font-size: .86rem; line-height: 1.4; } .hl a { display: inline-block; margin-top: 5px; color: #2f6f73; font-weight: 600; font-size: .86rem; }
+      .hl-move { display: grid; gap: 6px; } .hl-move button { width: 38px; height: 34px; border: 1px solid #d9d6cf; border-radius: 6px; background: #fff; font: 600 1rem/1 "DM Sans", sans-serif; cursor: pointer; } .hl-move button:hover { border-color: #2f6f73; color: #2f6f73; } .hl-move button:disabled { opacity: .3; cursor: default; }
+      .hl-on { display: grid; justify-items: center; gap: 5px; width: 66px; padding: 6px 0; border: 0; background: none; color: #5b6660; font: 600 .78rem "DM Sans", sans-serif; text-align: center; cursor: pointer; } .hl-on i { position: relative; width: 42px; height: 24px; border-radius: 12px; background: #a9b0ab; transition: background .15s; } .hl-on i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+      .hl-on[aria-checked="true"] i { background: #2f6f73; } .hl-on[aria-checked="true"] i::after { transform: translateX(18px); } .hl-on::after { content: "Hidden"; } .hl-on[aria-checked="true"]::after { content: "Showing"; } .hl-on.is-locked { cursor: default; } .hl-on.is-locked::after { content: "Always on"; } .hl-on.is-locked i { opacity: .45; }
+      .hl-off { margin-top: 18px; border: 1.5px dashed #b9beb9; border-radius: 12px; padding: 14px 12px 12px; } .hl-off h2 { margin: 0 4px 10px; font-size: 1.02rem; } .hl-off p { margin: -6px 4px 0; color: #5b6660; font-size: .88rem; } .hl-off .hl-list { padding: 0; background: none; min-height: 10px; }
+      .hl-off .hl { background: #faf9f6; } .hl-off .hl-draw { opacity: .5; } .hl-off .hl-text b { color: #5b6660; } .hl-off .hl-move { visibility: hidden; } body.is-dragging .hl-off { border-color: #2f6f73; } body.is-dragging .hl-off .hl-list { min-height: 60px; }
+      .hl :is(a, button):focus-visible, .btn:focus-visible { outline: 2.5px solid #2f6f73; outline-offset: 2px; }
+      .hl-save { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 0; background: #f5f4f0; border-top: 1px solid #e0ddd6; margin-top: 18px; } .hl-save span { color: #9a5b00; font-weight: 600; font-size: .9rem; } .hl-save a { margin-left: auto; color: #2f6f73; font-weight: 600; font-size: .9rem; }
+      .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+      @media (max-width: 640px) { .hl { grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 12px; } .hl-draw { grid-column: 2; width: 110px; height: 57px; } .hl-text { grid-column: 2 / -1; grid-row: 2; } .hl-on { grid-column: 3; grid-row: 1; } .hl-move { grid-column: 4; grid-row: 1; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="pages" siteId={siteId} />
+      <main class="main">
+        <h1>Home page layout</h1>
+        <p class="sub">This is your home page, top to bottom. Drag the sections into the order you want, or use the arrows. Switch off any you don't want. The photo and search box stay at the top.</p>
+        {msg && <div class="msg">{msg}</div>}
+        {needsSetup && <div class="msg">One-time setup: run this in the Supabase SQL editor, then reload this page.<code>alter table public.sites add column if not exists home_order jsonb;</code></div>}
+        {(sites || []).length > 1 && (
+          <form method="GET" class="hl-card">
+            <label for="hl-site">Site</label>
+            <select id="hl-site" name="site" onchange="this.form.submit()">
+              <option value="">Choose a site…</option>
+              {(sites || []).map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain}) · {s.city}</option>)}
+            </select>
+          </form>
+        )}
+        {site && (
+          <form method="POST" id="hl-form" data-standard={homeOrder(null).join(",")}>
+            <input type="hidden" name="site" value={site.id} />
+            <input type="hidden" name="order" value={[...order, ...hidden.map((k) => "-" + k)].join(",")} />
+            <div class="page-pic">
+              <div class="pp-nav" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="pp-fixed"><span aria-hidden="true"></span>Photo and search · always first</div>
+              <ol class="hl-list" data-shown>
+                {[...order, ...hidden].map((k) => {
+                  const s = byKey.get(k)!;
+                  return (
+                    <li class="hl" data-key={k} data-off={hidden.includes(k) ? "" : undefined} data-locked={HOME_LOCKED.includes(k) ? "" : undefined}>
+                      <span class="hl-grip" aria-hidden="true" title="Drag to move">⠿</span>
+                      <svg class="hl-draw" viewBox="0 0 150 78" aria-hidden="true">
+                        {k === "collections" && <g>{[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <rect x={12 + (i % 4) * 32.5} y={14 + Math.floor(i / 4) * 27} width="28.5" height="23" rx="2.5" />)}</g>}
+                        {k === "listings" && <g><rect class="lt" x="12" y="11" width="126" height="11" rx="2.5" />{[0, 1, 2].map((i) => <g><rect class="lt" x={12 + i * 43.5} y="28" width="39" height="39" rx="2.5" /><rect x={12 + i * 43.5} y="28" width="39" height="23" rx="2.5" /><rect x={15 + i * 43.5} y="56" width="22" height="4" rx="2" /></g>)}</g>}
+                        {k === "agent" && <g><circle cx="35" cy="39" r="18" /><rect x="64" y="24" width="50" height="6" rx="3" /><rect x="64" y="35" width="70" height="4" rx="2" /><rect x="64" y="42" width="60" height="4" rx="2" /><rect class="lt" x="64" y="51" width="30" height="10" rx="2.5" /></g>}
+                        {k === "homeworth" && <g><path d="M22 43 L37 30 L52 43 M27 40 V54 H47 V40" /><rect class="lt" x="64" y="33" width="74" height="17" rx="3" /><rect x="111" y="36" width="24" height="11" rx="2" /></g>}
+                        {k === "market" && <g><rect class="lt" x="12" y="12" width="126" height="54" rx="3" /><path d="M21 54 L42 44 L60 48 L82 32 L102 36 L129 21" /></g>}
+                        {k === "news" && <g>{[0, 1, 2].map((i) => <g><rect class="lt" x={12 + i * 43.5} y="12" width="39" height="54" rx="2" /><rect x={16 + i * 43.5} y="17" width="31" height="5" rx="1" /><rect x={16 + i * 43.5} y="27" width="31" height="17" rx="1" /><rect x={16 + i * 43.5} y="49" width="31" height="3" rx="1.5" /><rect x={16 + i * 43.5} y="56" width="22" height="3" rx="1.5" /></g>)}</g>}
+                        {k === "areas" && <g>{[0, 1, 2, 3].map((i) => <g><rect x={12 + (i % 2) * 65} y={13 + Math.floor(i / 2) * 28} width="26" height="23" rx="2.5" /><rect x={42 + (i % 2) * 65} y={16 + Math.floor(i / 2) * 28} width="22" height="4.5" rx="2" /><rect x={42 + (i % 2) * 65} y={24 + Math.floor(i / 2) * 28} width="30" height="3" rx="1.5" /><rect x={42 + (i % 2) * 65} y={30 + Math.floor(i / 2) * 28} width="25" height="3" rx="1.5" /></g>)}</g>}
+                        {k === "guides" && <g>{[0, 1, 2].map((i) => <g><rect class="lt" x={12 + i * 43.5} y="16" width="39" height="46" rx="3" /><rect x={16 + i * 43.5} y="22" width="28" height="5" rx="2" />{[33, 39, 45, 51].map((y) => <rect x={16 + i * 43.5} y={y} width={y === 51 ? 18 : 31} height="2.5" rx="1" />)}</g>)}</g>}
+                      </svg>
+                      <span class="hl-text"><b>{s.label}</b><small>{s.hint}</small>{EDIT[k] && <a href={EDIT[k][1]}>{EDIT[k][0]}</a>}</span>
+                      <button type="button" role="switch" aria-checked={hidden.includes(k) ? "false" : "true"} class:list={["hl-on", { "is-locked": HOME_LOCKED.includes(k) }]} disabled={HOME_LOCKED.includes(k)} aria-label={`Show ${s.label}`}><i></i></button>
+                      <span class="hl-move"><button type="button" data-up aria-label={`Move ${s.label} up`}>↑</button><button type="button" data-down aria-label={`Move ${s.label} down`}>↓</button></span>
+                    </li>
+                  );
+                })}
+              </ol>
+              <div class="pp-foot">Footer</div>
+            </div>
+            <section class="hl-off">
+              <h2>Not on your page</h2>
+              <p data-none>Everything is showing. Sections you switch off wait here, and nothing in them is lost.</p>
+              <ol class="hl-list" data-hidden></ol>
+            </section>
+            <div class="hl-save">
+              <button class="btn" type="submit" disabled={needsSetup}>Save layout</button>
+              <button class="btn ghost" type="button" data-reset>Standard order</button>
+              <span data-dirty hidden>Not saved yet</span>
+              {live && <a href={live} target="_blank" rel="noopener">See your home page ↗</a>}
+            </div>
+            <p class="sr" aria-live="polite" data-say></p>
+          </form>
+        )}
+      </main>
+    </div>
+    <script is:inline>
+      (function () {
+        var f = document.getElementById("hl-form"); if (!f) return;
+        var list = f.querySelector("[data-shown]"), off = f.querySelector("[data-hidden]"), none = f.querySelector("[data-none]"), order = f.elements.order, saved = order.value, flag = f.querySelector("[data-dirty]"), reset = f.querySelector("[data-reset]"), say = f.querySelector("[data-say]");
+        var calm = matchMedia("(prefers-reduced-motion: reduce)").matches, leaving = false, drag = null, tick = 0;
+        list.querySelectorAll("[data-off]").forEach(function (r) { off.appendChild(r); });
+        function rows(l) { return l ? [].slice.call(l.children) : rows(list).concat(rows(off)); }
+        function name(r) { return r.querySelector("b").textContent; }
+        function hide(r) { r._was = [r.previousElementSibling, r.nextElementSibling]; off.appendChild(r); }
+        /* back where it was, or else after the section it normally follows */
+        function show(r) {
+          var w = r._was || [];
+          if (w[0] && w[0].parentNode === list) return list.insertBefore(r, w[0].nextElementSibling);
+          if (w[1] && w[1].parentNode === list) return list.insertBefore(r, w[1]);
+          var std = f.dataset.standard.split(","), i = std.indexOf(r.dataset.key), before = null;
+          while (i-- > 0 && !before) before = list.querySelector('[data-key="' + std[i] + '"]');
+          list.insertBefore(r, before ? before.nextElementSibling : list.firstElementChild);
+        }
+        function sync() {
+          var all = rows(list), gone = rows(off);
+          order.value = all.map(function (r) { return r.dataset.key; }).concat(gone.map(function (r) { return r.dataset.key; }).sort().map(function (k) { return "-" + k; })).join(",");
+          rows().forEach(function (r) { r.querySelector(".hl-on").setAttribute("aria-checked", String(r.parentNode === list)); });
+          none.hidden = gone.length > 0;
+          all.forEach(function (r, i) { r.querySelector("[data-up]").disabled = i === 0; r.querySelector("[data-down]").disabled = i === all.length - 1; });
+          flag.hidden = order.value === saved; reset.disabled = order.value === f.dataset.standard;
+        }
+        /* rows slide to their new places instead of jumping */
+        function shift(change) {
+          var was = new Map(rows().map(function (r) { return [r, r.getBoundingClientRect().top]; }));
+          change(); sync();
+          if (!calm) rows().forEach(function (r) { var d = was.get(r) - r.getBoundingClientRect().top; if (d && r.animate) r.animate([{ transform: "translateY(" + d + "px)" }, { transform: "none" }], { duration: 170, easing: "ease-out" }); });
+        }
+        function place() {
+          var r = drag.row, to = !r.hasAttribute("data-locked") && drag.y > off.parentNode.getBoundingClientRect().top ? off : list;
+          var mid = rows(to).filter(function (x) { return x !== r; }).find(function (x) { var b = x.offsetTop - to.offsetTop + to.getBoundingClientRect().top; return drag.y < b + x.offsetHeight / 2; }) || null;
+          if (r.parentNode !== to || r.nextElementSibling !== mid) shift(function () { to.insertBefore(r, mid); });
+        }
+        function edge() { if (!drag || !drag.on) return; var s = drag.y < 80 ? -11 : drag.y > innerHeight - 110 ? 11 : 0; if (s) { scrollBy(0, s); place(); } tick = requestAnimationFrame(edge); }
+        function end() { if (!drag) return; cancelAnimationFrame(tick); drag.row.classList.remove("is-up"); document.body.classList.remove("is-dragging"); drag = null; }
+        f.addEventListener("dragstart", function (e) { e.preventDefault(); });
+        f.addEventListener("pointerdown", function (e) {
+          if (e.button || drag || e.target.closest("a, button")) return;
+          var r = e.target.closest(".hl"); if (!r || (e.pointerType !== "mouse" && !e.target.closest(".hl-grip"))) return; // touch: use the dots, so the page can still scroll
+          drag = { row: r, id: e.pointerId, y0: e.clientY, y: e.clientY, on: false };
+        });
+        document.addEventListener("pointermove", function (e) {
+          if (!drag || e.pointerId !== drag.id) return;
+          if (e.pointerType === "mouse" && !e.buttons) return end();
+          drag.y = e.clientY;
+          if (!drag.on) { if (Math.abs(drag.y - drag.y0) < 5) return; drag.on = true; drag.row.classList.add("is-up"); document.body.classList.add("is-dragging"); var s = getSelection(); if (s) s.removeAllRanges(); tick = requestAnimationFrame(edge); }
+          e.preventDefault(); place();
+        });
+        document.addEventListener("pointerup", end); document.addEventListener("pointercancel", end);
+        f.addEventListener("click", function (e) {
+          var sw = e.target.closest(".hl-on");
+          if (sw) {
+            var row = sw.closest(".hl"), on = row.parentNode === off;
+            shift(function () { on ? show(row) : hide(row); });
+            sw.focus({ preventScroll: true }); say.textContent = name(row) + (on ? " is back on your page" : " is hidden");
+            return;
+          }
+          var b = e.target.closest("[data-up], [data-down]"); if (!b) return;
+          var r = b.closest(".hl"), up = b.hasAttribute("data-up"), to = up ? r.previousElementSibling : r.nextElementSibling; if (!to) return;
+          shift(function () { up ? list.insertBefore(r, to) : list.insertBefore(to, r); });
+          (b.disabled ? r.querySelector(up ? "[data-down]" : "[data-up]") : b).focus();
+          say.textContent = r.querySelector("b").textContent + " is now number " + (rows(list).indexOf(r) + 1) + " of " + rows(list).length;
+        });
+        reset.addEventListener("click", function () { shift(function () { f.dataset.standard.split(",").forEach(function (k) { list.appendChild(f.querySelector('[data-key="' + k + '"]')); }); }); });
+        f.addEventListener("submit", function () { leaving = true; });
+        addEventListener("beforeunload", function (e) { if (!leaving && order.value !== saved) { e.preventDefault(); e.returnValue = ""; } });
+        sync(); saved = order.value; sync();
+      })();
+    </script>
+  </body>
+</html>

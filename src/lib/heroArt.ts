@@ -415,7 +415,8 @@ function fernieInStyle(svg: string, style: string, kind: string, accent: string,
     const rid = (svg.match(/id="(rs[^"]*?)a1"/) || [])[1] || "";
     back = `<g opacity=".55">` + fernieSkyline(rid ? `url(#${rid}a1)` : A1, A1, A1, "#f4efe3", A1, "", "", true) + `</g>`;
     // two inks: dark pieces in ink A, mid tones in ink B (solid or halftone), light pieces left as paper
-    if (fg) front = recolour(fg, (c, a) => { if (a === "stroke") return A1; const l = fLum(c); return l < 0.42 ? A1 : l < 0.62 ? B1 : l < 0.82 ? (rid ? `url(#${rid}b2)` : B1) : "#f4efe3"; }).replace(/stroke-width="(2\.5|2|3)"/g, 'stroke-width="1.6"').replace(/stroke-width="1\.5"/g, 'stroke-width="1"');
+    // riso-front-v1: each dotted piece gets bare paper under it, so nothing behind shows through the homes
+    if (fg) front = recolour(fg, (c, a) => { if (a === "stroke") return A1; const l = fLum(c); return l < 0.42 ? A1 : l < 0.62 ? B1 : l < 0.82 ? (rid ? `url(#${rid}b2)` : B1) : "#f4efe3"; }).replace(/stroke-width="(2\.5|2|3)"/g, 'stroke-width="1.6"').replace(/stroke-width="1\.5"/g, 'stroke-width="1"').replace(/<(\w+)([^>]*?)fill="(url\(#[^)"]*\))"([^>]*?)\/>/g, '<$1$2fill="#f4efe3"$4/><$1$2fill="$3"$4/>');
   }
   const out = svg.replace("<!--lmb-->", `<!--lmb--><g class="fernie-sky" transform="translate(0 ${dy})">${back}</g>`);
   return front ? out.replace("<!--lmf-->", `<!--lmf--><g class="fernie-own" transform="translate(150 ${dy})">${front}</g>`) : out;
