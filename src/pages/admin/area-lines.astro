@@ -1,0 +1,174 @@
+---
+// area-lines-v1: asks for one honest line per area, shown on the "Explore by area" cards on the home page.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { purgeCityCache } from "../../lib/cachePurge";
+import { collectionInventory } from "../../lib/collections";
+import { areaFactsKey, inBoundary } from "../../lib/areaCardFacts";
+import { LINE_MAX, areaLinesCity, areaLinesFor, cleanAreaLine } from "../../lib/areaLines";
+export const prerender = false;
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+const allowed = await allowedSiteIds(supabase, me);
+let msg = String(Astro.url.searchParams.get("msg") || "");
+let siteId = String(Astro.url.searchParams.get("site") || Astro.url.searchParams.get("site_id") || "");
+
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  siteId = String(fd.get("site") || "");
+  if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/area-lines?msg=" + encodeURIComponent("You can only edit your own site"));
+  const { data: s, error: readErr } = await supabase.from("sites").select("*").eq("id", siteId).maybeSingle();
+  if (readErr || !s) msg = "Pick a site first.";
+  else if (!("area_lines" in s)) msg = "Not saved. Do the one-time setup below first.";
+  else {
+    const city = areaLinesCity(s.city);
+    const next: any = { ...(s.area_lines?.[city] || {}) };
+    let n = 0;
+    for (const key of fd.getAll("key").map(String)) {
+      if (!/^[a-z0-9-]{1,80}$/.test(key)) continue;
+      const row = cleanAreaLine({ who: fd.get("who_" + key), catch: fd.get("catch_" + key), line: fd.get("line_" + key) });
+      if (row.who || row.catch || row.line) next[key] = row; else delete next[key];
+      if (row.line) n++;
+    }
+    const { error } = await supabase.from("sites").update({ area_lines: { ...(s.area_lines || {}), [city]: next } }).eq("id", s.id);
+    msg = error ? "Save failed: " + error.message : `Saved. ${n} area${n === 1 ? " has" : "s have"} a line. The home page updates in about a minute.`;
+    if (!error) await purgeCityCache(supabase, String(s.city || ""), s.id);
+  }
+  return Astro.redirect(`/admin/area-lines?site=${encodeURIComponent(siteId)}&msg=${encodeURIComponent(msg)}`, 303);
+}
+
+let sq = supabase.from("sites").select("*").order("site_name");
+if (allowed) sq = sq.in("id", allowed);
+const { data: sites } = await sq;
+if (!siteId && (sites || []).length === 1) siteId = sites![0].id;
+const site: any = (sites || []).find((s: any) => s.id === siteId) || null;
+const needsSetup = !!site && !("area_lines" in site);
+const cityKey = areaLinesCity(site?.city);
+const cityLabel = cityKey.replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+const saved = site ? areaLinesFor(site, cityKey) : {};
+const { data: bounds } = site ? await supabase.from("area_boundaries").select("area_slug,area_name,polygon_geojson").in("city", [cityKey, cityKey.replace(/-/g, " ")]) : { data: [] };
+const inventory = site ? await collectionInventory(cityKey) : [];
+const areas = (bounds || []).map((b: any) => ({
+  key: areaFactsKey(b.area_slug || b.area_name),
+  name: String(b.area_name || b.area_slug || "").replace(/-/g, " ").replace(/^pq\s+/i, "").replace(/\b\w/g, (c: string) => c.toUpperCase()),
+  count: new Set(inventory.filter((l: any) => inBoundary(b.polygon_geojson, Number(l.lat ?? NaN), Number(l.lng ?? NaN))).map((l: any) => l.mls_number || l)).size,
+})).filter((a: any) => a.key).sort((a: any, b: any) => b.count - a.count || a.name.localeCompare(b.name));
+const onHome = areas.filter((a: any) => a.count > 0).slice(0, 10); // same rule as the home page: the 10 areas with the most listings
+const others = areas.filter((a: any) => !onHome.includes(a));
+const done = onHome.filter((a: any) => saved[a.key]?.line).length;
+const groups: [string, any[]][] = [["On your home page now", onHome], ["Not on your home page right now", others]];
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Area lines · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style is:inline>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 900px; margin: 0 auto; padding: 28px 24px 110px; }
+      h1 { font-family: "Instrument Serif", serif; font-weight: 400; font-size: 2.4rem; margin: 0 0 4px; }
+      .sub { color: #5b6660; margin: 0 0 20px; max-width: 680px; line-height: 1.55; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; margin: 0 0 18px; }
+      .msg code { display: block; margin-top: 6px; font-size: .86rem; }
+      .al-group { margin: 26px 0 10px; font-size: 1.1rem; }
+      .al-group small { font-weight: 400; color: #5b6660; }
+      .al { background: #fff; border: 1px solid #e6e3dc; border-radius: 12px; padding: 18px 20px; margin: 0 0 14px; }
+      .al h3 { margin: 0 0 12px; font-size: 1.15rem; } .al h3 small { font-weight: 400; font-size: .86rem; color: #5b6660; margin-left: 6px; }
+      .al-q { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .al label { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 6px; }
+      .al textarea, .al input, select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #d9d6cf; border-radius: 8px; background: #fff; }
+      .al textarea { min-height: 70px; line-height: 1.45; resize: vertical; }
+      .al-mid { display: flex; align-items: center; gap: 12px; margin: 12px 0 14px; } .al-mid span { font-size: .86rem; color: #5b6660; } .al-mid span.bad { color: #b42318; }
+      .al-line { background: #f3f7f6; border-radius: 8px; padding: 12px 14px; } .al-line small { display: block; margin-top: 5px; color: #5b6660; }
+      .btn { border: 0; border-radius: 8px; padding: 10px 18px; font: 600 .92rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; }
+      .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; padding: 7px 14px; } .btn:disabled { opacity: .5; cursor: default; }
+      .al-save { position: sticky; bottom: 0; display: flex; align-items: center; gap: 14px; padding: 14px 0; background: #f5f4f0; border-top: 1px solid #e0ddd6; } .al-save span { color: #9a5b00; font-weight: 600; font-size: .9rem; }
+      details > summary { cursor: pointer; }
+      @media (max-width: 640px) { .al-q { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="pages" siteId={siteId} />
+      <main class="main">
+        <h1>Area lines</h1>
+        <p class="sub">One honest line about each area, in your words. It shows under the area's name in "Explore by area" on your home page. Answer the two questions as roughly as you like, then tidy it up or write the line yourself. Areas without a line just show their listings and prices.</p>
+        {msg && <div class="msg">{msg}</div>}
+        {needsSetup && <div class="msg">One-time setup: run this in the Supabase SQL editor, then reload this page.<code>alter table public.sites add column if not exists area_lines jsonb;</code></div>}
+        {(sites || []).length > 1 && (
+          <form method="GET" class="al">
+            <label for="al-site">Site</label>
+            <select id="al-site" name="site" onchange="this.form.submit()">
+              <option value="">Choose a site…</option>
+              {(sites || []).map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain}) · {s.city}</option>)}
+            </select>
+          </form>
+        )}
+        {site && !areas.length && <div class="msg">{cityLabel || "This city"} has no areas drawn yet, so there is nothing to write about.</div>}
+        {site && areas.length > 0 && (
+          <form method="POST" id="al-form" data-site={site.id}>
+            <input type="hidden" name="site" value={site.id} />
+            {groups.filter(([, list]) => list.length).map(([title, list], gi) => {
+              const cards = list.map((a: any) => {
+                const v = saved[a.key] || { who: "", catch: "", line: "" };
+                return (
+                  <section class="al" data-area={a.name}>
+                    <input type="hidden" name="key" value={a.key} />
+                    <h3>{a.name}<small>{a.count} {a.count === 1 ? "listing" : "listings"}</small></h3>
+                    <div class="al-q">
+                      <div><label for={"who_" + a.key}>What's it good for?</label><textarea id={"who_" + a.key} name={"who_" + a.key} maxlength="600" data-who placeholder="What you'd tell a friend looking here">{v.who}</textarea></div>
+                      <div><label for={"catch_" + a.key}>What's the catch?</label><textarea id={"catch_" + a.key} name={"catch_" + a.key} maxlength="600" data-catch placeholder="Every area has one">{v.catch}</textarea></div>
+                    </div>
+                    <div class="al-mid"><button type="button" class="btn ghost" data-tidy>Turn it into one line</button><span data-note aria-live="polite"></span></div>
+                    <div class="al-line"><label for={"line_" + a.key}>The line on your home page</label><input id={"line_" + a.key} name={"line_" + a.key} value={v.line} maxlength={LINE_MAX} data-line autocomplete="off" /><small data-left></small></div>
+                  </section>
+                );
+              });
+              return gi === 0 && onHome.length
+                ? <Fragment><h2 class="al-group">{title} <small>· {done} of {onHome.length} done</small></h2>{cards}</Fragment>
+                : <details><summary class="al-group">{title} <small>· {list.length}</small></summary>{cards}</details>;
+            })}
+            <div class="al-save"><button class="btn" type="submit" disabled={needsSetup}>Save lines</button><span data-dirty hidden>Not saved yet</span></div>
+          </form>
+        )}
+      </main>
+    </div>
+    <script is:inline>
+      (function () {
+        var f = document.getElementById("al-form"); if (!f) return;
+        var dirty = false, flag = f.querySelector("[data-dirty]");
+        function changed() { dirty = true; flag.hidden = false; }
+        window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+        f.addEventListener("submit", function () { dirty = false; });
+        // Enter in a line box shouldn't save the whole page by surprise
+        f.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target.matches("input")) e.preventDefault(); });
+        f.querySelectorAll(".al").forEach(function (c) {
+          var line = c.querySelector("[data-line]"), left = c.querySelector("[data-left]"), note = c.querySelector("[data-note]"), b = c.querySelector("[data-tidy]");
+          function count() { left.textContent = line.value.length ? (line.maxLength - line.value.length) + " characters left" : "Blank, so the card shows no line"; }
+          count();
+          c.addEventListener("input", function () { changed(); count(); });
+          b.addEventListener("click", async function () {
+            var who = c.querySelector("[data-who]").value.trim(), down = c.querySelector("[data-catch]").value.trim();
+            note.className = "";
+            if (!who && !down) { note.textContent = "Answer at least one question first."; return; }
+            if (line.value.trim() && !confirm("Replace the line you have now?")) return;
+            b.disabled = true; note.textContent = "Writing…";
+            try {
+              var r = await fetch("/admin/api/area-line", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site_id: f.dataset.site, area: c.dataset.area, who: who, catch: down }) });
+              var d = await r.json().catch(function () { return {}; });
+              if (!r.ok || !d.line) throw new Error(d.error || "That didn't work. Try again.");
+              line.value = d.line; changed(); count();
+              note.textContent = d.added && d.added.length ? "Check this, it wasn't in your notes: " + d.added.join(", ") : "Read it over, change anything, then save.";
+            } catch (e) { note.className = "bad"; note.textContent = e.message; }
+            b.disabled = false;
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>
