@@ -2941,16 +2941,41 @@ loadPage();
       setStatus("Uploading image...");
 
       try {
+        // hero-upload-shrink-v1: Netlify rejects large request bodies, so shrink big photos in the browser first
+        let photo = file;
+        if (file.size > 1.5 * 1024 * 1024) {
+          try {
+            const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+            const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(bitmap.width * scale);
+            canvas.height = Math.round(bitmap.height * scale);
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#fff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            bitmap.close();
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+            if (blob && blob.size < file.size) photo = new File([blob], "hero.jpg", { type: "image/jpeg" });
+          } catch (e) { /* fall through to the size check */ }
+        }
+        if (photo.size > 4 * 1024 * 1024) {
+          throw new Error("That photo is too large to upload. Try a JPG under 4 MB.");
+        }
+
         const form = new FormData();
         form.append("siteId", siteId);
         form.append("marketCity", city);
-        form.append("image", file);
+        form.append("image", photo);
 
         const response = await fetch("/api/admin/hero-image-upload", {
           method: "POST",
           body: form,
         });
-        const result = await response.json();
+        const result = await response.json().catch(() => ({
+          ok: false,
+          error: `Upload failed (server returned ${response.status}).`,
+        }));
 
         if (!response.ok || !result.ok || !result.url) {
           throw new Error(result.error || "Upload failed.");
