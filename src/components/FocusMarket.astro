@@ -1,0 +1,46 @@
+---
+// focus-market-v1: "Lantzville right now" on a specialist site's Market Intel page. Shows nothing on a normal city site.
+import { currentFocus, focusWords, withoutFocus } from "../lib/siteFocus";
+import { focusMarket, focusIndex, MIN_SALES_A_MONTH } from "../lib/focusMarket";
+import { loadTickerData } from "../lib/tickerData";
+const { city } = Astro.props;
+const cityTitle = String(city || "").replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+const [m, ticker] = currentFocus()
+  ? await Promise.all([focusMarket(city).catch((e) => { console.error("focus market", e); return null; }), withoutFocus(() => loadTickerData(city)).catch(() => null)])
+  : [null, null];
+const words = focusWords(cityTitle);
+const name = words.plain ? words.place : `${words.place} ${words.noun}`;
+const own = ticker ? focusIndex(ticker.indexes, ticker.sold) : null;
+const money = (n: number) => n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : `$${Math.round(n / 1000)}K`;
+const n = (v: number) => Math.round(v).toLocaleString("en-CA");
+const perMonth = m?.sold ? m.sold.n / 12 : 0;
+const tiles: [string, string, string][] = !m ? [] : [
+  ["For sale now", n(m.active), m.ask ? `Median asking ${money(m.ask)}` : ""],
+  ...(m.sold ? [["Sold in the past year", n(m.sold.n), perMonth >= 1 ? `About ${n(perMonth)} a month` : ""] as [string, string, string]] : []),
+  ...(m.sold?.price ? [["Median sold price", money(m.sold.price), `${m.sold.priceOf[0].toUpperCase()}${m.sold.priceOf.slice(1)}, past 12 months`] as [string, string, string]] : []),
+  ...(m.sold?.dom ? [["Typical time to sell", `${n(m.sold.dom)} days`, "Half sold faster"] as [string, string, string]] : []),
+  ...(!m.sold ? [["New listings", n(m.fresh), "In the past 30 days"] as [string, string, string]] : []),
+];
+const small = !!m?.sold && perMonth < MIN_SALES_A_MONTH;
+const note = own ? `The price index below tracks only ${name}. The other charts cover all of ${cityTitle}.`
+  : small ? `${name} ${words.plain ? "is" : "are"} too small a market to chart month to month. One or two unusual sales would swing the line. The charts below cover ${cityTitle}, the larger market around ${words.plain ? "it" : "them"}.`
+  : `The charts below cover all ${cityTitle} homes.`;
+---
+{m && m.active + (m.sold?.n || 0) > 0 && (
+  <section class="focus-market" id="local-market" aria-labelledby="focus-market-title">
+    <h2 id="focus-market-title">{name} right now</h2>
+    <dl>{tiles.map(([k, v, s]) => <div><dt>{k}</dt><dd>{v}</dd>{s && <span>{s}</span>}</div>)}</dl>
+    <p>{note}</p>
+  </section>
+)}
+<style is:global>
+  html body main.market-page > section.focus-market { --band: var(--band-cool); position: relative; box-sizing: border-box; width: min(1400px, calc(100% - 80px)); margin: 0 auto; padding: 40px 0; background: var(--band); box-shadow: 0 0 0 100vmax var(--band); clip-path: inset(0 -100vmax); }
+  .focus-market h2 { margin: 0 0 18px; font: 600 clamp(1.5rem, 2.4vw, 2rem)/1.1 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; letter-spacing: -.025em; color: #14181c; }
+  .focus-market dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1px; margin: 0; background: #d5dade; border: 1px solid #d5dade; }
+  .focus-market dl > div { padding: 18px 20px; background: #fff; }
+  .focus-market dt { font-size: .84rem; font-weight: 600; color: #4d5760; }
+  .focus-market dd { margin: 4px 0 2px; font-size: 1.9rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; color: #14181c; }
+  .focus-market dl span { font-size: .84rem; color: #5d6770; }
+  .focus-market > p { margin: 16px 0 0; max-width: 70ch; font-size: .98rem; line-height: 1.55; color: #3b4652; }
+  @media (max-width: 760px) { html body main.market-page > section.focus-market { width: calc(100% - 32px); padding: 30px 0; } .focus-market dl { grid-template-columns: 1fr 1fr; } .focus-market dl > div { padding: 14px; } .focus-market dd { font-size: 1.5rem; } }
+</style>

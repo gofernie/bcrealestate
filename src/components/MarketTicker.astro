@@ -3,11 +3,13 @@ import { supabase } from "../lib/supabase";
 import { loadTickerData } from "../lib/tickerData";
 import { yoyChange } from "../lib/marketChange";
 import TrendPicker from "./TrendPicker.astro";
+import { FOCUS_TYPES, withoutFocus } from "../lib/siteFocus";
+import { focusIndex, isFocusTicker } from "../lib/focusMarket"; // focus-market-v1
 
 interface Props { city: string; accent?: string; peerBase?: "intel" | "root"; linkSuffix?: string; tape?: boolean; browseBase?: string }
 const { city, accent = "#2f6f73", peerBase = "intel", linkSuffix = "", tape: showTape = true, browseBase = "" } = Astro.props;
 
-const tickerData = await loadTickerData(city); /* ticker-perf-v2 */
+const tickerData = await withoutFocus(() => loadTickerData(city)); /* ticker-perf-v2 */
 const { slug, keys, cityLabel, DAY, since, comp, indexes, profile, peers, ticks, months, series, sold } = tickerData;
 
 const latest = (tk: string) => { const s = series[tk]; return s?.[s.length - 1] ?? null; };
@@ -53,6 +55,10 @@ const cheapest = [...liquid].sort((a, b) => latest(a.ticker).v - latest(b.ticker
 const firstDay = comp ? series[comp.ticker]?.[0]?.d : null;
 const soldFirst = comp ? soldPts(comp.ticker)[0]?.d : null;
 const compLast = comp ? latest(comp.ticker) : null;
+/* focus-market-v1: a specialist site opens on its own index when that sells enough to trust, else on the city's */
+const lead: any = focusIndex(indexes, sold) || comp;
+const leadLast = lead ? latest(lead.ticker) : null;
+const leadTitle = !lead || lead === comp ? cityLabel : lead.prop_type ? `${cityLabel} ${FOCUS_TYPES[lead.prop_type]?.noun || lead.name}` : lead.name;
 
 const facts: any[] = [
   ...(Array.isArray(profile?.facts) ? profile.facts.map((f: any) => [String(f.label), String(f.value)]) : []),
@@ -89,7 +95,8 @@ const dayMove = (tk: string) => { const s = (series[tk] ?? []).filter((p) => p.v
 const tape = [
   ...indexes.filter((i) => i.ticker === comp?.ticker || (latest(i.ticker)?.a ?? 0) >= 10),
   ...peers.filter((p) => (latest(p.ticker)?.a ?? 0) >= 10).map((p) => ({ ...p, href: cityHref(p.city) })),
-].map((i: any) => ({ tk: i.ticker, name: i.name, v: latest(i.ticker)?.v, d: dayMove(i.ticker), href: i.href || null })).filter((x) => x.v != null);
+].map((i: any) => { const mine = isFocusTicker(i), few = mine && (sold[i.ticker] ?? []).slice(-12).reduce((n: number, p: any) => n + (p.k || 0), 0) < 180; // too few sales for a weekly move to mean anything
+    return { tk: i.ticker, name: i.name, v: latest(i.ticker)?.v, d: few ? null : dayMove(i.ticker), few, mine, href: mine && i.href ? "#local-market" : i.href || null }; }).filter((x) => x.v != null).sort((a, b) => Number(b.mine) - Number(a.mine));
 ---
 
 {comp && (
@@ -137,7 +144,7 @@ const tape = [
   .mt-how-fine { color: #6b7682 !important; font-size: .82rem; }
   .mt-how[open] { background: color-mix(in srgb, var(--mt-accent) 6%, white); border-radius: 10px; padding: .7rem .9rem .3rem; }
 </style>
-<section class="mt mt-picked" style={`--mt-accent:${accent}`} data-market-ticker>
+<section class="mt mt-picked" style={`--mt-accent:${accent}`} data-market-ticker data-mt-start={lead.ticker}>
     {showTape && tape.length > 2 && (
   <div class="mt-tape" aria-label="Index moves over the past week" style={`--mt-tape-dur:${Math.max(30, tape.length * 4)}s`}>
     <div class="mt-tape-track">
@@ -149,7 +156,7 @@ const tape = [
             return (
               <Tag class="mt-tape-it" href={x.href || undefined} type={x.href ? undefined : "button"} data-mt-tape={x.href ? undefined : x.tk} title={x.name} tabindex={k === 1 ? -1 : undefined}>
                 <b>{x.tk}</b><i class="mt-tape-nm">{x.name}</i><span>{fmt(x.v)}</span>
-                <em class={cls}>{x.d == null ? "\u2014" : `${cls === "flat" ? "\u25A0" : cls === "up" ? "\u25B2" : "\u25BC"} ${Math.abs(x.d).toFixed(2)}%`}<small class="mt-tape-per"> 1W</small></em>
+                {!x.few && <em class={cls}>{x.d == null ? "\u2014" : `${cls === "flat" ? "\u25A0" : cls === "up" ? "\u25B2" : "\u25BC"} ${Math.abs(x.d).toFixed(2)}%`}<small class="mt-tape-per"> 1W</small></em>}
               </Tag>
             );
           })}
@@ -167,7 +174,7 @@ const tape = [
   }));
 </script>
     <p class="mt-eyebrow">Price index · updated nightly</p>
-    <h2 class="mt-title">{cityLabel}, <span class="mt-title-accent">indexed.</span></h2>
+    <h2 class="mt-title">{leadTitle}, <span class="mt-title-accent">indexed.</span></h2>
     <div class="mt-intro">
       <p class="mt-intro-lead">What if {cityLabel}&rsquo;s housing market traded like a stock?</p>
       <div class="mt-intro-grid">
@@ -179,14 +186,14 @@ const tape = [
 
     <div class="mt-layout">
       <div class="mt-main">
-        <div class="mt-crumb">Market summary &rsaquo; <span data-mt-name>{comp.name}</span></div>
+        <div class="mt-crumb">Market summary &rsaquo; <span data-mt-name>{lead.name}</span></div>
         <div class="mt-head">
           <div>
-            <span class="mt-price" data-mt-price>{fmt(compLast?.v)}</span>
+            <span class="mt-price" data-mt-price>{fmt(leadLast?.v)}</span>
             <span class="mt-unit">CAD asking index</span>
             <span class="mt-chg mt-day" data-mt-day hidden></span><span class="mt-chg" data-mt-chg></span>
           </div>
-          <div class="mt-tk" tabindex="0" data-city={cityLabel} data-tip={`${cityLabel}'s housing market, run like a fund: every home for sale is a holding. Its sector indexes, by home type and neighbourhood, are below \u2193`} style="font-size:1.2rem;display:inline-flex;align-items:center;gap:.3em;padding:.45em 1em;border:1px solid color-mix(in srgb, var(--mt-accent) 35%, transparent);background:color-mix(in srgb, var(--mt-accent) 8%, white);border-radius:999px;letter-spacing:.02em;align-self:flex-start;white-space:nowrap;">BCRE: <strong data-mt-ticker>{comp.ticker}</strong></div>
+          <div class="mt-tk" tabindex="0" data-city={cityLabel} data-tip={`${cityLabel}'s housing market, run like a fund: every home for sale is a holding. Its sector indexes, by home type and neighbourhood, are below \u2193`} style="font-size:1.2rem;display:inline-flex;align-items:center;gap:.3em;padding:.45em 1em;border:1px solid color-mix(in srgb, var(--mt-accent) 35%, transparent);background:color-mix(in srgb, var(--mt-accent) 8%, white);border-radius:999px;letter-spacing:.02em;align-self:flex-start;white-space:nowrap;">BCRE: <strong data-mt-ticker>{lead.ticker}</strong></div>
         </div>
         <p class="mt-note">Asking index from active listings, updated nightly &middot; sold index from monthly sales &middot; not an appraisal</p>
         <p class="mt-browse"><a data-mt-browse data-base={browseBase} data-city-slug={slug.replace(/\s+/g, "-")} data-city-label={cityLabel} href={`${browseBase}/${slug.replace(/\s+/g, "-")}/`}>Browse {cityLabel} homes{browseBase ? " on bc.realestate" : ""} &rarr;</a></p>
@@ -211,7 +218,7 @@ const tape = [
         {(comp ? [indexes[0], ...typeIdx] : typeIdx).map((i) => {
           const l = latest(i.ticker); const ch = change(i.ticker); const thin = (l?.a ?? 0) < 10;
           return (
-            <button type="button" class={`mt-row${thin ? " thin" : ""}${i.ticker === comp.ticker ? " sel" : ""}`} data-mt-row data-ticker={i.ticker}>
+            <button type="button" class={`mt-row${thin ? " thin" : ""}${i.ticker === lead.ticker ? " sel" : ""}`} data-mt-row data-ticker={i.ticker}>
               <span class="mt-sym">{i.ticker}</span>
               <span class="mt-nm">{i.ticker === comp.ticker ? "All homes" : i.name}{thin && <em class="mt-thin">thin</em>}</span>
               <span class="mt-spark" set:html={spark(i.ticker)}></span>
@@ -226,7 +233,7 @@ const tape = [
         {areaRows.map((i) => {
           const l = latest(i.ticker); const ch = change(i.ticker); const thin = (l?.a ?? 0) < 10;
           return (
-            <button type="button" class={`mt-row${thin ? " thin" : ""}${i.ticker === comp.ticker ? " sel" : ""}`} data-mt-row data-ticker={i.ticker}>
+            <button type="button" class={`mt-row${thin ? " thin" : ""}${i.ticker === lead.ticker ? " sel" : ""}`} data-mt-row data-ticker={i.ticker}>
               <span class="mt-sym">{i.ticker}</span>
               <span class="mt-nm">{i.ticker === comp.ticker ? "All areas" : i.name}{thin && <em class="mt-thin">thin</em>}</span>
               <span class="mt-spark" set:html={spark(i.ticker)}></span>
@@ -569,7 +576,7 @@ const tape = [
     const sold = parsed.sold || {};
     if (!indexes.length) return;
 
-    let ticker: string = indexes[0].ticker;
+    let ticker: string = (indexes.find((i) => i.ticker === root.dataset.mtStart) || indexes[0]).ticker; /* focus-market-v1 */
     let range = "1Y";
     let mode = "line"; /* candles-v1: line | candles */
     let lastW = 0;

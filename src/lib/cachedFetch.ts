@@ -2,6 +2,8 @@
 // Pass to createClient(url, key, { global: { fetch: cachedFetch } }).
 // Lives per warm Netlify function instance; cuts repeat queries when crawlers walk many pages.
 
+import { focusKey, NO_FOCUS_HEADER } from "./siteFocus";
+
 const TTL_MS: Record<string, number> = {
   area_boundaries: 5 * 60_000,
   market_metrics_public: 30 * 60_000,
@@ -27,7 +29,7 @@ export const cachedFetch: typeof fetch = async (input: any, init?: any) => {
   if (!ttl) return fetch(input, init);
 
   const h = new Headers(init?.headers || (typeof input === "object" ? input?.headers : undefined));
-  const key = [url, h.get("accept") || "", h.get("prefer") || "", h.get("range") || ""].join("|");
+  const key = [h.has(NO_FOCUS_HEADER) ? "" : focusKey(), url, h.get("accept") || "", h.get("prefer") || "", h.get("range") || ""].join("|");
 
   const hit = store.get(key);
   if (hit && hit.exp > Date.now()) {

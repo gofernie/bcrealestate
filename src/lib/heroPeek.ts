@@ -2,6 +2,7 @@
 // banner strip opens its photo under the mouse and closes again when the mouse leaves it. Phones keep the drawing.
 // Photos come from the admin (hero_photos table, one set per page key) and fall back to listing photos.
 import { createClient } from "@supabase/supabase-js";
+import { focusKey } from "./siteFocus";
 
 export const HERO_PEEK_MAX = 6;
 
@@ -69,7 +70,7 @@ export function listingLabel(l: any): string {
 export async function cityListingPhotos(city: string): Promise<PeekPhoto[]> {
   const c = String(city || "").trim().toLowerCase();
   if (!c) return [];
-  const k = `city|${c}`;
+  const k = `${focusKey()}city|${c}`; // site-focus-v1
   const hit = memo.get(k);
   if (hit && hit.exp > Date.now()) return hit.urls;
   try {
@@ -94,7 +95,7 @@ export async function linkListingsToAreas(items: PeekPhoto[], city: string): Pro
   if (!c || !need.length) return items;
   try {
     const keys = Array.from(new Set([c, c.replace(/-/g, " ")]));
-    const ak = `areas|${c}`;
+    const ak = `${focusKey()}areas|${c}`;
     let areas: any[] = memo.get(ak)?.exp! > Date.now() ? memo.get(ak)!.urls : [];
     if (!areas.length) {
       const { data } = await sb.from("area_boundaries").select("area_slug,area_name").in("city", keys);

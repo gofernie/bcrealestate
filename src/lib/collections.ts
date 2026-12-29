@@ -2,6 +2,7 @@
 // Used by the homepage CollectionsPreview. Same matching rules as the intent pages and /collections.
 import { createClient } from "@supabase/supabase-js";
 import { areaTwins } from "./areaTwins";
+import { focusKey } from "./siteFocus";
 import { polygonRings, insidePolygon } from "./intentCounts";
 
 const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -14,7 +15,8 @@ const EXTRA = "single_level, has_shop, has_detached_suite, has_garden_suite, has
 export async function collectionInventory(city: string): Promise<any[]> {
   const c = String(city || "").trim().toLowerCase();
   if (!c) return [];
-  const hit = memo.get(c);
+  const mk = focusKey() + c; // site-focus-v1
+  const hit = memo.get(mk);
   if (hit && hit.exp > Date.now()) return hit.rows;
   const keys = Array.from(new Set([c, c.replace(/-/g, " ")]));
   const run = (cols: string) => sb.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").range(0, 9999);
@@ -22,7 +24,7 @@ export async function collectionInventory(city: string): Promise<any[]> {
     let r: any = await run(BASE + ", " + EXTRA);
     if (r.error) r = await run(BASE);
     const rows = r.data || [];
-    memo.set(c, { exp: Date.now() + 10 * 60_000, rows });
+    memo.set(mk, { exp: Date.now() + 10 * 60_000, rows });
     return rows;
   } catch {
     return [];
@@ -53,12 +55,13 @@ const areaMemo = new Map<string, { exp: number; rows: any[] }>();
 export async function collectionAreas(city: string): Promise<any[]> {
   const c = String(city || "").trim().toLowerCase();
   if (!c) return [];
-  const hit = areaMemo.get(c);
+  const mk = focusKey() + c;
+  const hit = areaMemo.get(mk);
   if (hit && hit.exp > Date.now()) return hit.rows;
   try {
     const { data } = await sb.from("area_boundaries").select("area_slug, area_name").in("city", [c, c.replace(/-/g, " ")]);
     const rows = (data || []).filter((r: any) => r && r.area_slug && r.area_name);
-    areaMemo.set(c, { exp: Date.now() + 30 * 60_000, rows });
+    areaMemo.set(mk, { exp: Date.now() + 30 * 60_000, rows });
     return rows;
   } catch {
     return [];

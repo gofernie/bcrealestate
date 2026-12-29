@@ -1,0 +1,127 @@
+---
+// site-focus-v1: narrow a site to certain areas, home types or features. Saved to sites.focus; lib/siteFocus.ts applies it.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { purgeCityCache } from "../../lib/cachePurge";
+import { FOCUS_TYPES, focusWords, parseFocus } from "../../lib/siteFocus";
+export const prerender = false;
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+if (await allowedSiteIds(supabase, me)) return Astro.redirect("/admin"); // platform admin only (null = every site)
+let msg = String(Astro.url.searchParams.get("msg") || "");
+let siteId = String(Astro.url.searchParams.get("site") || Astro.url.searchParams.get("site_id") || "");
+const cleanDomain = (s: any) => String(s?.domain || "").trim().toLowerCase().replace(/^www\./, "");
+
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  siteId = String(fd.get("site") || "");
+  const { data: s } = await supabase.from("sites").select("*").eq("id", siteId).maybeSingle();
+  if (!s) msg = "Pick a site first.";
+  else if (!("focus" in s)) msg = "Not saved. Do the one-time setup below first.";
+  else if (cleanDomain(s) === "bc.realestate") msg = "Not saved. bc.realestate always shows everything.";
+  else {
+    const focus = parseFocus({
+      areas: fd.getAll("areas"), types: fd.getAll("types"), waterfront: fd.has("waterfront"), view: fd.has("view"),
+      minAcres: fd.get("minAcres"), place: fd.get("place"),
+    });
+    const { error } = await supabase.from("sites").update({ focus }).eq("id", s.id);
+    msg = error ? "Save failed: " + error.message : focus ? "Saved. This is now a specialist site. It updates in a minute or two." : "Saved. This is a normal city site.";
+    if (!error) await purgeCityCache(supabase, String(s.city || ""), s.id);
+  }
+  return Astro.redirect(`/admin/site-focus?site=${encodeURIComponent(siteId)}&msg=${encodeURIComponent(msg)}`, 303);
+}
+
+const { data: all } = await supabase.from("sites").select("*").order("site_name");
+const sites = (all || []).filter((s: any) => s.city && cleanDomain(s) !== "bc.realestate");
+const site: any = sites.find((s: any) => s.id === siteId) || null;
+const needsSetup = !!site && !("focus" in site);
+const f = parseFocus(site?.focus);
+const city = String(site?.city || "").trim().toLowerCase();
+const cityTitle = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const { data: areaRows } = city ? await supabase.from("area_boundaries").select("area_slug, area_name").in("city", [...new Set([city, city.replace(/-/g, " "), city.replace(/ /g, "-")])]).order("area_name") : { data: [] };
+const areas = (areaRows || []).filter((a: any) => a.area_slug);
+const words = focusWords(cityTitle, f);
+const domain = cleanDomain(site);
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Specialist site · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style is:inline>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 860px; margin: 0 auto; padding: 28px 24px 40px; }
+      h1 { margin: 0 0 4px; }
+      .sub { color: #5b6660; margin: 0 0 20px; max-width: 640px; line-height: 1.55; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; margin: 0 0 18px; } .msg code { display: block; margin-top: 6px; font-size: .86rem; }
+      .card { background: #fff; border: 1px solid #e6e3dc; border-radius: 12px; padding: 18px 20px; margin: 0 0 18px; }
+      .card h2 { margin: 0 0 2px; font-size: 1.05rem; } .card p { margin: 0 0 12px; color: #5b6660; font-size: .9rem; line-height: 1.5; }
+      .lbl { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 6px; }
+      select, input[type="text"], input[type="number"] { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #d9d6cf; border-radius: 8px; background: #fff; }
+      input[type="number"] { width: 110px; }
+      .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+      .opts label { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border: 1px solid #d9d6cf; border-radius: 8px; cursor: pointer; font-size: .94rem; } .opts label:has(:checked) { border-color: #2f6f73; background: #eaf3f2; font-weight: 600; } .opts input { accent-color: #2f6f73; width: 17px; height: 17px; margin: 0; }
+      .acres { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: .94rem; }
+      .btn { border: 0; border-radius: 8px; padding: 10px 18px; font: 600 .92rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; } .btn:disabled { opacity: .5; cursor: default; }
+      .save { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; } .save a { color: #2f6f73; font-weight: 600; }
+      :is(a, button, input, select):focus-visible { outline: 2.5px solid #2f6f73; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="pages" siteId={siteId} />
+      <main class="main">
+        <h1>Specialist site</h1>
+        <p class="sub">Narrow a site to what the agent is known for. Visitors only see homes that match everything you pick here. Leave it all blank for a normal city site.</p>
+        {msg && <div class="msg">{msg}</div>}
+        {needsSetup && <div class="msg">One-time setup: run this in the Supabase SQL editor, then reload this page.<code>alter table public.sites add column if not exists focus jsonb;</code></div>}
+        <form method="GET" class="card">
+          <label class="lbl" for="sf-site">Site</label>
+          <select id="sf-site" name="site" onchange="this.form.submit()">
+            <option value="">Choose a site…</option>
+            {sites.map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain}) · {s.city}{parseFocus(s.focus) ? " · specialist" : ""}</option>)}
+          </select>
+        </form>
+        {site && (
+          <form method="POST">
+            <input type="hidden" name="site" value={site.id} />
+            <section class="card">
+              <h2>Areas</h2>
+              <p>None ticked means all of {cityTitle}.</p>
+              <div class="opts">{areas.map((a: any) => <label><input type="checkbox" name="areas" value={a.area_slug} checked={!!f?.areas.includes(a.area_slug)} />{String(a.area_name || a.area_slug).replace(/^pq\s+/i, "")}</label>)}</div>
+            </section>
+            <section class="card">
+              <h2>Home types</h2>
+              <p>None ticked means every type.</p>
+              <div class="opts">{Object.entries(FOCUS_TYPES).map(([k, t]) => <label><input type="checkbox" name="types" value={k} checked={!!f?.types.includes(k)} />{t.label}</label>)}</div>
+            </section>
+            <section class="card">
+              <h2>Features</h2>
+              <p>Only homes with these.</p>
+              <div class="opts">
+                <label><input type="checkbox" name="waterfront" checked={!!f?.waterfront} />Waterfront</label>
+                <label><input type="checkbox" name="view" checked={!!f?.view} />Has a view</label>
+              </div>
+              <label class="acres">At least <input type="number" name="minAcres" min="0" max="1000" step="0.25" value={f?.minAcres || ""} /> acres</label>
+            </section>
+            <section class="card">
+              <h2>What to call the place</h2>
+              <p>Used in the headline, such as "Find a Lantzville home." Blank uses {cityTitle}, or the area if you pick just one.</p>
+              <input type="text" name="place" maxlength="60" aria-label="What to call the place" value={f?.place || ""} placeholder={cityTitle} />
+            </section>
+            <div class="save">
+              <button class="btn" type="submit" disabled={needsSetup}>Save</button>
+              {f && <span>Now showing: <b>{words.place} {words.noun}</b></span>}
+              {domain && <a href={`https://${domain}/`} target="_blank" rel="noopener">See the site ↗</a>}
+            </div>
+          </form>
+        )}
+      </main>
+    </div>
+  </body>
+</html>

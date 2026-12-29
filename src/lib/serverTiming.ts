@@ -2,6 +2,7 @@
 // and reports them in a Server-Timing response header (Chrome DevTools > Network > the page > Timing tab).
 // Visitors see nothing. Imported first in middleware.ts so the fetch patch is in place before any client is created.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { focusedUrl } from "./siteFocus";
 
 type Item = { label: string; start: number; dur: number };
 type Rec = { t0: number; items: Item[] };
@@ -34,6 +35,7 @@ export function patchFetchTiming() {
   patched = true;
   const orig = globalThis.fetch.bind(globalThis);
   globalThis.fetch = (async (input: any, init?: any) => {
+    if (typeof input === "string" || input instanceof URL) input = focusedUrl(String(input), String(init?.method || "GET").toUpperCase(), init?.headers); // site-focus-v1
     const st = timingStore.getStore();
     if (!st) return orig(input, init);
     const s = performance.now();

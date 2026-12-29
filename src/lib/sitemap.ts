@@ -1,6 +1,7 @@
 import { areaTwins } from "./areaTwins";
 import { createClient } from "@supabase/supabase-js";
 import { storiesFor } from "./stories";
+import { focusAllowsPage } from "./siteFocus";
 
 export const BASE_URL = "https://bc.realestate";
 const PRIMARY = "bc.realestate";
@@ -49,7 +50,7 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
   const [pagesResult, areasResult] = await Promise.all([pagesQuery, supabase.from("area_boundaries").select("city,area_slug,area_name")]);
   if (pagesResult.error) console.error("Sitemap intent pages query failed:", pagesResult.error);
   if (areasResult.error) console.error("Sitemap areas query failed:", areasResult.error);
-  const corePages = ["", "areas", "homes", "condos", "townhomes", "mobile-homes", "land"]; // seo-sitemap-clean-v1: /searches 301s everywhere, so it is not listed
+  const corePages = ["", "areas", "homes", "condos", "townhomes", "mobile-homes", "land"].filter(focusAllowsPage); // seo-sitemap-clean-v1: /searches 301s everywhere, so it is not listed
   // sitemap-root-v1: on agent sites the main city lives at "/", and /{city}/ just redirects there, so leave it out
   const homeCity = host !== PRIMARY ? slugify(mine[0]?.city) : "";
   for (const city of cities) for (const page of corePages) if (page || city !== homeCity) add(page ? `${base}/${city}/${page}` : `${base}/${city}/`);

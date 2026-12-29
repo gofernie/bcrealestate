@@ -1,4 +1,5 @@
 import { timingStore, timingHeader, timingLog } from "./lib/serverTiming"; // server-timing-v1: first, so the fetch timer is in place before any client exists
+import { focusForRequest, focusReady, runWithFocus, focusAllowsPage } from "./lib/siteFocus"; // site-focus-v1
 import { defineMiddleware } from "astro:middleware";
 import { createClient } from "@supabase/supabase-js";
 import { purgeCache } from "@netlify/functions";
@@ -212,6 +213,12 @@ const mainHandler = defineMiddleware(async (context, next) => {
         });
       }
     }
+  }
+
+  // site-focus-v1: home-type pages a specialist site doesn't cover go to its home page
+  if (segs.length === 2 && context.request.method === "GET" && !focusAllowsPage(segs[1].toLowerCase())) {
+    const sd = context.url.searchParams.get("siteDomain");
+    return new Response(null, { status: 302, headers: { Location: "/" + (sd ? "?siteDomain=" + encodeURIComponent(sd) : ""), "Cache-Control": "no-store" } });
   }
 
   // root-city-v1: main city at the root on single-city domains
@@ -467,7 +474,14 @@ const handleRequest = defineMiddleware(async (context, next) => {
 
 export const onRequest = defineMiddleware((context, next) => timingStore.getStore() ? onRequestTimed(context, next) : timingStore.run({ t0: performance.now(), items: [] }, () => onRequestTimed(context, next))); // server-timing-v1 (v2: a rewrite re-enters middleware; keep one timer for the whole request)
 
+// site-focus-v1: a specialist site's focus applies to everything built during the request (a rewrite re-enters middleware and keeps it)
 const onRequestTimed = async (context: any, next: any) => {
+  if (focusReady()) return onRequestFocused(context, next);
+  const focus = await focusForRequest(context);
+  return focus ? runWithFocus(focus, () => onRequestFocused(context, next)) : onRequestFocused(context, next);
+};
+
+const onRequestFocused = async (context: any, next: any) => {
   try {
     let res: any = await handleRequest(context, next);
     if (res && res.status >= 500 && isPublicPage(context) && (res.headers?.get("content-type") || "").includes("text/html")) return busyPage();

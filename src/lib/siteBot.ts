@@ -243,9 +243,14 @@ export async function botReply(sb: any, o: { site: any; history: { sender: strin
   /* bot-city-v1: the page's city if the path starts with one (/nanaimo/...), else the site's own city (fernie.homes → fernie) */
   const seg = (String(o.page || "").split(/[?#]/)[0].split("/")[1] || "").toLowerCase().replace(/[^a-z-]/g, "");
   const segIsCity = !!seg && !!(await sb.from("listing_rows").select("mls_number").eq("normalized_city", seg).limit(1).then((r: any) => r.data?.length, () => 0));
-  const city = (segIsCity ? seg : String(o.site.city || "")) || "nanaimo";
+  /* bot-city-v2: use the viewed home city; on bc.realestate never borrow the first city row */
+  const portal = o.site.host === "bc.realestate";
+  const pageMls = (String(o.page || "").match(/(?:[?&]mls=|\/listing\/)([A-Za-z0-9-]+)/i) || [])[1] || "";
+  const mlsCity = !segIsCity && pageMls ? await sb.from("listing_rows").select("normalized_city").eq("mls_number", pageMls).limit(1).then((r: any) => String(r.data?.[0]?.normalized_city || "").toLowerCase().replace(/\s+/g, "-"), () => "") : "";
+  const city = (segIsCity ? seg : mlsCity || (portal ? "" : String(o.site.city || ""))) || "nanaimo";
+  const leadSiteId = portal ? await sb.from("sites").select("id, city").eq("domain", o.site.host).then((r: any) => String((r.data || []).find((s: any) => String(s.city || "").toLowerCase().replace(/\s+/g, "-") === city)?.id || ""), () => "") : o.site.id;
   const agent = o.site.name === "us" ? "the agent" : o.site.name;
-  const ctx: any = { city, host: o.site.host, origin: o.origin, page: o.page, siteId: o.site.id, agent, agentEmail: o.site.agentEmail || "" };
+  const ctx: any = { city, host: o.site.host, origin: o.origin, page: o.page, siteId: leadSiteId, agent, agentEmail: o.site.agentEmail || "" };
   const system = `You are the automated assistant on ${o.site.host}, a real estate website for ${agent}, a licensed REALTOR® in British Columbia. The visitor is browsing ${o.page || "the site"} (city: ${titleCity(city)}). Today is ${new Date().toISOString().slice(0, 10)}.
 
 Rules:

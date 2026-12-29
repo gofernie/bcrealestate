@@ -1,8 +1,11 @@
+import { withoutFocus } from "./siteFocus";
 import { monthStatus } from "./monthComplete";
 /* Shared market-pulse math. Single source of truth for the "Market read" on Market Intel and the homepage. */
 const RANK_ALIAS: Record<string, string> = { courtenay: "Comox Valley", comox: "Comox Valley", cumberland: "Comox Valley", "comox-valley": "Comox Valley", parksville: "Parksville / Qualicum", "qualicum-beach": "Parksville / Qualicum", "nanoose-bay": "Parksville / Qualicum", "french-creek": "Parksville / Qualicum", "saanich-east": "Saanich", "saanich-west": "Saanich", "mill-bay": "Malahat / Mill Bay", "shawnigan-lake": "Malahat / Mill Bay", "cobble-hill": "Malahat / Mill Bay", "port-hardy": "North Island", "port-mcneill": "North Island", "salt-spring-island": "Gulf Islands", "gabriola-island": "Gulf Islands" };
 
-export async function getMarketPulse(supabase: any, cityInput: string) {
+/* site-focus-v1: city-wide figures, so a specialist site's focus is left out */
+export const getMarketPulse = (supabase: any, cityInput: string) => withoutFocus(() => cityMarketPulse(supabase, cityInput));
+async function cityMarketPulse(supabase: any, cityInput: string) {
   const city = String(cityInput || "nanaimo").toLowerCase().trim();
   const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   const cityDatabaseKeys = Array.from(new Set([city, city.replace(/-/g, " ")]));

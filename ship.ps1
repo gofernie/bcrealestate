@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory = $true)][string]$m)
 Set-Location $PSScriptRoot
+& "$PSScriptRoot\scripts\linux-sharp.ps1"; if ($LASTEXITCODE -ne 0) { "Linux sharp files missing - NOT deploying"; exit 1 }
 git add -A
 if (git status --porcelain) { git commit -m $m } else { "Nothing new to commit" }
 git push
