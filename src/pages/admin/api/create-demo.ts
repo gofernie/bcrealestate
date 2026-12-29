@@ -28,20 +28,29 @@ export const POST: APIRoute = async ({ request, url }) => {
     const { data: tpl, error: tErr } = await sb.from("sites").select("*").eq("id", TEMPLATE_SITE_ID).single();
     if (tErr || !tpl) return json({ error: "Template site not found. " + (tErr?.message || "") }, 500);
 
+    // existing-agent-v1: an email already on file means a second site for that agent: same login, contacts and details, nothing about them changed
+    const email = String(b.email || "").trim();
+    const { data: known, error: kErr } = email ? await sb.from("agents").select("id, name").ilike("email", email.replace(/[\\%_]/g, "\\$&")).limit(1) : { data: null, error: null };
+    if (kErr) return json({ error: "Agent lookup failed: " + kErr.message }, 500);
+    let agent: any = known?.[0] || null;
+    const isNew = !agent;
+    if (isNew) {
     const { data: au, error: uErr } = await sb.auth.admin.createUser({ email: `${slug}@demo.bc.realestate`, email_confirm: true, user_metadata: { demo: true, name } });
     if (uErr || !au?.user) return json({ error: "Login account create failed: " + (uErr?.message || "") }, 500);
     const authId = au.user.id;
 
-    const { data: agent, error: aErr } = await sb.from("agents").upsert({ id: authId,
+    const { data: made, error: aErr } = await sb.from("agents").upsert({ id: authId,
       name,
-      email: b.email || null,
+      email: email || null,
       domain,
       title: b.title || "REALTOR\u00AE",
       brokerage: b.brokerage || null,
       phone: b.phone || null,
       photo_url: b.photo_url || null,
     }).select("id").single();
-    if (aErr || !agent) { await sb.auth.admin.deleteUser(authId); return json({ error: "Agent insert failed: " + (aErr?.message || "") }, 500); }
+    if (aErr || !made) { await sb.auth.admin.deleteUser(authId); return json({ error: "Agent insert failed: " + (aErr?.message || "") }, 500); }
+    agent = made;
+    }
 
     const extras = (Array.isArray(b.extras) ? b.extras : []).map((c: any) => String(c).toLowerCase()).filter((c: string) => c && c !== city);
     const row: any = { ...tpl };
@@ -65,7 +74,7 @@ export const POST: APIRoute = async ({ request, url }) => {
 
     const { data: site, error: sErr } = await sb.from("sites").insert(row).select("id").single();
     if (sErr || !site) {
-      await sb.from("agents").delete().eq("id", agent.id); await sb.auth.admin.deleteUser(authId);
+      if (isNew) { await sb.from("agents").delete().eq("id", agent.id); await sb.auth.admin.deleteUser(agent.id); }
       return json({ error: "Site insert failed: " + (sErr?.message || "") }, 500);
     }
     // demo-guide-v2: copy the template site's demo guide(s) for this city (e.g. "How much are houses in Nanaimo BC?")

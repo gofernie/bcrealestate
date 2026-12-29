@@ -4,7 +4,7 @@
 // Try one locally without saving it:  ?focus=area:upper-lantzville,lower-lantzville;place:Lantzville   (?focus=off to stop)
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export type SiteFocus = { areas: string[]; types: string[]; waterfront: boolean; view: boolean; minAcres: number; place: string };
+export type SiteFocus = { areas: string[]; types: string[]; waterfront: boolean; water: string; view: boolean; minAcres: number; place: string };
 
 export const FOCUS_TYPES: Record<string, { label: string; noun: string; page: string; rows: string[] }> = {
   house: { label: "Homes", noun: "houses", page: "homes", rows: ["house", "houses", "home", "homes"] },
@@ -13,6 +13,9 @@ export const FOCUS_TYPES: Record<string, { label: string; noun: string; page: st
   mobile: { label: "Mobile homes", noun: "mobile homes", page: "mobile-homes", rows: ["mobile", "mobiles", "mobile-home", "mobile-homes", "manufactured"] },
   land: { label: "Lots / land", noun: "lots", page: "land", rows: ["land", "lot", "lots"] },
 };
+
+/** Kinds of waterfront, as stored in listing_rows.waterfront_type. "" = any water. */
+export const FOCUS_WATER: Record<string, string> = { oceanfront: "Oceanfront only", lakefront: "Lakefront only", riverfront: "Riverfront only" };
 
 const slug = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const list = (v: unknown) => (Array.isArray(v) ? v : []).map(slug).filter(Boolean);
@@ -24,6 +27,7 @@ export function parseFocus(raw: any): SiteFocus | null {
     areas: [...new Set(list(raw.areas))],
     types: [...new Set(list(raw.types))].filter((t) => FOCUS_TYPES[t]),
     waterfront: raw.waterfront === true,
+    water: raw.waterfront === true && FOCUS_WATER[raw.water] ? String(raw.water) : "",
     view: raw.view === true,
     minAcres: Math.max(0, Math.min(1000, Number(raw.minAcres) || 0)),
     place: String(raw.place || "").replace(/[<>]/g, "").trim().slice(0, 60),
@@ -48,6 +52,7 @@ function listingClause(f: SiteFocus): string {
   if (f.areas.length) c.push(`normalized_area.in.(${quoted([...new Set(f.areas.flatMap((a) => [a, a.replace(/-/g, " ")]))])})`);
   if (f.types.length) c.push(`normalized_type.in.(${quoted(f.types.flatMap((t) => FOCUS_TYPES[t].rows))})`);
   if (f.waterfront) c.push("waterfront.is.true");
+  if (f.water) c.push(`waterfront_type.eq.${f.water}`);
   if (f.view) c.push("view_type.not.is.null");
   if (f.minAcres) {
     c.push(`or(lot_size_acres.gte.${f.minAcres},lot_size_sqft.gte.${Math.round(f.minAcres * 43560)})`);
@@ -96,7 +101,7 @@ export function focusWords(cityTitle: string, f: SiteFocus | null = currentFocus
   const place = f.place || (f.areas.length === 1 ? f.areas[0].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : cityTitle);
   const types = f.types.map((t) => FOCUS_TYPES[t].noun);
   const what = types.length > 1 ? types.slice(0, -1).join(", ") + " and " + types.at(-1) : types[0] || (f.minAcres && !f.waterfront && !f.view ? "acreages" : "homes");
-  const noun = [f.waterfront ? "waterfront" : f.view ? "view" : "", f.minAcres && what !== "acreages" ? "acreage" : "", what].filter(Boolean).join(" ");
+  const noun = [f.waterfront ? f.water || "waterfront" : f.view ? "view" : "", f.minAcres && what !== "acreages" ? "acreage" : "", what].filter(Boolean).join(" ");
   return { place, noun, plain: noun === "homes" };
 }
 
@@ -129,6 +134,7 @@ function previewFocus(text: string): SiteFocus | null {
     const [k, v = ""] = part.split(":").map((x) => x.trim());
     if (k === "area") raw.areas = v.split(","); else if (k === "type") raw.types = v.split(",");
     else if (k === "acres") raw.minAcres = v; else if (k === "place") raw.place = v; else if (k === "waterfront" || k === "view") raw[k] = true;
+    else if (FOCUS_WATER[k]) { raw.waterfront = true; raw.water = k; }
   }
   return parseFocus(raw);
 }
