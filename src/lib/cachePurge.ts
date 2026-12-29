@@ -62,3 +62,12 @@ export async function purgeHost(domain: string): Promise<boolean> {
     return r.ok;
   } catch (e) { console.error("host purge failed", e); return false; }
 }
+
+/** Drop pages by tag, from production or localhost (directory-v1). */
+export async function purgeTags(list: string[]): Promise<void> {
+  const tags = list.filter(isPurgeTag); if (!tags.length) return;
+  try {
+    if (!import.meta.env.DEV) { await purgeCache({ tags }); return; }
+    await fetch(PROD_ORIGIN + "/api/purge-cache", { method: "POST", headers: { "content-type": "application/json", "x-purge-token": purgeToken(import.meta.env.SUPABASE_SERVICE_ROLE_KEY) }, body: JSON.stringify({ tags }) });
+  } catch (e) { console.error("tag purge failed", e); }
+}

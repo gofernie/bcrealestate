@@ -1,0 +1,154 @@
+---
+// directory-v1: one place in a site's list: the agent's notes, the facts, and homes for sale there or close by.
+import { createClient } from "@supabase/supabase-js";
+import Layout from "../../../../layouts/Layout.astro";
+import SiteNav from "../../../../components/SiteNav.astro";
+import ListingCard from "../../../../components/ListingCard.astro";
+import IntentModalController from "../../../../components/IntentModalController.astro";
+import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
+import { getSite } from "../../../../lib/getSite";
+import { getNavIntentPages } from "../../../../lib/getNavIntentPages";
+import { siteForRequest } from "../../../../lib/buildings";
+import { loadDirectory, dirPath, entryPath, slugify } from "../../../../lib/directories";
+import { listingAddress, matchStrength } from "../../../../lib/placeMatch";
+import { bannerArt, brandTone } from "../../../../lib/heroArt";
+import { loadLandmarks } from "../../../../lib/landmarks";
+export const prerender = false;
+
+const city = String(Astro.params.city || "").toLowerCase();
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const owner: any = await siteForRequest(supabase, Astro.url, city);
+const preview = Astro.url.searchParams.has("preview");
+const found = await loadDirectory(supabase, owner?.id, city, String(Astro.params.dir || ""), preview);
+if (!found) return Astro.redirect(`/${city}`, 302);
+const { dir, entries } = found;
+const pv = String(Astro.url.searchParams.get("siteDomain") || "").trim();
+const qs = pv ? `?siteDomain=${encodeURIComponent(pv)}` : "";
+const e = entries.find((x) => x.slug === slugify(Astro.params.entry));
+if (!e) return Astro.redirect(dirPath(dir) + qs, 302);
+if (dir.kind === "parks") return Astro.redirect(entryPath(dir, e.slug), 301);
+
+const site: any = (await getSite(owner?.domain, city)) || owner;
+await loadLandmarks(site);
+const navIntentPages = await getNavIntentPages(supabase, city);
+const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+// Homes at the matched addresses if any were given; otherwise the closest ones within 2 km of the pin
+const KM = 2;
+const spaced = city.replace(/-/g, " ");
+let homes: any[] = [];
+const atAddress = e.matchAddresses.length > 0;
+const hasPin = e.lat != null && e.lng != null;
+if (atAddress || hasPin) {
+  let q = supabase.from("listing_rows").select("*").eq("status", "A").in("normalized_city", [...new Set([city, spaced])]).order("listed_at", { ascending: false }).limit(1000);
+  if (!atAddress) { const dLat = KM / 111, dLng = KM / (111 * Math.cos((e.lat! * Math.PI) / 180)); q = q.gte("lat", e.lat! - dLat).lte("lat", e.lat! + dLat).gte("lng", e.lng! - dLng).lte("lng", e.lng! + dLng); }
+  const { data, error } = await q;
+  if (error) console.error("[directory] homes failed:", error.message);
+  if (atAddress) homes = (data || []).filter((l: any) => matchStrength(listingAddress(l), e.matchAddresses) > 0);
+  else {
+    const km = (l: any) => { const r = Math.PI / 180, a = Math.sin(((l.lat - e.lat!) * r) / 2) ** 2 + Math.cos(e.lat! * r) * Math.cos(l.lat * r) * Math.sin(((l.lng - e.lng!) * r) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(a)); };
+    homes = (data || []).map((l: any) => ({ l, d: km(l) })).filter((x) => x.d <= KM).sort((a, b) => a.d - b.d).slice(0, 6).map((x) => x.l);
+  }
+  homes = homes.map((l: any) => ({ ...l, listing_brokerage: String(l.listing_brokerage || l?.raw?.office?.brokerageName || l?.raw?.agents?.[0]?.brokerage?.name || "").trim() }));
+}
+const cardImg = (l: any) => { const f = Array.isArray(l?.images) ? l.images[0] : null; return l?.image_url || (typeof f === "string" ? f : f?.highRes || f?.mediumRes || f?.lowRes || f?.url || "") || ""; };
+const others = entries.filter((x) => x.slug !== e.slug).slice(0, 6);
+const seed = [...e.slug].reduce((t, c) => t + c.charCodeAt(0), 0);
+const art = bannerArt(site, "area", seed, brandTone(site?.accent_color, seed, site?.colour_mode), city, "");
+const photo = !e.photo ? "" : !import.meta.env.DEV ? `/.netlify/images?url=${encodeURIComponent(e.photo)}&w=1800&fm=webp&q=72` : e.photo;
+const { data: agent } = owner?.agent_id ? await supabase.from("agents").select("name").eq("id", owner.agent_id).maybeSingle() : { data: null };
+const first = owner?.team_members?.length > 1 ? "" : String(site?.agent_name || agent?.name || "").trim().split(/\s+/)[0] || "";
+const isDraft = e.status !== "published" || dir.status !== "published";
+const desc = (e.summary || `${e.name} in ${cityLabel}: local notes and homes for sale nearby.`).slice(0, 300);
+---
+<Layout title={`${e.name}, ${cityLabel} | ${dir.title}`} description={desc} accentColor={site?.accent_color || "#2f5a4a"} city={city} site={site} robots={isDraft ? "noindex, nofollow" : ""}>
+  {isDraft && <div class="de-draft">Draft preview. This page isn't public yet.</div>}
+  <SiteNav city={city} site={site} areas={[]} types={[]} intentPages={navIntentPages} showAreaNav={false} />
+  <main class="de">
+    <section class="de-hero">
+      <div class="de-copy">
+        <Breadcrumbs city={city} site={site} crumbs={[{ label: dir.title, href: dirPath(dir) + qs }, { label: e.name }]} />
+        <h1>{e.name}<span>.</span></h1>
+        {e.address && <p class="de-addr">{e.address}</p>}
+        {e.summary && <p class="de-sum">{e.summary}</p>}
+        {homes.length > 0 && <a class="de-btn" href="#homes">{atAddress ? `See ${homes.length} for sale here` : "Homes for sale nearby"}</a>}
+      </div>
+      <div class="de-pic">
+        {photo ? <img src={photo} alt={e.name} loading="eager" fetchpriority="high" decoding="async" /> : <div class="de-art" style={`background:${art.bg}`} aria-hidden="true" set:html={art.svg} />}
+        {e.photo && e.photoCredit && <small>{e.photoCredit}</small>}
+      </div>
+    </section>
+
+    <div class="de-cols">
+      <div>
+        {e.myTake && (
+          <section class="de-sec">
+            <h2>{first ? `${first}'s take on ${e.name}` : `About ${e.name}`}</h2>
+            {e.myTake.split(/\n\s*\n/).map((p) => <p>{p.trim()}</p>)}
+          </section>
+        )}
+        {hasPin && <section class="de-sec"><h2>Where it is</h2><div class="de-map" id="de-map" data-lat={e.lat} data-lng={e.lng} role="region" aria-label={`Map showing ${e.name}`}></div></section>}
+      </div>
+      {(e.facts.length > 0 || e.highlights.length > 0) && (
+        <aside class="de-side">
+          <h2>At a glance</h2>
+          {e.facts.length > 0 && <dl>{e.facts.map((f) => <div><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
+          {e.highlights.length > 0 && <ul>{e.highlights.map((h) => <li>{h}</li>)}</ul>}
+        </aside>
+      )}
+    </div>
+
+    {(homes.length > 0 || atAddress) && (
+      <section class="de-band" id="homes">
+        <h2>{atAddress ? `Homes for sale at ${e.name}` : `Homes for sale near ${e.name}`}</h2>
+        {homes.length ? <><p class="de-mute">{atAddress ? "Matched by address from current listings." : `The closest homes, all within ${KM} km.`}</p><div class="de-homes">{homes.map((l: any, i: number) => <div><ListingCard listing={l} image={cardImg(l)} priority={i < 2} /></div>)}</div></> : <p>Nothing is listed here right now. New listings show up on this page on their own.</p>}
+      </section>
+    )}
+
+    {others.length > 0 && (
+      <section class="de-sec">
+        <h2>More {dir.title.toLowerCase()}</h2>
+        <div class="de-more">{others.map((o) => <a href={entryPath(dir, o.slug) + qs}><b>{o.name}</b>{o.address && <span>{o.address}</span>}</a>)}</div>
+        <p><a class="de-all" href={dirPath(dir) + qs}>See all {dir.title.toLowerCase()} →</a></p>
+      </section>
+    )}
+    <p class="de-mute de-note">Details can change. Confirm anything that matters to your decision before you rely on it.</p>
+  </main>
+  {homes.length > 0 && <IntentModalController listings={homes} />}
+  {hasPin && <>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script is:inline src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script is:inline>
+    (function () {
+      var el = document.getElementById("de-map"); if (!el || !window.L) return;
+      var at = [Number(el.dataset.lat), Number(el.dataset.lng)], map = L.map(el, { scrollWheelZoom: false }).setView(at, 14);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+      L.circleMarker(at, { radius: 10, weight: 3, color: "#fff", fillColor: getComputedStyle(el).getPropertyValue("--accent").trim() || "#2f5a4a", fillOpacity: 1 }).addTo(map);
+    })();
+    </script>
+  </>}
+</Layout>
+<style>
+  .de-draft { background: #8a6d1f; color: #fff; text-align: center; font: 600 14px "DM Sans", system-ui, sans-serif; padding: 8px 16px; }
+  .de { width: min(1400px, calc(100% - 80px)); margin: 0 auto; padding: 24px 0 40px; color: var(--ink); }
+  .de h2 { margin: 0 0 14px; font-family: Fraunces, Georgia, serif; font-weight: 650; letter-spacing: -.02em; font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.12; }
+  .de-hero { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); gap: 44px; align-items: center; }
+  .de-hero h1 { margin: 14px 0 0; color: #111; font-family: Fraunces, Georgia, serif; font-size: clamp(2.3rem, 3.5vw, 3.12rem); font-weight: 650; letter-spacing: -.012em; line-height: 1.04; overflow-wrap: break-word; } .de-hero h1 span { color: var(--accent); }
+  .de-addr { margin: 12px 0 0; font-weight: 600; } .de-sum { max-width: 560px; margin: 16px 0 0; font-size: 1.05rem; line-height: 1.55; }
+  .de-btn { display: inline-flex; align-items: center; min-height: 44px; margin-top: 24px; padding: 0 18px; border-radius: 3px; background: var(--accent); color: #fff; font-size: .88rem; font-weight: 700; text-decoration: none; }
+  .de-pic { position: relative; height: 400px; overflow: hidden; border: 1px solid rgba(18,58,90,.09); background: #e9f1f5; } .de-pic img, .de-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .de-art :global(svg) { position: absolute; right: 0; bottom: 0; height: 100%; width: auto; max-width: none; }
+  .de-pic small { position: absolute; right: 0; bottom: 0; padding: 4px 9px; background: rgba(12,18,28,.62); color: #fff; font-size: .72rem; }
+  .de-cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 48px; align-items: start; margin-top: 44px; } .de-cols:not(:has(aside)) { grid-template-columns: minmax(0, 1fr); }
+  .de-sec { margin: 0 0 44px; } .de-sec > p { max-width: 70ch; margin: 0 0 14px; font-size: 1.03rem; line-height: 1.65; }
+  .de-map { height: 340px; border: 1px solid rgba(0,0,0,.1); border-radius: 6px; isolation: isolate; }
+  .de-side { padding: 22px; background: #fff; border: 1px solid rgba(18,58,90,.09); border-top: 3px solid var(--accent); } .de-side h2 { font-size: 1.35rem; }
+  .de-side dl { margin: 0; } .de-side dl div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid #ececec; font-size: .92rem; } .de-side dt { color: #5f666c; } .de-side dd { margin: 0; font-weight: 700; text-align: right; }
+  .de-side ul { list-style: none; display: grid; gap: 9px; margin: 18px 0 0; padding: 0; } .de-side li { position: relative; padding-left: 20px; } .de-side li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+  .de-band { margin: 0 0 44px; padding: 40px 0; background: var(--band-cool, #eeede9); box-shadow: 0 0 0 100vmax var(--band-cool, #eeede9); clip-path: inset(0 -100vmax); scroll-margin-top: 80px; }
+  .de-homes { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 18px; margin-top: 18px; } .de-homes :global(.card-brokerage) { transform: none !important; margin-top: auto !important; padding-top: 10px !important; }
+  .de-more { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 16px; } .de-more a { display: grid; gap: 4px; padding: 16px; background: #fff; border: 1px solid rgba(0,0,0,.1); border-radius: 6px; color: inherit; text-decoration: none; } .de-more a:hover { border-color: var(--accent); } .de-more span { color: #5f666c; font-size: .86rem; }
+  .de-all { color: var(--accent); font-weight: 700; } .de-mute { color: #5f666c; margin: 0; } .de-note { font-size: .84rem; }
+  .de a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  @media (max-width: 900px) { .de { width: calc(100% - 32px); } .de-hero, .de-cols { grid-template-columns: minmax(0, 1fr); gap: 26px; } .de-pic { height: 260px; order: -1; } .de-cols { margin-top: 32px; } .de-side { order: -1; } }
+</style>

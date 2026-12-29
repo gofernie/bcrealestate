@@ -14,10 +14,12 @@ import {
   getMobileHomePark,
   mobileHomeParks,
 } from "../../data/mobileHomeParks";
+import { refreshParks, parkForListing } from "../../lib/parks";
 
 export const prerender = false;
 
 const slug = Astro.params.slug || "";
+await refreshParks(0); // directory-v1: parks are edited at /admin/directory
 const park = getMobileHomePark(slug);
 
 if (!park) {
@@ -53,67 +55,6 @@ const accentColor =
 const navIntentPages =
   await getNavIntentPages(supabase, city);
 
-const normalizeMatchText = (value: unknown) =>
-  String(value || "")
-    .toLowerCase()
-    .replace(/\bstreet\b/g, "st")
-    .replace(/\broad\b/g, "rd")
-    .replace(/\bavenue\b/g, "ave")
-    .replace(/\bdrive\b/g, "dr")
-    .replace(/\blane\b/g, "ln")
-    .replace(/\bplace\b/g, "pl")
-    .replace(/\bcrescent\b/g, "cres")
-    .replace(/\bhighway\b/g, "hwy")
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-const getListingAddressText = (listing: any) =>
-  normalizeMatchText(
-    listing?.address ||
-    listing?.raw?.address?.addressKey ||
-    ""
-  );
-
-const hasExactCivicAddress = (
-  listing: any,
-  address: string
-) => {
-  const listingAddress = getListingAddressText(listing);
-  const normalizedAddress = normalizeMatchText(address);
-  const streetNumber =
-    normalizedAddress.match(/^\d+/)?.[0] || "";
-  const streetWords = normalizedAddress
-    .replace(/^\d+\s*/, "")
-    .split(" ")
-    .filter(Boolean);
-
-  if (
-    !listingAddress ||
-    !streetNumber ||
-    streetWords.length === 0
-  ) {
-    return false;
-  }
-
-  const addressTokens = listingAddress.split(" ");
-  const numberIndex = addressTokens.indexOf(streetNumber);
-
-  if (numberIndex === -1) return false;
-
-  const wordsAfterNumber = addressTokens.slice(
-    numberIndex + 1,
-    numberIndex + 1 + streetWords.length
-  );
-
-  return streetWords.every(
-    (word, index) => wordsAfterNumber[index] === word
-  );
-};
-
-const hasExactParkCivicAddress = (listing: any) =>
-  hasExactCivicAddress(listing, park.address);
-
 const { data: allMobileListings = [], error: listingsError } =
   await supabase
     .from("listing_rows")
@@ -131,7 +72,7 @@ if (listingsError) {
 }
 
 const parkListings = allMobileListings.filter(
-  (listing: any) => hasExactParkCivicAddress(listing)
+  (listing: any) => parkForListing(listing)?.slug === park.slug // directory-v1: also parks known by street name only (Deerwood, Valley Oak)
 );
 
 const parkListingCount = parkListings.length;
@@ -192,7 +133,7 @@ const getFirstListingImage = (listing: any) => {
 };
 
 const heroListing = parkListings[0] || null;
-const heroImage = getFirstListingImage(heroListing);
+const heroImage = park.photo || getFirstListingImage(heroListing);
 
 const heroPrice = heroListing?.price
   ? `$${Number(heroListing.price).toLocaleString()}`
@@ -265,7 +206,7 @@ const comparisonParks = [park, ...relatedParks].map(
     ...item,
     listingCount: allMobileListings.filter(
       (listing: any) =>
-        hasExactCivicAddress(listing, item.address)
+        parkForListing(listing)?.slug === item.slug
     ).length,
   })
 );
@@ -416,7 +357,7 @@ const pageDescription =
                   >
                     <img
                       src={heroImage}
-                      alt={`Mobile home currently listed in ${park.name}`}
+                      alt={park.photo ? park.name : `Mobile home currently listed in ${park.name}`}
                       width="900"
                       height="700"
                       loading="eager"
@@ -812,8 +753,7 @@ const pageDescription =
                   <>
                     <p>
                       Showing active mobile-home listings
-                      matched to this park using its exact civic
-                      address.
+                      matched to this park by address.
                     </p>
 
                     <div class="listing-grid">

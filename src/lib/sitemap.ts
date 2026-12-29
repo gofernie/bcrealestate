@@ -1,3 +1,4 @@
+import { publishedDirectories, dirPath, entryPath } from "./directories";
 import { areaTwins } from "./areaTwins";
 import { createClient } from "@supabase/supabase-js";
 import { storiesFor } from "./stories";
@@ -84,6 +85,16 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
       add(`${base}/${city}/${kind}`);
       add(`${base}/${city}/${kind}/${slug}`, r.updated_at ? String(r.updated_at).slice(0, 10) : undefined);
     }
+  }
+  // directory-v1: lists and their pages (parks keep their old addresses, and belong to one domain)
+  for (const { dir, entries } of await publishedDirectories(supabase, siteIds)) {
+    if (!cities.includes(dir.city)) continue;
+    add(base + dirPath(dir));
+    if (dir.kind !== "parks") for (const e of entries) add(base + entryPath(dir, e.slug), e.updated_at ? String(e.updated_at).slice(0, 10) : undefined);
+  }
+  if (host === PRIMARY) { // park pages live on bc.realestate (nanaimomobiles.com sends them here)
+    const { data: parks } = await supabase.from("directory_entries").select("slug, updated_at, directories!inner(kind, status)").eq("directories.kind", "parks").eq("directories.status", "published").eq("status", "published");
+    for (const p of (parks || []) as any[]) add(`${base}/parks/${p.slug}`, p.updated_at ? String(p.updated_at).slice(0, 10) : undefined);
   }
   for (const s of storiesFor(host)) if (cities.includes(s.city)) add(`${base}/${s.city}/guides/${s.slug}`, s.updated_at); // cedar-bowl-story-v1
   return Array.from(out.values()).sort((a, b) => a.loc.localeCompare(b.loc));

@@ -1,0 +1,199 @@
+---
+// directory-v1: make a list for a site (parks, beaches, marinas...) and a page for each entry. Agents can use it for their own sites.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { createClient } from "@supabase/supabase-js";
+import { rowToDir, rowToEntry, dirPath, entryPath, tableMissing } from "../../lib/directories";
+export const prerender = false;
+
+const acc: any = (Astro.locals as any).adminAccess || {};
+const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const q = Astro.url.searchParams;
+let siteId = [q.get("site_id"), q.get("site"), acc.currentSiteId].map((v) => String(v || "")).find((v) => uuidRe.test(v)) || "";
+if (!acc.isPlatformAdmin && !(acc.siteIds || []).includes(siteId)) siteId = acc.siteIds?.[0] || "";
+const { data: site } = siteId ? await db.from("sites").select("id, site_name, domain, city, primary_city").eq("id", siteId).maybeSingle() : ({ data: null } as any);
+const domain = String(site?.domain || "").replace(/^www\./, "");
+const { data: dirRows, error } = site ? await db.from("directories").select("*, directory_entries(count)").eq("site_id", siteId).order("title") : ({ data: [], error: null } as any);
+const setup = !!error && tableMissing(error);
+const dirs = (dirRows || []).map((r: any) => ({ ...rowToDir(r), count: r.directory_entries?.[0]?.count || 0 }));
+const dir = dirs.find((d: any) => d.id === q.get("dir")) || null;
+const { data: entryRows } = dir ? await db.from("directory_entries").select("*").eq("directory_id", dir.id).order("name") : ({ data: [] } as any);
+const entries = (entryRows || []).map(rowToEntry);
+const editing = dir ? entries.find((e: any) => e.id === q.get("id")) || null : null;
+const mode = !site || setup ? "none" : dir && (editing || q.has("new")) ? "entry" : dir ? "dir" : q.has("newlist") ? "newlist" : "lists";
+const sq = `site_id=${encodeURIComponent(siteId)}`;
+const canImport = mode === "lists" && acc.isPlatformAdmin && domain === "nanaimomobiles.com" && !dirs.some((d: any) => d.kind === "parks");
+const parks = dir?.kind === "parks";
+// park pages live on bc.realestate; everything else on the site itself
+const live = (path: string, preview = false) => { const host = parks && path.startsWith("/parks/") ? "bc.realestate" : domain; const p = preview ? "preview=1" : ""; return import.meta.env.DEV ? `${path}?${host === "bc.realestate" ? "" : `siteDomain=${encodeURIComponent(host)}`}${p ? "&" + p : ""}` : `https://${host}${path}${p ? "?" + p : ""}`; };
+const thing = dir?.singular || "place";
+const QUESTIONS = [`What would you tell a buyer about this ${thing}?`, "What's the best thing about it?", "Anything they should know or watch for?"];
+const boot = JSON.stringify({ siteId, dir, entry: editing, questions: QUESTIONS, parks }).replace(/</g, "\\u003c");
+const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric" }) : "");
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Directory · Locus Admin</title>
+  {mode === "entry" && <><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" /><script is:inline src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></>}
+  <style is:global>
+    body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    .dx { max-width: 1000px; margin: 0 auto; padding: 24px 20px 80px; } .dx *, .dx *::before { box-sizing: border-box; }
+    .dx h1 { margin: 0 0 4px; font-size: 1.6rem; } .dx h2 { font-size: 1.05rem; margin: 0 0 12px; }
+    .dx .sub { color: #5d6868; margin: 0 0 18px; max-width: 720px; line-height: 1.5; } .dx .muted { color: #667171; font-size: 13px; }
+    .dx .step { background: #fff; border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
+    .dx table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; font-size: 14px; } .dx th, .dx td { text-align: left; padding: 11px 12px; border-bottom: 1px solid #eef1f0; vertical-align: middle; } .dx th { font-size: 12px; color: #5d6868; background: #fbfbfa; }
+    .dx .pill { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; background: #f3efe4; color: #7a5f17; } .dx .pill.on { background: #e3f2e8; color: #2a6d3e; }
+    .dx button, .dx .btn { font: 600 13px "DM Sans", system-ui, sans-serif; border: 1px solid #1a3a5c; background: #1a3a5c; color: #fff; padding: 9px 14px; border-radius: 3px; cursor: pointer; text-decoration: none; display: inline-block; } .dx .ghost { background: #fff; color: #1a3a5c; } .dx .warn { background: #fff; color: #a33; border-color: #d9b3b3; } .dx button:disabled { opacity: .55; cursor: wait; }
+    .dx .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .dx .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .dx .full { grid-column: 1 / -1; }
+    .dx label { display: block; font-size: 13px; font-weight: 700; color: #3d4a4a; margin-bottom: 4px; } .dx input, .dx select, .dx textarea { font: 15px "DM Sans", system-ui, sans-serif; padding: 9px 10px; border: 1px solid #cdd5d2; border-radius: 6px; width: 100%; background: #fff; color: inherit; } .dx textarea { min-height: 84px; resize: vertical; } .dx .hint { font-size: 12.5px; color: #667171; margin-top: 4px; }
+    .dx .note { background: #fff6e5; border: 1px solid #f0d9a8; border-radius: 8px; padding: 12px 14px; font-size: 14px; margin: 0 0 16px; } .dx #map { height: 300px; border-radius: 8px; border: 1px solid #d6dcda; margin-top: 10px; isolation: isolate; } .dx .shot { display: block; max-width: 280px; max-height: 180px; border-radius: 6px; margin-top: 10px; } .dx .shot[hidden] { display: none; }
+    .dx .bar { position: sticky; bottom: 0; z-index: 5; background: #f6f5f1; padding: 14px 0; margin-top: 16px; border-top: 1px solid #e3e6e4; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .dx .msg { font-size: 14px; } .dx .msg.ok { color: #2a6d3e; } .dx .msg.err { color: #a33; }
+    .dx :is(a, button, input, select, textarea):focus-visible { outline: 2.5px solid #2f6f73; outline-offset: 2px; }
+    @media (max-width: 700px) { .dx .grid { grid-template-columns: 1fr; } .dx table, .dx tbody, .dx tr, .dx td { display: block; } .dx thead { display: none; } .dx td { border: 0; padding: 6px 12px; } .dx tr { border-bottom: 1px solid #e3e6e4; padding: 8px 0; } }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <main class="dx">
+    {mode === "none" && <>
+      <h1>Directory</h1>
+      {!site ? <p class="sub">Pick a site in the switcher above. A list belongs to one site.</p> : <div class="note">One-time setup: run the migration <code>20261229020000_directories.sql</code> in the Supabase SQL editor, then reload this page.</div>}
+    </>}
+
+    {(mode === "lists" || mode === "newlist") && <>
+      <h1>Directory</h1>
+      <p class="sub">Make a list of local places, such as mobile home parks, beaches or marinas. Each one gets its own page with your notes and the homes for sale there or nearby. Lists for <b>{site.site_name || domain}</b> only show on that site.</p>
+    </>}
+    {mode === "lists" && <>
+      {canImport && <div class="note"><b>Your Nanaimo parks aren't in here yet.</b> Move them in to edit them yourself. Their pages keep the same web addresses.<div class="row" style="margin-top:10px"><button id="import">Move the parks in</button><span class="msg" id="msg" role="status"></span></div></div>}
+      <div class="row" style="margin-bottom:12px"><a class="btn" href={`/admin/directory?newlist=1&${sq}`}>+ New list</a></div>
+      {dirs.length ? <table><thead><tr><th>List</th><th>Pages</th><th>Status</th><th></th></tr></thead><tbody>
+        {dirs.map((d: any) => <tr><td><b>{d.title}</b></td><td>{d.count}</td><td><span class:list={["pill", { on: d.status === "published" }]}>{d.status === "published" ? "Live" : "Draft"}</span></td><td><a class="btn ghost" href={`/admin/directory?dir=${d.id}&${sq}`}>Open</a></td></tr>)}
+      </tbody></table> : <p class="muted">No lists yet.</p>}
+    </>}
+
+    {(mode === "newlist" || mode === "dir") && <>
+      {mode === "dir" && <><p><a href={`/admin/directory?${sq}`}>← All lists</a></p><h1>{dir.title}</h1><p class="sub">{entries.filter((e: any) => e.status === "published").length} live, {entries.filter((e: any) => e.status !== "published").length} draft{dir.status !== "published" && ". The list is a draft, so none of it shows to visitors yet"}. <a href={live(dirPath(dir), dir.status !== "published")} target="_blank">View the list ↗</a></p></>}
+      {mode === "dir" && <>
+        <div class="row" style="margin-bottom:12px"><a class="btn" href={`/admin/directory?dir=${dir.id}&new=1&${sq}`}>+ Add a {thing}</a><span class="msg" id="msg" role="status"></span></div>
+        {entries.length > 0 && <table><thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>
+          {entries.map((e: any) => <tr>
+            <td><b>{e.name}</b>{!e.myTake && <div class="muted">No personal notes yet</div>}</td><td class="muted">{e.address}</td>
+            <td><span class:list={["pill", { on: e.status === "published" }]}>{e.status === "published" ? "Live" : "Draft"}</span></td><td class="muted">{when(e.updatedAt)}</td>
+            <td><div class="row"><a class="btn ghost" href={`/admin/directory?dir=${dir.id}&id=${e.id}&${sq}`} aria-label={`Edit ${e.name}`}>Edit</a><a class="btn ghost" href={live(entryPath(dir, e.slug), e.status !== "published" || dir.status !== "published")} target="_blank" aria-label={`View ${e.name}`}>View</a><button class="ghost" data-act="statusEntry" data-id={e.id} data-status={e.status === "published" ? "draft" : "published"} aria-label={`${e.status === "published" ? "Hide" : "Publish"} ${e.name}`}>{e.status === "published" ? "Hide" : "Publish"}</button><button class="warn" data-act="deleteEntry" data-id={e.id} aria-label={`Delete ${e.name}`}>Delete</button></div></td>
+          </tr>)}
+        </tbody></table>}
+      </>}
+      <form class="step" id="dirform">
+        <h2>{mode === "dir" ? "List settings" : "New list"}</h2>
+        <div class="grid">
+          <div><label for="d-title">Name of the list</label><input id="d-title" name="title" required maxlength="80" placeholder="Beaches" value={dir?.title || ""} /></div>
+          <div><label for="d-one">What one of them is called</label><input id="d-one" name="singular" maxlength="40" placeholder="beach" value={dir?.singular || ""} /></div>
+          {!parks && <div class="full"><label for="d-intro">Intro at the top of the list</label><textarea id="d-intro" name="intro" maxlength="600">{dir?.intro || ""}</textarea></div>}
+          <div><label for="d-status">Status</label><select id="d-status" name="status"><option value="draft">Draft: only you can see it</option><option value="published" selected={dir?.status === "published"}>Live: shows in the site's menu once it has a live page</option></select></div>
+        </div>
+        <div class="row" style="margin-top:14px"><button type="submit">{mode === "dir" ? "Save settings" : "Make the list"}</button>{mode === "dir" && !entries.length && <button type="button" class="warn" data-act="deleteDir">Delete list</button>}<span class="msg" id="dirmsg" role="status"></span></div>
+      </form>
+    </>}
+
+    {mode === "entry" && <>
+      <p><a href={`/admin/directory?dir=${dir.id}&${sq}`}>← {dir.title}</a></p>
+      <h1>{editing ? editing.name : `Add a ${thing}`}</h1>
+      <section class="step"><h2>The basics</h2><div class="grid">
+        <div><label for="f-name">Name</label><input id="f-name" data-f="name" /></div>
+        <div><label for="f-address">Address</label><input id="f-address" data-f="address" /><div class="hint">Leave blank if it doesn't have one.</div></div>
+        {parks && <>
+          <div><label for="x-category">Type of park</label><select id="x-category" data-x="category"><option value="55-plus">55+</option><option value="adult">Adult-oriented</option><option value="family">Family or all ages</option></select></div>
+          <div><label for="x-age">Age rule, as shown</label><input id="x-age" data-x="age" placeholder="55+" /></div>
+          <div><label for="x-petType">Pets</label><select id="x-petType" data-x="petType"><option value="allowed">Allowed</option><option value="approval">With approval</option><option value="restricted">With restrictions</option><option value="none">No pets</option></select></div>
+          <div><label for="x-pets">Pet rule, as shown</label><input id="x-pets" data-x="pets" /></div>
+        </>}
+        <div class="full"><label for="f-match">Homes for sale here: their addresses, one per line</label><textarea id="f-match" data-f="matchAddresses"></textarea><div class="hint">{parks ? "Only needed if homes in the park use other street names. The address above is always matched." : `Only for somewhere people live, such as a complex or park. Leave it blank to show the closest homes to the pin instead.`}</div></div>
+      </div></section>
+      <section class="step"><h2>On the map</h2><div class="row"><button type="button" class="ghost" id="locate">Find the address</button><span class="muted">or click the map to place the pin, then drag it to fix it.</span><span class="msg" id="mapmsg" role="status"></span></div><div id="map" role="application" aria-label="Map for placing the pin"></div></section>
+      <section class="step"><h2>Photo</h2><div class="grid"><div><label for="ph">Upload one you have the right to use</label><input type="file" id="ph" accept="image/*" /><span class="msg" id="phmsg" role="status"></span><img class="shot" id="shot" alt="Current photo" hidden /></div><div><label for="f-credit">Photo credit</label><input id="f-credit" data-f="photoCredit" /><button type="button" class="ghost" id="phoff" style="margin-top:10px" hidden>Remove photo</button></div></div></section>
+      <section class="step"><h2>Your notes</h2><p class="muted" style="margin:0 0 10px">Rough is fine. The AI only uses what you write here, so the page stays yours.</p>
+        {QUESTIONS.map((t, i) => <div style="margin-bottom:10px"><label for={`q${i + 1}`}>{t}</label><textarea id={`q${i + 1}`} data-q={`q${i + 1}`}></textarea></div>)}
+        <div class="row"><button type="button" id="write">Write the page from my notes</button><span class="msg" id="aimsg" role="status"></span></div></section>
+      <section class="step"><h2>What the page says</h2><div class="grid">
+        <div class="full"><label for="f-summary">Short summary</label><textarea id="f-summary" data-f="summary"></textarea></div>
+        <div class="full"><label for="f-take">Your take</label><textarea id="f-take" data-f="myTake" style="min-height:160px"></textarea></div>
+        <div><label for="f-high">Highlights, one per line</label><textarea id="f-high" data-f="highlights"></textarea></div>
+        {!parks && <div><label for="f-facts">Facts, one per line</label><textarea id="f-facts" data-f="facts" placeholder={"Parking: Free lot\nDogs: On leash"}></textarea><div class="hint">Label, colon, then the detail.</div></div>}
+      </div></section>
+      <div class="bar"><button type="button" data-save="published">Save and publish</button><button type="button" class="ghost" data-save="draft">Save as draft</button><span class="msg" id="msg" role="status"></span></div>
+    </>}
+  </main>
+  <script is:inline type="application/json" id="boot" set:html={boot}></script>
+  <script is:inline>
+  (function () {
+    var B = JSON.parse(document.getElementById("boot").textContent), $ = function (s) { return document.querySelector(s); }, all = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+    var base = "/admin/directory?site_id=" + encodeURIComponent(B.siteId);
+    function say(el, t, ok) { if (!el) return; el.textContent = t || ""; el.className = "msg" + (ok === true ? " ok" : ok === false ? " err" : ""); }
+    function post(body) { return fetch("/admin/api/directory", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }).catch(function () { return { ok: false, error: "Couldn't reach the server. Try again." }; }); }
+
+    if ($("#import")) $("#import").onclick = function () { var b = this; b.disabled = true; say($("#msg"), "Moving…"); post({ action: "importParks", siteId: B.siteId }).then(function (o) { if (o.ok) location.href = base + "&dir=" + o.dir.id; else { b.disabled = false; say($("#msg"), o.error, false); } }); };
+    if ($("#dirform")) $("#dirform").addEventListener("submit", function (e) { e.preventDefault(); var f = new FormData(this); say($("#dirmsg"), "Saving…"); post({ action: "saveDir", siteId: B.siteId, dirId: B.dir && B.dir.id, title: f.get("title"), singular: f.get("singular"), intro: f.get("intro"), status: f.get("status") }).then(function (o) { if (!o.ok) return say($("#dirmsg"), o.error, false); if (B.dir) location.reload(); else location.href = base + "&dir=" + o.dir.id; }); });
+    document.addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-act]"); if (!b) return; var act = b.dataset.act;
+      if (/^delete/.test(act) && !b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Click again to delete"; setTimeout(function () { delete b.dataset.armed; b.textContent = act === "deleteDir" ? "Delete list" : "Delete"; }, 4000); return; }
+      b.disabled = true;
+      post({ action: act, id: b.dataset.id, dirId: act === "deleteDir" ? B.dir.id : undefined, status: b.dataset.status }).then(function (o) { if (!o.ok) { b.disabled = false; return say($("#msg"), o.error, false); } if (act === "deleteDir") location.href = base; else location.reload(); });
+    });
+    if (!$("#map")) return;
+
+    // ---- the page editor
+    var cur = B.entry || { extra: { category: "55-plus", petType: "allowed" } }, id = cur.id || "", photo = cur.photo || "", pin = cur.lat != null && cur.lng != null ? [cur.lat, cur.lng] : null, dirty = false;
+    var LISTS = ["highlights", "matchAddresses"];
+    function fill(x) { all("[data-f]").forEach(function (el) { var k = el.dataset.f; if (x[k] == null) return; el.value = k === "facts" ? x.facts.map(function (f) { return f.label + ": " + f.value; }).join("\n") : LISTS.indexOf(k) > -1 ? x[k].join("\n") : x[k]; }); }
+    fill(cur);
+    all("[data-x]").forEach(function (el) { var v = (cur.extra || {})[el.dataset.x]; if (v) el.value = v; });
+    all("[data-q]").forEach(function (el) { el.value = (cur.answers || {})[el.dataset.q] || ""; });
+    function read() {
+      var e = { slug: cur.slug || "", photo: photo, lat: pin ? pin[0] : null, lng: pin ? pin[1] : null, extra: {}, answers: {}, facts: cur.facts || [] };
+      all("[data-f]").forEach(function (el) { var k = el.dataset.f, v = el.value; e[k] = k === "facts" ? v.split("\n").map(function (l) { var i = l.indexOf(":"); return i > 0 ? { label: l.slice(0, i).trim(), value: l.slice(i + 1).trim() } : null; }).filter(Boolean) : LISTS.indexOf(k) > -1 ? v.split("\n").map(function (s) { return s.trim(); }).filter(Boolean) : v; });
+      all("[data-x]").forEach(function (el) { e.extra[el.dataset.x] = el.value; }); all("[data-q]").forEach(function (el) { e.answers[el.dataset.q] = el.value.trim(); });
+      return e;
+    }
+    document.addEventListener("input", function () { dirty = true; });
+    window.addEventListener("beforeunload", function (e) { if (dirty) e.preventDefault(); });
+
+    // map
+    var map = window.L && L.map("map"), marker = null;
+    function place(at, zoom) { pin = [at[0], at[1]]; if (!map) return; if (!marker) { marker = L.marker(pin, { draggable: true }).addTo(map); marker.on("dragend", function () { var p = marker.getLatLng(); pin = [p.lat, p.lng]; dirty = true; }); } marker.setLatLng(pin); if (zoom) map.setView(pin, zoom); }
+    if (map) {
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+      var city = B.dir.city.replace(/-/g, " ");
+      if (pin) place(pin, 15); else { map.setView([49.6, -124.6], 7); post({ action: "locate", dirId: B.dir.id, address: city + ", BC", centre: true }).then(function (o) { if (o.ok && !pin) map.setView([o.lat, o.lng], 12); }); }
+      map.on("click", function (e) { place([e.latlng.lat, e.latlng.lng]); dirty = true; });
+    }
+    $("#locate").onclick = function () { var m = $("#mapmsg"), a = $("#f-address").value.trim(); if (!a) return say(m, "Type an address first.", false); say(m, "Looking…"); post({ action: "locate", dirId: B.dir.id, address: a + (/,/.test(a) ? "" : ", " + B.dir.city.replace(/-/g, " ")) + ", BC" }).then(function (o) { if (!o.ok) return say(m, o.error, false); place([o.lat, o.lng], 16); dirty = true; say(m, o.exact ? "Found " + o.found : "Only found the street. Drag the pin to the right spot.", o.exact ? true : undefined); }); };
+
+    // photo
+    function showPhoto() { var s = $("#shot"); s.hidden = !photo; $("#phoff").hidden = !photo; if (photo) s.src = photo; }
+    showPhoto();
+    $("#ph").onchange = function () { var f = this.files[0]; if (!f) return; var d = new FormData(); d.set("dirId", B.dir.id); d.set("photo", f); say($("#phmsg"), "Uploading…"); fetch("/admin/api/directory", { method: "POST", body: d }).then(function (r) { return r.json(); }).then(function (o) { if (!o.ok) return say($("#phmsg"), o.error, false); photo = o.url; dirty = true; showPhoto(); say($("#phmsg"), "Uploaded. Save to keep it.", true); }).catch(function () { say($("#phmsg"), "Upload failed. Try a smaller photo.", false); }); };
+    $("#phoff").onclick = function () { photo = ""; dirty = true; showPhoto(); };
+
+    $("#write").onclick = function () {
+      var b = this, m = $("#aimsg"), e = read();
+      if (!e.name.trim()) return say(m, "Give it a name first.", false);
+      if (!Object.keys(e.answers).some(function (k) { return e.answers[k]; })) return say(m, "Answer at least one question first.", false);
+      if ($("#f-take").value.trim() && !b.dataset.sure) { b.dataset.sure = "1"; return say(m, "This replaces the summary, your take and highlights below. Click again to go ahead.", undefined); }
+      delete b.dataset.sure; b.disabled = true; say(m, "Writing, about 15 seconds…");
+      post({ action: "write", dirId: B.dir.id, entry: e, answers: e.answers, questions: B.questions }).then(function (o) { b.disabled = false; if (!o.ok) return say(m, o.error, false); var x = o.fields || {}; fill({ summary: x.summary, myTake: x.my_take, highlights: x.highlights }); dirty = true; say(m, "Done. Check it below, then save.", true); });
+    };
+    all("[data-save]").forEach(function (b) { b.onclick = function () {
+      var status = b.dataset.save, m = $("#msg"); all("[data-save]").forEach(function (x) { x.disabled = true; }); say(m, "Saving…");
+      post({ action: "saveEntry", dirId: B.dir.id, id: id || undefined, entry: read(), status: status }).then(function (o) {
+        all("[data-save]").forEach(function (x) { x.disabled = false; });
+        if (!o.ok) return say(m, o.error, false);
+        cur = o.entry; id = cur.id; dirty = false; history.replaceState(null, "", base + "&dir=" + B.dir.id + "&id=" + id);
+        say(m, status !== "published" ? "Saved as a draft." : B.dir.status === "published" ? "Saved and live." : "Saved. It shows once you set the list to Live.", true);
+      });
+    }; });
+  })();
+  </script>
+</body>
+</html>

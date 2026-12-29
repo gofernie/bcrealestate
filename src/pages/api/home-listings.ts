@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { notReallyMobile } from "../../lib/listingKind";
 import { mobileHomeParks } from "../../data/mobileHomeParks";
+import { refreshParks } from "../../lib/parks"; // directory-v1
 import { GET as getGreaterVictoriaListings } from "./greater-victoria-listings";
 
 export const prerender = false;
@@ -361,6 +362,7 @@ const getMobileHomePark = (address: unknown) => {
 };
 export const GET: APIRoute = async ({ request }) => {
   const url = new URL(request.url);
+  if (/[?&](age55|otherPark|petsAllowed)=/.test(url.search)) await refreshParks();
   const city = String(url.searchParams.get("city") || "nanaimo").trim().toLowerCase();
   // The shared homepage keeps one API URL; regional requests use the existing regional data pipeline.
   if (city === "greater-victoria") return getGreaterVictoriaListings({ request } as any);
