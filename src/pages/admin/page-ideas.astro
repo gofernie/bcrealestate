@@ -1,0 +1,89 @@
+---
+// page-ideas-v1: starter guides, search pages and lists for a site, based on what it specializes in.
+import AdminTopNav from "../../components/AdminTopNav.astro";
+import { createClient } from "@supabase/supabase-js";
+import { parseFocus, focusWords, runWithFocus } from "../../lib/siteFocus";
+import { ideaKeys, ideaSet } from "../../lib/pageIdeas";
+import { slugify } from "../../lib/directorySlug";
+export const prerender = false;
+
+const acc: any = (Astro.locals as any).adminAccess || {};
+const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const q = Astro.url.searchParams;
+let siteId = [q.get("site_id"), q.get("site"), acc.currentSiteId].map((v) => String(v || "")).find((v) => uuidRe.test(v)) || "";
+if (!acc.isPlatformAdmin && !(acc.siteIds || []).includes(siteId)) siteId = acc.siteIds?.[0] || "";
+const { data: site } = siteId ? await db.from("sites").select("*").eq("id", siteId).maybeSingle() : ({ data: null } as any);
+const domain = String(site?.domain || "").replace(/^www\./, "").toLowerCase();
+const focus = parseFocus(site?.focus);
+const city = String(site?.primary_city || site?.city || "").toLowerCase().trim();
+const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const place = site ? focusWords(cityLabel, focus).place : "";
+const sets = site ? ideaKeys(focus, domain).map((k) => ideaSet(k, place)) : [];
+
+const [guides, pages, dirs] = site ? await Promise.all([
+  db.from("guide_pages").select("id, slug, title, status").eq("site_id", siteId),
+  db.from("intent_pages").select("id, slug, is_published").eq("site_id", siteId),
+  db.from("directories").select("id, slug, title, status, kind").eq("site_id", siteId),
+]).then((r) => r.map((x: any) => x.data || [])) : [[], [], []];
+const guideFor = (t: string) => { const s = slugify(t).slice(0, 70).replace(/-+$/, ""); return guides.find((g: any) => g.slug === s || g.title === t); };
+const pageFor = (s: string) => pages.find((p: any) => p.slug === s);
+const listFor = (t: string) => dirs.find((d: any) => d.slug === slugify(t) || (d.kind === "parks" && t === "Mobile home parks"));
+
+// how many homes each search page would show today, within what the site covers
+const countFor = (c: any) => runWithFocus(focus, async () => {
+  let x: any = db.from("listing_rows").select("id", { count: "exact", head: true }).eq("status", "A").in("normalized_city", [...new Set([city, city.replace(/-/g, " ")])]);
+  if (c.types) x = x.in("normalized_type", c.types);
+  if (c.maxPrice) x = x.gt("price", 0).lte("price", c.maxPrice);
+  if (c.beds) x = x.gte("beds", c.beds);
+  if (c.minYear) x = x.gte("year_built", c.minYear);
+  if (c.water) x = x.eq("waterfront", true).eq("waterfront_type", c.water);
+  if (c.acres) x = x.or(`lot_size_acres.gte.${c.acres},lot_size_sqft.gte.${Math.round(c.acres * 43560)}`);
+  const { count, error } = await x; return error ? null : count || 0;
+});
+const counts = new Map<string, number | null>();
+await Promise.all(sets.flatMap((s) => s.pages.map(async (p) => counts.set(p.slug, await countFor(p.count)))));
+const homes = (n: number | null | undefined) => (n == null ? "" : n === 1 ? "1 home now" : `${n} homes now`);
+const buildHref = (p: any) => `/admin/intent-pages/new?site_id=${siteId}&f_slug_override=${encodeURIComponent(p.slug)}&f_hero_heading_override=${encodeURIComponent(p.title)}` + Object.entries(p.fields).map(([k, v]) => `&f_${k}=${encodeURIComponent(String(v))}`).join("");
+const total = sets.reduce((n, s) => n + s.guides.length + s.pages.length + s.lists.length, 0);
+const done = sets.reduce((n, s) => n + s.guides.filter((g) => guideFor(g.title)).length + s.pages.filter((p) => pageFor(p.slug)).length + s.lists.filter((l) => listFor(l.title)).length, 0);
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><meta name="robots" content="noindex" />
+  <title>Page ideas · Locus Admin</title>
+  <style>
+    *, *::before { box-sizing: border-box; } body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; background: #f6f5f1; color: #1f2a2a; }
+    main { max-width: 900px; margin: 0 auto; padding: 24px 20px 80px; } h1 { margin: 0 0 4px; font-size: 1.6rem; } .sub { color: #5d6868; margin: 0 0 8px; max-width: 680px; line-height: 1.5; }
+    section { margin-top: 28px; } h2 { font-size: 1.15rem; margin: 0 0 2px; } section > p { margin: 0 0 12px; color: #5d6868; font-size: 14px; }
+    ul { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: 12px; } li { display: flex; align-items: center; gap: 16px; padding: 13px 18px; border-bottom: 1px solid #eef1f0; } li:last-child { border: 0; }
+    li > div { flex: 1; min-width: 0; } li b { display: block; } li small { color: #5d6868; font-size: 13.5px; } li form { margin: 0; }
+    .btn { font: 600 13px "DM Sans", system-ui, sans-serif; border: 1px solid #1a3a5c; background: #1a3a5c; color: #fff; padding: 9px 14px; border-radius: 3px; cursor: pointer; text-decoration: none; white-space: nowrap; } .btn.ghost { background: #fff; color: #1a3a5c; }
+    .few { color: #8a5a00; } :is(a, button):focus-visible { outline: 2.5px solid #2f6f73; outline-offset: 2px; }
+    @media (max-width: 600px) { li { align-items: flex-start; flex-direction: column; gap: 10px; } }
+  </style>
+</head>
+<body>
+  <AdminTopNav />
+  <main>
+    <h1>Page ideas</h1>
+    {!site ? <p class="sub">Pick a site in the switcher above.</p> : <>
+      <p class="sub">What to write next for <b>{site.site_name || domain}</b>, based on what it covers: {sets.map((s) => s.label).join(" and ")}. You've started {done} of {total}. One a week is plenty.</p>
+      {sets.map((s) => <>
+        <section>
+          <h2>Guides{sets.length > 1 && `: ${s.label}`}</h2><p>These are what can rank on Google, because only you can write them.</p>
+          <ul>{s.guides.map((g) => { const have = guideFor(g.title); return <li><div><b>{g.title}</b><small>{g.why}</small></div>{have ? <a class="btn ghost" href={`/admin/guide-pages/${have.id}/edit`} aria-label={`Open ${g.title}`}>{have.status === "live" ? "Live: edit" : "Draft: finish it"}</a> : <form method="POST" action="/admin/guides"><input type="hidden" name="_action" value="create" /><input type="hidden" name="site_id" value={siteId} /><input type="hidden" name="title" value={g.title} /><button class="btn" type="submit" aria-label={`Start ${g.title}`}>Start</button></form>}</li>; })}</ul>
+        </section>
+        {s.lists.length > 0 && <section>
+          <h2>Lists{sets.length > 1 && `: ${s.label}`}</h2><p>Local places, each with its own page.</p>
+          <ul>{s.lists.map((l) => { const have = listFor(l.title); return <li><div><b>{l.title}</b><small>{l.why}</small></div><a class:list={["btn", { ghost: have }]} href={have ? `/admin/directory?dir=${have.id}&site_id=${siteId}` : `/admin/directory?newlist=1&site_id=${siteId}&title=${encodeURIComponent(l.title)}&one=${encodeURIComponent(l.one)}`} aria-label={`${have ? "Open" : "Start"} ${l.title}`}>{have ? "Open" : "Start"}</a></li>; })}</ul>
+        </section>}
+        {s.pages.length > 0 && <section>
+          <h2>Search pages{sets.length > 1 && `: ${s.label}`}</h2><p>Live listings that match one search. Add a few paragraphs of your own, or Google won't list it. Skip any with fewer than 3 homes.</p>
+          <ul>{s.pages.map((p) => { const have = pageFor(p.slug), n = counts.get(p.slug); return <li><div><b>{p.title}</b><small class:list={[{ few: n != null && n < 3 }]}>{homes(n)}{n != null && n < 3 && ". Too few for now"}</small></div><a class:list={["btn", { ghost: have || (n != null && n < 3) }]} href={have ? `/admin/intent-pages/${have.id}/edit` : buildHref(p)} aria-label={`${have ? "Edit" : "Build"} ${p.title}`}>{have ? "Edit" : "Build it"}</a></li>; })}</ul>
+        </section>}
+      </>)}
+    </>}
+  </main>
+</body>
+</html>
