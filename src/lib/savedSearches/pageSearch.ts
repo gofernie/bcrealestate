@@ -113,6 +113,11 @@ export async function pageSearchMatches(
   const base = String(origin || "").replace(/\/$/, "");
   if (!base) throw new Error("PUBLIC_SITE_URL is not set, so saved page searches can't be matched");
   const params = apiParamsFor(savedSearch);
+  // site-focus-v1: a search saved on a specialist site only ever matches homes that site covers
+  try {
+    const host = new URL(String(savedSearch?.filters?.url || savedSearch?.filters?.criteria?.url || "")).hostname.toLowerCase().replace(/^www\./, "");
+    if (host && host !== "bc.realestate" && host !== "localhost") params.set("focusSite", host);
+  } catch {}
   const found: { mls_number: string }[] = [];
   const seen = new Set<string>();
   for (let page = 0, offset = 0; page < pages; page++, offset += 48) {

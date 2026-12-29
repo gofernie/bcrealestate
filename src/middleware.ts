@@ -477,7 +477,8 @@ export const onRequest = defineMiddleware((context, next) => timingStore.getStor
 // site-focus-v1: a specialist site's focus applies to everything built during the request (a rewrite re-enters middleware and keeps it)
 const onRequestTimed = async (context: any, next: any) => {
   if (focusReady()) return onRequestFocused(context, next);
-  const focus = await focusForRequest(context);
+  let focus: any = null;
+  try { focus = await focusForRequest(context); } catch { return new Response(JSON.stringify({ error: "Site focus unavailable" }), { status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }); }
   return focus ? runWithFocus(focus, () => onRequestFocused(context, next)) : onRequestFocused(context, next);
 };
 

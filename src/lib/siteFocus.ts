@@ -106,17 +106,19 @@ export function focusWords(cityTitle: string, f: SiteFocus | null = currentFocus
 const SKIP_PAGE = /^\/(admin|report|shortlists|listings|portal|press|login|logout|crm-demo|reset-password|account|unsubscribe|_astro|_image)(\/|$)/;
 const FOCUS_API = /^\/api\/(home-listings|listing-filters|intent-match-count|price-game|demo-chat|greater-victoria-listings)\/?$/;
 
+export class FocusUnknown extends Error {}
 let saved: { at: number; byDomain: Map<string, SiteFocus> } | null = null;
 async function savedFocus(domain: string): Promise<SiteFocus | null> {
   if (!saved || Date.now() - saved.at > 60_000) {
     try {
       const key = import.meta.env.SUPABASE_SERVICE_ROLE_KEY;
       const r = await fetch(`${import.meta.env.PUBLIC_SUPABASE_URL}/rest/v1/sites?select=domain,focus&focus=not.is.null`, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
-      const rows: any = r.ok ? await r.json() : null; // not ok = the column isn't there yet, or a blip: keep what we had
+      if (!r.ok && r.status !== 400) throw new Error("status " + r.status); // 400 = the focus column isn't there yet, so no site has one
+      const rows: any = r.ok ? await r.json() : null;
       const byDomain = Array.isArray(rows) ? new Map<string, SiteFocus>() : saved?.byDomain || new Map<string, SiteFocus>();
       for (const s of Array.isArray(rows) ? rows : []) { const f = parseFocus(s.focus); if (f) byDomain.set(String(s.domain || "").trim().toLowerCase().replace(/^www\./, ""), f); }
       saved = { at: Date.now(), byDomain };
-    } catch (e) { console.error("site focus lookup failed", e); return saved?.byDomain.get(domain) || null; }
+    } catch (e) { console.error("site focus lookup failed", e); if (!saved) throw new FocusUnknown(); }
   }
   return saved.byDomain.get(domain) || null;
 }
@@ -135,6 +137,9 @@ export async function focusForRequest(context: any): Promise<SiteFocus | null> {
   try {
     const url: URL = context.url, path = url.pathname;
     if (SKIP_PAGE.test(path) || (path.startsWith("/api/") && !FOCUS_API.test(path)) || /\.(css|js|mjs|png|jpe?g|webp|avif|gif|svg|ico|woff2?|map)$/i.test(path)) return null;
+    // saved-search emails ask bc.realestate's listing API on behalf of the site the search was saved on (lib/savedSearches/pageSearch.ts)
+    const forSite = path.startsWith("/api/") ? String(url.searchParams.get("focusSite") || "").trim().toLowerCase().replace(/^www\./, "") : "";
+    if (forSite) return await savedFocus(forSite);
     let host = url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();
     if (host === "localhost" || host === "127.0.0.1") {
       let ref = ""; try { ref = new URL(context.request.headers.get("referer") || "").searchParams.get("siteDomain") || ""; } catch {}
@@ -148,5 +153,8 @@ export async function focusForRequest(context: any): Promise<SiteFocus | null> {
     }
     if (!host || host === "bc.realestate") return null; // the portal always covers everything
     return await savedFocus(host);
-  } catch (e) { console.error("site focus failed", e); return null; }
+  } catch (e) {
+    if (e instanceof FocusUnknown && context.url.searchParams.has("focusSite")) throw e; // an email must never go out with homes the site doesn't cover
+    console.error("site focus failed", e); return null;
+  }
 }

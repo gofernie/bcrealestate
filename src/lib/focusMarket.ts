@@ -26,7 +26,7 @@ export const isFocusTicker = (i: any, f: SiteFocus | null = currentFocus()) => !
   i.prop_type ? f.types.includes(slug(i.prop_type)) :
   !!i.dist && f.areas.some((a) => a.endsWith(slug(i.city)))); // a town with its own ticker, e.g. LTZ for upper-lantzville
 
-export type FocusMarket = { active: number; ask: number | null; fresh: number; sold: null | { n: number; price: number | null; priceOf: string; dom: number | null } };
+export type FocusMarket = { active: number; ask: number | null; askOf: string; fresh: number; sold: null | { n: number; price: number | null; priceOf: string; dom: number | null } };
 
 /** Homes for sale now, and the past 12 months of sales, inside the site's focus. Aggregates only, never single sales. */
 export async function focusMarket(city: string): Promise<FocusMarket | null> {
@@ -35,10 +35,16 @@ export async function focusMarket(city: string): Promise<FocusMarket | null> {
   return memo("focus-market:" + city, 30 * 60_000, async () => {
     const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
     const keys = [...new Set([city, city.replace(/-/g, " ")])];
-    const { data: act, error } = await sb.from("listing_rows").select("price, listed_at").in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").limit(1000); // the site's focus is added to this automatically
+    const { data: act, error } = await sb.from("listing_rows").select("price, listed_at, normalized_type").in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").limit(1000); // the site's focus is added to this automatically
     if (error) throw error;
     const month = Date.now() - 30 * 864e5;
-    const out: FocusMarket = { active: (act || []).length, ask: median((act || []).map((r: any) => Number(r.price))), fresh: (act || []).filter((r: any) => Date.parse(r.listed_at) >= month).length, sold: null };
+    const out: FocusMarket = { active: (act || []).length, ask: null, askOf: "", fresh: (act || []).filter((r: any) => Date.parse(r.listed_at) >= month).length, sold: null };
+    // houses, condos and bare lots don't share a meaningful median, so a mixed site quotes its house price
+    const one = f.types.length === 1 ? f.types[0] : "";
+    const priced = (rows: any[]) => one ? rows : rows.filter((r) => FOCUS_TYPES.house.rows.includes(String(r.normalized_type)));
+    out.askOf = one ? FOCUS_TYPES[one].noun : "houses";
+    const asks = priced(act || []);
+    if (asks.length >= 5) out.ask = median(asks.map((r: any) => Number(r.price)));
     if (f.waterfront || f.view) return out; // sold records don't say
     const since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
     // a site that covers every part of a neighbouring town (Upper + Lower Lantzville) also counts that town's sales with no area on file
@@ -58,13 +64,11 @@ export async function focusMarket(city: string): Promise<FocusMarket | null> {
       rows.push(...(data || []));
       if ((data || []).length < 1000) break;
     }
-    // houses, condos and bare lots don't share a meaningful median, so a mixed area quotes its house price
-    const houses = rows.filter((r) => FOCUS_TYPES.house.rows.includes(String(r.normalized_type)));
-    const one = f.types.length === 1 ? f.types[0] : "", base = one ? rows : houses;
+    const base = priced(rows);
     out.sold = {
       n: rows.length,
       price: base.length >= 8 ? median(base.map((r) => Number(r.sold_price))) : null,
-      priceOf: one ? FOCUS_TYPES[one].noun : "houses",
+      priceOf: out.askOf,
       dom: rows.length >= 8 ? median(rows.map((r) => Number(r.dom))) : null,
     };
     return out;
