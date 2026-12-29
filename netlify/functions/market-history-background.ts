@@ -1,3 +1,4 @@
+import { tracked } from "../../src/lib/systemBeat"; // system-status-v1
 import { createClient } from "@supabase/supabase-js";
 import { CITY_FETCH_GROUPS } from "../../src/lib/listings/refreshListingMarket";
 // @ts-ignore
@@ -441,7 +442,7 @@ console.log("Refreshing market history", {
   };
 }
 
-export default async function handler(
+async function handler(
   request: Request
 ) {
   if (!apiKey) {
@@ -533,3 +534,5 @@ export default async function handler(
     throw error;
   }
 }
+
+export default tracked("market-history", handler); // system-status-v1

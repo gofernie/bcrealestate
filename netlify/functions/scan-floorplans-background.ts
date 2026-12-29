@@ -1,3 +1,4 @@
+import { tracked } from "../../src/lib/systemBeat"; // system-status-v1
 import type { Config } from "@netlify/functions";
 import { scanNewFloorplans } from "../../src/lib/floorplans/scanFloorplans";
 
@@ -13,7 +14,7 @@ function json(body: unknown, status = 200) {
   });
 }
 
-export default async function handler(request: Request) {
+async function handler(request: Request) {
   if (!CRON_SECRET) {
     return json(
       {
@@ -106,3 +107,5 @@ const limit = Math.max(
 export const config: Config = {
   background: true
 };
+
+export default tracked("scan-floorplans", handler); // system-status-v1

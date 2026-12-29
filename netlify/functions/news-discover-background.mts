@@ -1,7 +1,8 @@
+import { tracked } from "../../src/lib/systemBeat"; // system-status-v1
 // Background worker for daily local news (up to 15 min). Started by news-schedule.
 import { runNewsDiscovery } from '../../src/lib/news/discoverNews.mjs';
 
-export default async (request: Request) => {
+const run = async (request: Request) => {
   const secret = process.env.CRON_SECRET;
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
     return new Response('Unauthorized', { status: 401 });
@@ -18,3 +19,5 @@ export default async (request: Request) => {
 };
 
 export const config = { background: true };
+
+export default tracked("news", run); // system-status-v1

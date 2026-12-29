@@ -1,3 +1,4 @@
+import { tracked } from "../../src/lib/systemBeat"; // system-status-v1
 import { createClient } from "@supabase/supabase-js";
 
 // Runs daily at 15:15 UTC (8:15am Fernie, MST). Silent unless something is wrong.
@@ -32,7 +33,7 @@ async function sendEmail(subject: string, text: string) {
   } catch (e) { console.error("health-check email failed", e); }
 }
 
-export default async () => {
+const run = async () => {
   const supabase = createClient(env("PUBLIC_SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"));
   const site = env("HEALTH_CHECK_URL") || "https://bc.realestate";
   const problems: string[] = [];
@@ -81,3 +82,5 @@ export default async () => {
     headers: { "content-type": "application/json" },
   });
 };
+
+export default tracked("health-check", run); // system-status-v1

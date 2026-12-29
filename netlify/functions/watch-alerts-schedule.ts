@@ -1,4 +1,5 @@
-﻿import type { Config } from "@netlify/functions";
+﻿import { tracked } from "../../src/lib/systemBeat"; // system-status-v1
+import type { Config } from "@netlify/functions";
 import { createClient } from "@supabase/supabase-js";
 import twilio from "twilio";
 
@@ -12,7 +13,7 @@ const slug = (s: unknown) =>
   String(s || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const safeId = (s: string) => /^[A-Za-z0-9_-]+$/.test(s);
 
-export default async () => {
+const run = async () => {
   const hour = Number(
     new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", hour: "numeric", hourCycle: "h23" }).format(new Date())
   );
@@ -143,3 +144,5 @@ export default async () => {
 };
 
 export const config: Config = { schedule: "15 */2 * * *" };
+
+export default tracked("watch-alerts", run); // system-status-v1

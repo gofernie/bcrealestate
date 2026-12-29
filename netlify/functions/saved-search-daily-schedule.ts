@@ -1,3 +1,4 @@
+import { tracked } from "../../src/lib/systemBeat"; // system-status-v1
 import type { Config } from "@netlify/functions";
 import { createClient } from "@supabase/supabase-js";
 
@@ -5,7 +6,7 @@ import { processDailySavedSearches } from "../../src/lib/savedSearches/processDa
 
 // Daily saved-search roundup. Matches are found after each listing refresh and
 // left pending; this sends them once a day.
-export default async () => {
+const run = async () => {
   const supabase = createClient(
     process.env.PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -25,3 +26,5 @@ export default async () => {
 
 // 15:05 UTC = 8:05 am Pacific in summer, 7:05 am in winter.
 export const config: Config = { schedule: "5 15 * * *" };
+
+export default tracked("saved-search-daily", run); // system-status-v1

@@ -23,7 +23,7 @@ const db = () => createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.e
 // Screens only the platform admin uses.
 const PLATFORM_ONLY = [
   /^\/admin\/sites\/?$/,
-  /^\/admin\/(agents|drafts|ai-costs|area-boundaries|fetch-status|city-traffic|market-intelligence|news|prospect-email|new-demo|intent-test|buyers-old|agent-page|press|photo-searches|site-focus)(\/|$)/, /* press-portal v1 */
+  /^\/admin\/(agents|drafts|ai-costs|area-boundaries|fetch-status|system|city-traffic|market-intelligence|news|prospect-email|new-demo|intent-test|buyers-old|agent-page|press|photo-searches|site-focus)(\/|$)/, /* press-portal v1 */
   /^\/admin\/api\/(create-demo|demo-scrape)(\/|$)/,
 ];
 // Screens about one site, and the query param that names it.
