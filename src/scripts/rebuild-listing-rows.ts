@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
+import { waterfrontKind } from "../lib/waterfrontKind";
 
 const supabase = createClient(
   process.env.PUBLIC_SUPABASE_URL!,
@@ -2224,29 +2225,11 @@ waterfront_type: (() => {
       listing?.waterfront
   );
 
-  if (!isWaterfront) return null;  // A listing must already be confirmed waterfront before its public
-  // remarks can refine whether it is oceanfront.
-  const waterSource = [
-    listing?.details?.waterfront,
-    listing?.raw?.details?.waterfront,
-    listing?.details?.waterfrontType,
-    listing?.raw?.details?.waterfrontType,
-    listing?.details?.viewType,
-    listing?.raw?.details?.viewType,
-    listing?.view_type,
-    getDescription(listing),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-
-  if (waterSource.includes("river")) return "riverfront";
-  if (waterSource.includes("lake")) return "lakefront";
-  if (/\b(ocean|sea|marine|saltwater)\b/.test(waterSource)) {
-    return "oceanfront";
-  }
-
-  return "waterfront";
+  if (!isWaterfront) return null;
+  // waterfront-field-v1: the MLS Waterfront checkbox only (lib/waterfrontKind.ts)
+  return waterfrontKind(
+    [listing?.details?.waterfrontType, listing?.raw?.details?.waterfrontType, listing?.details?.waterfront, listing?.raw?.details?.waterfront].filter(Boolean).join(" ")
+  );
 })(),
 
 ocean_view:

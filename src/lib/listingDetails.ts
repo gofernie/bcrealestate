@@ -165,7 +165,7 @@ export function buildListingDetails(listing: any, rooms: any[] = []): ListingDet
     /hot tub|jacuzzi/i.test(desc) && "Hot tub",
     /fireplace|wood stove/i.test(desc) && "Fireplace",
     /ski.in|ski.out|ski hill|ski resort/i.test(desc) && "Close to the ski hill",
-    /waterfront|lakefront|riverfront|oceanfront/i.test(desc) && "Waterfront",
+    /* waterfront-field-v1: MLS only, never the ad copy */ /^(true|yes|y)$/i.test(String(listing?.waterfront ?? "")) && ({ oceanfront: "Oceanfront", lakefront: "Lakefront", riverfront: "Riverfront" }[String(listing?.waterfront_type || "").toLowerCase()] || "Waterfront"),
     /fenced/i.test(desc) && "Fenced yard",
     /shed|workshop|\bshop\b/i.test(desc) && "Shed or workshop",
     /renovat|updated|new roof|new windows/i.test(desc) && "Updated",

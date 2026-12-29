@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { rebuildListingRows } from "../../scripts/rebuild-listing-rows";
 import { applyDdfPhotoOrder } from "./ddfPhotoOrder";
+import { addWaterfrontField } from "../waterfrontKind";
 
 const PAGE_SIZE = 50;
 const RUN_LOCK_MINUTES = 45;
@@ -523,6 +524,27 @@ export async function refreshListingMarket(
       } catch (e) {
         console.warn(`DDF photo order skipped for ${searchKey}:`, e instanceof Error ? e.message : e);
       }
+    }
+    // waterfront-field-v1: which water each waterfront home is on, from the MLS checkbox. Never blocks the refresh.
+    try {
+      const waterStats = await addWaterfrontField(
+        allListings,
+        async (mls) => {
+          const q = new URLSearchParams({ status: "A", resultsPerPage: "100", fields: "mlsNumber,boardId,raw.WaterfrontFeatures" });
+          if (effectiveBoardId) q.set("boardId", String(effectiveBoardId));
+          mls.forEach((m) => q.append("mlsNumber", m));
+          const res = await fetchRepliersWithRetry(`${REPLIERS_BASE_URL}/listings?${q.toString()}`, REPLIERS_API_KEY, { city: `${searchKey} (waterfront)`, page: 1 });
+          const j = await res.json();
+          return Array.isArray(j?.listings) ? j.listings : [];
+        },
+        async (mls) => {
+          const { data } = await supabase.from("listing_rows").select("mls_number, water:raw->details->>waterfrontType").in("mls_number", mls);
+          return new Map((data || []).filter((r: any) => r.water).map((r: any) => [String(r.mls_number), String(r.water)] as [string, string]));
+        },
+      );
+      console.log(`Waterfront field for ${searchKey}:`, waterStats);
+    } catch (e) {
+      console.warn(`Waterfront field skipped for ${searchKey}:`, e instanceof Error ? e.message : e);
     }
     const rebuildResult =
       await rebuildListingRows({ city: searchKey, listings: allListings, extraCleanupCities: citiesToFetch } as any);
