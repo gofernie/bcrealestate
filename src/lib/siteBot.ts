@@ -6,6 +6,7 @@ import { logAi } from "./aiLog";
 
 const MODEL = () => env("SITE_BOT_MODEL") || "claude-haiku-5-5";
 const money = (v: any) => (Number(v) > 0 ? "$" + Math.round(Number(v)).toLocaleString("en-CA") : "");
+const cityKeys = (c: any) => { const s = String(c || "").trim().toLowerCase().replace(/\s+/g, "-"); return Array.from(new Set([s, s.replace(/-/g, " ")])); }; // city-keys-v1: towns are stored as "black creek", URLs say black-creek
 const titleCity = (c: string) => c.replace(/-/g, " ").replace(/\b\w/g, (x) => x.toUpperCase());
 
 const TOOLS = [
@@ -99,7 +100,7 @@ async function roomsAndPlans(sb: any, r: any) {
 
 async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any> {
   if (name === "search_listings") {
-    let q = sb.from("listing_rows").select(COLS).eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000);
+    let q = sb.from("listing_rows").select(COLS).eq("status", "A").in("normalized_city", cityKeys(input.city || ctx.city)).gt("price", 10000);
     if (input.type) q = q.ilike("normalized_type", `%${String(input.type).toLowerCase()}%`);
     if (input.area) q = q.ilike("normalized_area", `%${String(input.area)}%`);
     if (input.min_beds) q = q.gte("beds", Number(input.min_beds));
@@ -113,7 +114,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
     return { results: rows.map(brief), showing: rows.length ? `${off + 1} to ${off + rows.length}` : "none", more: (data || []).length > 5 ? `Yes. For the next ones call again with offset ${off + 5}.` : "No, that's all of them." };
   }
   if (name === "area_breakdown") {
-    let q = sb.from("listing_rows").select("price, normalized_area").eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000).limit(3000);
+    let q = sb.from("listing_rows").select("price, normalized_area").eq("status", "A").in("normalized_city", cityKeys(input.city || ctx.city)).gt("price", 10000).limit(3000);
     if (input.type) q = q.ilike("normalized_type", `%${String(input.type).toLowerCase()}%`);
     if (input.min_beds) q = q.gte("beds", Number(input.min_beds));
     if (input.max_price) q = q.lte("price", Number(input.max_price));
@@ -151,7 +152,7 @@ async function runTool(sb: any, name: string, input: any, ctx: any): Promise<any
       ...(await roomsAndPlans(sb, r)) };
   }
   if (name === "market_snapshot") {
-    let q = sb.from("listing_rows").select("price").eq("status", "A").eq("normalized_city", String(input.city || ctx.city).toLowerCase().replace(/\s+/g, "-")).gt("price", 10000).limit(3000);
+    let q = sb.from("listing_rows").select("price").eq("status", "A").in("normalized_city", cityKeys(input.city || ctx.city)).gt("price", 10000).limit(3000);
     if (input.type) q = q.ilike("normalized_type", `%${String(input.type).toLowerCase()}%`);
     const { data } = await q;
     const ps = (data || []).map((x: any) => Number(x.price)).sort((a: number, b: number) => a - b);
@@ -242,7 +243,7 @@ export async function botReply(sb: any, o: { site: any; history: { sender: strin
   const key = env("ANTHROPIC_API_KEY"); if (!key) return null;
   /* bot-city-v1: the page's city if the path starts with one (/nanaimo/...), else the site's own city (fernie.homes → fernie) */
   const seg = (String(o.page || "").split(/[?#]/)[0].split("/")[1] || "").toLowerCase().replace(/[^a-z-]/g, "");
-  const segIsCity = !!seg && !!(await sb.from("listing_rows").select("mls_number").eq("normalized_city", seg).limit(1).then((r: any) => r.data?.length, () => 0));
+  const segIsCity = !!seg && !!(await sb.from("listing_rows").select("mls_number").in("normalized_city", cityKeys(seg)).limit(1).then((r: any) => r.data?.length, () => 0));
   /* bot-city-v2: use the viewed home city; on bc.realestate never borrow the first city row */
   const portal = o.site.host === "bc.realestate";
   const pageMls = (String(o.page || "").match(/(?:[?&]mls=|\/listing\/)([A-Za-z0-9-]+)/i) || [])[1] || "";
