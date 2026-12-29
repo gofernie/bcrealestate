@@ -447,14 +447,32 @@ if (!page) {
       faq_json: [],
     };
   } else {
-    const { data: areaPage } = await supabase
+    let { data: areaPage } = await supabase
   .from("area_boundaries")
   .select("*")
   .in("city", cityDatabaseKeys)
   .eq("area_slug", slug)
   .maybeSingle();
 
+// area-slug-match-v1: the menu builds links from area_slug OR area_name, so match the same way here. Also covers an area saved
+// twice (the single-row lookup above errors), where the copy with the most written text wins.
 if (!areaPage) {
+  const __slugOf = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const { data: __all } = await supabase.from("area_boundaries").select("*").in("city", cityDatabaseKeys);
+  const __words = (r: any) => [r.intro_copy, r.neighbourhood_copy, r.seo_long].join("").length;
+  const __hit = (__all || []).filter((r: any) => __slugOf(r.area_slug || r.area_name) === slug).sort((x: any, y: any) => __words(y) - __words(x));
+  if (__hit[0]) areaPage = { ...__hit[0], area_slug: slug };
+}
+
+if (!areaPage) {
+  // area-undrawn-v1: no drawn area for this name. If homes are listed under it, show the town page filtered to it, not a 404
+  // (the menu links to these names in towns without drawn areas, like Campbell River).
+  if (!currentFocus()) {
+    const { data: __named } = await supabase.from("listing_rows").select("normalized_area").eq("status", "A").in("normalized_city", listingCityKeys).not("normalized_area", "is", null).limit(3000);
+    const __name = (__named || []).map((r: any) => String(r.normalized_area)).find((n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") === String(slug).toLowerCase());
+    const __preview = Astro.url.searchParams.get("siteDomain");
+    if (__name) return Astro.redirect(`/${city}?area=${encodeURIComponent(__name)}${__preview ? "&siteDomain=" + encodeURIComponent(__preview) : ""}#home-results-experience`, 302);
+  }
   return Astro.redirect(currentFocus() ? "/" : "/404"); // site-focus-v1: an area this specialist site doesn't cover
 }
 
