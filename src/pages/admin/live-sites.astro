@@ -1,0 +1,102 @@
+---
+// public-sites-v1: open a name.bc.realestate site to everyone, or lock it behind the access code. Saved to sites.is_public.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds, PLATFORM_ADMIN_IDS } from "../../lib/guideAccess";
+import { purgeHost } from "../../lib/cachePurge";
+import { forgetPublicSites } from "../../lib/publicSites";
+export const prerender = false;
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+if (await allowedSiteIds(supabase, me)) return Astro.redirect("/admin"); // platform admin only (null = every site)
+const cleanDomain = (s: any) => String(s?.domain || "").trim().toLowerCase().replace(/^www\./, "");
+const isDemoAddress = (d: string) => /^[a-z0-9-]+\.bc\.realestate$/.test(d);
+
+if (Astro.request.method === "POST") {
+  const fd = await Astro.request.formData();
+  const id = String(fd.get("site") || ""), action = String(fd.get("action") || "");
+  const { data: s } = await supabase.from("sites").select("*").eq("id", id).maybeSingle();
+  const d = cleanDomain(s);
+  const back = (msg: string, settle = "") => Astro.redirect(`/admin/live-sites?msg=${encodeURIComponent(msg)}${settle ? "&settle=" + encodeURIComponent(settle) : ""}`, 303);
+  if (!s || !isDemoAddress(d)) return back("Pick a site first.");
+  if (action === "settle") { await purgeHost(d); return new Response("ok"); }
+  if (action !== "open" && action !== "lock") return back("Nothing changed.");
+  if (!("is_public" in s)) return back("Not saved. Do the one-time setup below first.");
+  const { error } = await supabase.from("sites").update({ is_public: action === "open" }).eq("domain", s.domain);
+  if (error) return back("Not saved: " + error.message);
+  forgetPublicSites();
+  await purgeHost(d);
+  return back(action === "open" ? `${d} is live. Anyone can open it now. Give it a minute.` : `${d} is locked. Visitors need the access code again. Give it a minute.`, id);
+}
+
+const msg = String(Astro.url.searchParams.get("msg") || "");
+const settle = String(Astro.url.searchParams.get("settle") || "");
+const { data: all } = await supabase.from("sites").select("*").order("site_name");
+const needsSetup = !!all?.length && !("is_public" in all[0]);
+const byDomain = new Map<string, any>();
+for (const s of all || []) { const d = cleanDomain(s); if (isDemoAddress(d) && !byDomain.has(d)) byDomain.set(d, s); }
+const sites = [...byDomain.values()];
+const { data: agents } = sites.length ? await supabase.from("agents").select("id, name").in("id", sites.map((s) => s.agent_id).filter(Boolean)) : { data: [] };
+const nameOf = new Map((agents || []).map((a: any) => [a.id, String(a.name || "")]));
+const open = sites.filter((s) => s.is_public === true), locked = sites.filter((s) => s.is_public !== true);
+const groups = [{ title: "Live", note: "Anyone can visit, and Google can list them.", list: open }, { title: "Locked", note: "Visitors need the access code, and Google is kept out.", list: locked }];
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Live or locked · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style is:inline>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 860px; margin: 0 auto; padding: 28px 24px 40px; }
+      h1 { margin: 0 0 4px; }
+      .sub { color: #5b6660; margin: 0 0 20px; max-width: 640px; line-height: 1.55; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 10px 14px; border-radius: 8px; margin: 0 0 18px; } .msg code { display: block; margin-top: 6px; font-size: .86rem; }
+      .card { background: #fff; border: 1px solid #e6e3dc; border-radius: 12px; padding: 18px 20px 6px; margin: 0 0 18px; }
+      .card h2 { margin: 0 0 2px; font-size: 1.05rem; } .card > p { margin: 0 0 10px; color: #5b6660; font-size: .9rem; }
+      .row { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid #efece5; }
+      .row > div { flex: 1; min-width: 0; } .row b { display: block; } .row a { color: #2f6f73; font-size: .88rem; overflow-wrap: anywhere; } .row small { color: #5b6660; font-size: .84rem; }
+      .btn { border: 1px solid #2f6f73; border-radius: 8px; padding: 9px 16px; font: 600 .9rem "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; white-space: nowrap; }
+      .btn.lock { background: #fff; color: #2f6f73; } .btn:disabled { opacity: .5; cursor: default; }
+      :is(a, button):focus-visible { outline: 2.5px solid #2f6f73; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="pages" siteId="" />
+      <main class="main">
+        <h1>Live or locked</h1>
+        <p class="sub">Open a bc.realestate site to everyone, or put it back behind the access code. Sites on their own domain are always live, so they aren't listed.</p>
+        {msg && <div class="msg" role="status">{msg}</div>}
+        {needsSetup && <div class="msg">One-time setup: run this in the Supabase SQL editor, then reload this page.<code>alter table public.sites add column if not exists is_public boolean not null default false;</code></div>}
+        {groups.map((g, i) => (
+          <section class="card">
+            <h2>{g.title} ({g.list.length})</h2>
+            <p>{g.note}</p>
+            {g.list.map((s) => {
+              const d = cleanDomain(s), who = nameOf.get(s.agent_id) || "", mine = PLATFORM_ADMIN_IDS.has(s.agent_id);
+              return (
+                <form method="POST" class="row" data-confirm={i === 1 ? `Make ${d} public? Anyone can open it, and Google can list it.${!mine && who ? ` This is ${who}'s site, so make sure they've agreed.` : ""}` : `Lock ${d}? Visitors will need the access code.`}>
+                  <input type="hidden" name="site" value={s.id} />
+                  <input type="hidden" name="action" value={i === 1 ? "open" : "lock"} />
+                  <div><b>{s.site_name || d}</b><a href={`https://${d}/`} target="_blank" rel="noopener">{d} ↗</a>{who && <small> · {who}</small>}</div>
+                  <button class:list={["btn", { lock: i === 0 }]} type="submit" disabled={needsSetup} aria-label={`${i === 1 ? "Make live" : "Lock"}: ${d}`}>{i === 1 ? "Make live" : "Lock"}</button>
+                </form>
+              );
+            })}
+          </section>
+        ))}
+      </main>
+    </div>
+    <script is:inline define:vars={{ settle }}>
+      document.querySelectorAll("form[data-confirm]").forEach(function (f) { f.addEventListener("submit", function (e) { if (!confirm(f.getAttribute("data-confirm"))) e.preventDefault(); }); });
+      // servers remember the old setting for up to 20 seconds, so clear the saved pages once more after that
+      if (settle) { history.replaceState(null, "", location.pathname); setTimeout(function () { var b = new FormData(); b.set("site", settle); b.set("action", "settle"); fetch("/admin/live-sites", { method: "POST", body: b }).catch(function () {}); }, 25000); }
+    </script>
+  </body>
+</html>

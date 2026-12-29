@@ -51,3 +51,14 @@ export async function purgeCityCache(supabase: any, city: string, siteId?: strin
     } catch (e) { console.error("purge warm failed", e); }
   } catch (e) { console.error("cache purge failed", e); }
 }
+
+// public-sites-v1: drop one address's cached pages, with no re-warm (used when a site is opened or locked)
+export async function purgeHost(domain: string): Promise<boolean> {
+  const tags = ["host-" + tagSafe(domain)].filter(isPurgeTag);
+  if (!tags.length) return false;
+  try {
+    if (!import.meta.env.DEV) { await purgeCache({ tags }); return true; }
+    const r = await fetch(PROD_ORIGIN + "/api/purge-cache", { method: "POST", headers: { "content-type": "application/json", "x-purge-token": purgeToken(import.meta.env.SUPABASE_SERVICE_ROLE_KEY) }, body: JSON.stringify({ tags }) });
+    return r.ok;
+  } catch (e) { console.error("host purge failed", e); return false; }
+}

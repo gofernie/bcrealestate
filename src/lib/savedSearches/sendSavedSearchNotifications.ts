@@ -142,9 +142,9 @@ export async function sendSavedSearchNotifications(
       const { data: leadRow } = await supabase.from("intent_leads").select("session_id, site_id").eq("id", leadId).maybeSingle();
       vs = String(leadRow?.session_id || "").trim();
       /* alert-agent-v1: the alert comes from the agent whose site they signed up on, and links back to that site (demo addresses are password-locked, so those keep the main site) */
-      const { data: st } = leadRow?.site_id ? await supabase.from("sites").select("domain, agent_id").eq("id", leadRow.site_id).maybeSingle() : { data: null as any };
+      const { data: st } = leadRow?.site_id ? await supabase.from("sites").select("*").eq("id", leadRow.site_id).maybeSingle() : { data: null as any };
       const dom = String(st?.domain || "").replace(/^www\./, "").toLowerCase();
-      if (dom && !/\.bc\.realestate$/.test(dom)) siteUrl = `https://${dom}`;
+      if (dom && (st?.is_public === true || !/\.bc\.realestate$/.test(dom))) siteUrl = `https://${dom}`;
       if (st?.agent_id) {
         const { data: ag } = await supabase.from("agents").select("name, email").eq("id", st.agent_id).maybeSingle();
         const mail = String(ag?.email || "").trim();

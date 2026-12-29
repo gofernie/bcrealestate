@@ -10,6 +10,7 @@ import { readCrmDemo, crmDemoBlock, CRM_DEMO_COOKIE } from "./lib/crmDemo";
 import { injectDemoFeedback } from "./lib/demoFeedback";
 import { siteHandedOver, chatHost } from "./lib/demoChat";
 import { PAID_SITES } from "./lib/paidSites";
+import { isPublicSite } from "./lib/publicSites"; // public-sites-v1
 import { redirectFor } from "./lib/siteRedirects";
 import { readDemoShot } from "./lib/demoShot";
 import { hoistBodyStyles } from "./lib/hoistStyles";
@@ -419,12 +420,12 @@ const isPublicPage = (ctx: any) => {
 };
 
 // site-chat-v1: the chat / "Ask a question" button on every public HTML page (not admin, APIs, reports or the CRM demo)
-async function withSiteChat(context: any, res: Response, mode: "demo" | "public") {
+async function withSiteChat(context: any, res: Response, mode: "demo" | "public", live = false) {
   try {
     if (!res || res.status !== 200 || !isPublicPage(context) || /^\/report\//.test(context.url.pathname) || /\/ski-conditions\//.test(context.url.pathname)) return res; // ski-nochat-v1 + ski-chat-card-v1: the main ski page gets the chat (opened from its own card, bubble hidden); subpages still do not
     if (!(res.headers.get("content-type") || "").includes("text/html")) return res;
     const h = new Headers(res.headers); h.delete("content-length");
-    return new Response(injectDemoFeedback(await res.text(), mode, showBuy(context.url.hostname)), { status: res.status, statusText: res.statusText, headers: h });
+    return new Response(injectDemoFeedback(await res.text(), mode, !live && showBuy(context.url.hostname)), { status: res.status, statusText: res.statusText, headers: h });
   } catch { return res; }
 }
 
@@ -436,9 +437,13 @@ const handleRequest = defineMiddleware(async (context, next) => {
     const to = rHost ? await redirectFor(rHost, context.url.pathname).catch(() => null) : null;
     if (to) return new Response(null, { status: 301, headers: { Location: local && to.startsWith("/") ? to + (to.includes("?") ? "&" : "?") + "siteDomain=" + encodeURIComponent(rHost) : to, "Cache-Control": "public, max-age=3600" } });
   }
-  const demoHost = demoHostOf(context.url.hostname);
+  // public-sites-v1: a site made public at /admin/live-sites has no code page, no demo buttons and is open to Google
+  const demoAddress = demoHostOf(context.url.hostname);
+  const live = demoAddress ? await isPublicSite(demoAddress) : false;
+  if (live === null && isPublicPage(context) && !context.cookies.get(DEMO_COOKIE)?.value) return busyPage();
+  const demoHost = live ? "" : demoAddress;
   const code = String(import.meta.env.DEMO_ACCESS_CODE || "");
-  if (!demoHost || !code) return withSiteChat(context, await mainHandler(context, next), demoHost && !(await siteHandedOver(chatHost(context.url)).catch(() => false)) ? "demo" : "public"); // site-chat-v1 (chat-handover-v1)
+  if (!demoHost || !code) return withSiteChat(context, await mainHandler(context, next), demoHost && !(await siteHandedOver(chatHost(context.url)).catch(() => false)) ? "demo" : "public", !!live); // site-chat-v1 (chat-handover-v1)
   const { pathname, search } = context.url;
   if (pathname === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "Content-Type": "text/plain", "X-Robots-Tag": "noindex" } });
   if (pathname === "/__demo-access" && context.request.method === "POST") {

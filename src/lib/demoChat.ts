@@ -44,7 +44,7 @@ export async function chatSiteFor(sb: any, host: string): Promise<ChatSite | nul
   const agentId = String(s.agent_id || "");
   let name = "", agentEmail = "";
   if (agentId) { const { data: a } = await sb.from("agents").select("name, email").eq("id", agentId).maybeSingle(); name = String(a?.name || ""); agentEmail = String(a?.email || ""); }
-  const demo = isDemoHost(host) && !handed(agentId, agentEmail);
+  const demo = isDemoHost(host) && s.is_public !== true /* public-sites-v1 */ && !handed(agentId, agentEmail);
   const chrisAnswers = demo || PLATFORM_ADMIN_IDS.has(agentId) || !agentId;
   // name = who answers live; agentName = whose site it is (what the assistant calls the agent; on a demo, the demo agent)
   const agentFirst = name.split(/\s+/)[0] || "";
