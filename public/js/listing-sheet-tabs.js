@@ -904,19 +904,14 @@
   }, true);
   document.addEventListener("click", (e) => { if (e.target.closest?.("#photo-prev-btn") && endEl?.classList.contains("show")) { endEl.classList.remove("show"); e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 
-  // The gallery disables its Next arrow on the last photo, so a click never arrives. On the last photo, put our own
-  // arrow in the same spot; it opens the end card.
-  let endArrow = null, countObs = null;
+  // one-arrow-v1: the gallery disables its Next arrow on the last photo, so a click never arrives. Keep that same arrow
+  // working there; the click handler above turns it into the end card.
+  let countObs = null;
   function watchLastPhoto() {
-    const countEl = document.getElementById("sheet-photo-count"), stage = document.querySelector("#preview-sheet .panel__image-stage");
-    if (!countEl || !stage) return;
-    if (!endArrow) {
-      endArrow = document.createElement("button"); endArrow.type = "button"; endArrow.id = "sheet-end-arrow"; endArrow.setAttribute("aria-label", "Finish the photos");
-      endArrow.textContent = "›"; endArrow.addEventListener("click", (e) => { e.stopPropagation(); showEnd(); });
-    }
-    if (endArrow.parentElement !== stage) stage.appendChild(endArrow);
-    const sync = () => { const [n, t] = photoPos(); endArrow.classList.toggle("show", t > 1 && n === t); if (n !== t) endEl?.classList.remove("show"); };
-    if (!countObs) { countObs = new MutationObserver(sync); countObs.observe(countEl, { childList: true, characterData: true, subtree: true }); }
+    const countEl = document.getElementById("sheet-photo-count"), next = document.getElementById("photo-next-btn");
+    if (!countEl || !next) return;
+    const sync = () => { const [n, t] = photoPos(); if (t > 1 && n === t) { if (next.disabled) next.disabled = false; } else endEl?.classList.remove("show"); };
+    if (!countObs) { countObs = new MutationObserver(sync); countObs.observe(countEl, { childList: true, characterData: true, subtree: true }); countObs.observe(next, { attributes: true, attributeFilter: ["disabled"] }); }
     sync();
   }
 
@@ -925,9 +920,6 @@
   #lfc-in.st-ready { background: #f6fef9; transition: height .15s ease; }
   @keyframes st-send-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, .5); } 50% { box-shadow: 0 0 0 7px rgba(22, 163, 74, 0); } }
   #lfc-form .st-pulse { animation: st-send-pulse 1s ease 3; }
-  #sheet-end-arrow { position: absolute; top: 50%; right: 18px; z-index: 25; display: none; width: 42px; height: 42px; margin-top: -21px; border: 0; border-radius: 50%;
-    background: var(--accent, #2f6f73); color: var(--on-accent, #fff); font-size: 1.7rem; line-height: 1; cursor: pointer; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); }
-  #sheet-end-arrow.show { display: block; }
   #sheet-love-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; width: calc(100% - 32px); box-sizing: border-box; max-width: 560px; margin: 12px auto 4px; /* love-cta-pad-v1 */ padding: 10px 14px;
     border: 1.5px solid #f3c3d0; border-radius: 6px; background: #fdf1f4; color: #152536; font-size: .9rem; font-weight: 700; animation: st-pop .25s ease; }
   #sheet-love-cta button, #sheet-sticky-cta button, #sheet-photo-end button[data-end=book], #sheet-photo-end button[data-end=ask] {
