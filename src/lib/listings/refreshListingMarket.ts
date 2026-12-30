@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { rebuildListingRows } from "../../scripts/rebuild-listing-rows";
 import { applyDdfPhotoOrder } from "./ddfPhotoOrder";
 import { addWaterfrontField } from "../waterfrontKind";
+import { addParkingField } from "../parkingField";
 
 const PAGE_SIZE = 50;
 const RUN_LOCK_MINUTES = 45;
@@ -545,6 +546,27 @@ export async function refreshListingMarket(
       console.log(`Waterfront field for ${searchKey}:`, waterStats);
     } catch (e) {
       console.warn(`Waterfront field skipped for ${searchKey}:`, e instanceof Error ? e.message : e);
+    }
+    // parking-field-v1: the MLS Parking box (underground, carport, RV). Never blocks the refresh.
+    try {
+      const parkingStats = await addParkingField(
+        allListings,
+        async (mls) => {
+          const q = new URLSearchParams({ status: "A", resultsPerPage: "100", fields: "mlsNumber,raw.ParkingFeatures" });
+          if (effectiveBoardId) q.set("boardId", String(effectiveBoardId));
+          mls.forEach((m) => q.append("mlsNumber", m));
+          const res = await fetchRepliersWithRetry(`${REPLIERS_BASE_URL}/listings?${q.toString()}`, REPLIERS_API_KEY, { city: `${searchKey} (parking)`, page: 1 });
+          const j = await res.json();
+          return Array.isArray(j?.listings) ? j.listings : [];
+        },
+        async (mls) => {
+          const { data } = await supabase.from("listing_rows").select("mls_number, parking:raw->details->>parkingFeatures").in("mls_number", mls);
+          return new Map((data || []).filter((r: any) => r.parking).map((r: any) => [String(r.mls_number), String(r.parking)] as [string, string]));
+        },
+      );
+      console.log(`Parking field for ${searchKey}:`, parkingStats);
+    } catch (e) {
+      console.warn(`Parking field skipped for ${searchKey}:`, e instanceof Error ? e.message : e);
     }
     const rebuildResult =
       await rebuildListingRows({ city: searchKey, listings: allListings, extraCleanupCities: citiesToFetch } as any);

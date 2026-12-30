@@ -53,7 +53,9 @@ const BOARD = /^(pq|cr|cv|pa|sk|co|du|isl|na)\s+/; // the board's own code in fr
 const areaName = (raw: string) => /^(unknown|other|none|n\/?a)$/i.test(raw) ? "" : title(raw.replace(BOARD, "").replace(/\(?town of\)?$/, "").replace(/\bvill\b/, "village").replace(/\bpnt\b/, "point").replace(/\brd\b/, "road")).replace(/'S\b/g, "'s");
 const TYPES: [string, string][] = [["house", "House"], ["condo", "Condo"], ["townhouse", "Townhome"], ["mobile", "Mobile home"], ["land", "Lot or land"]];
 // each must-have is a column the saved-search emails can check too (pageSearch.ts "features")
-const MUSTS: [string, string, string][] = [["s", "has_suite", "Suite"], ["o", "ocean_view", "Ocean view"], ["l", "single_level", "One level"], ["w", "has_shop", "Shop"]];
+const MUSTS: [string, string, string][] = [["s", "has_suite", "Suite"], ["o", "ocean_view", "Ocean view"], ["l", "single_level", "One level"], ["w", "has_shop", "Shop"], ["h", "has_heat_pump", "Heat pump"], ["a", "has_ac", "Air conditioning"], ["f", "has_fireplace", "Fireplace"], ["u", "underground", "Underground parking"]];
+// must-fit-v1: what makes sense to ask for each type, best first. A condo is always one level and has no suite or shop.
+const MUST_FOR: Record<string, string> = { "": "solw", house: "solwhf", condo: "uofa", townhouse: "olfh", mobile: "whfo", land: "o" };
 
 async function areasFinder(db: any, city: string) {
   const f = currentFocus(), cityTitle = title(city), place = focusWords(cityTitle).place;
@@ -61,7 +63,7 @@ async function areasFinder(db: any, city: string) {
     : city === "comox" ? ["comox", "courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"]
     : city === "nanaimo" ? ["nanaimo", "lantzville"] : [city, city.replace(/-/g, " ")])]; // same towns as the listings
   const [rows, bounds] = await Promise.all([
-    db.from("listing_rows").select(`${BASE}, normalized_area, property_type, description, ${MUSTS.map((m) => m[1]).join(", ")}`).eq("status", "A").in("normalized_city", keys).limit(2000),
+    db.from("listing_rows").select(`${BASE}, normalized_area, property_type, description, ${MUSTS.filter((m) => m[0] !== "u").map((m) => m[1]).join(", ")}, parking:raw->details->>parkingFeatures`).eq("status", "A").in("normalized_city", keys).limit(2000),
     db.from("area_boundaries").select("area_slug, area_name, polygon_geojson").in("city", [city, city.replace(/-/g, " ")]),
   ]);
   if (rows.error) throw rows.error;
@@ -69,7 +71,8 @@ async function areasFinder(db: any, city: string) {
   const groups: Group[] = [], at = new Map<string, number>(), pts: [number, number][][] = [];
   const groupOf = (s: string, n: string, href?: string) => { if (!at.has(s)) { at.set(s, groups.length); groups.push({ n, s, href, at: null, ar: s }); pts.push([]); } return at.get(s)!; };
   const homes: any[] = [], found: any[] = [];
-  for (const l of countable(rows.data || [])) {
+  for (const l of countable((rows.data || []) as any[])) {
+    l.underground = /underground/i.test(String(l.parking || "")); // the MLS Parking box, never the ad (parkingField.ts)
     if (!l.mls_number || !(Number(l.price) > 0)) continue;
     if (Number(l.price) < 500000 && FRACTION.test(String(l.description || ""))) continue; // a share of a home isn't a home at that price
     // the same type and area rules as the site's search, so an email alert finds the same homes
@@ -103,7 +106,11 @@ async function areasFinder(db: any, city: string) {
   groups.forEach((g, i) => { if (pts[i].length) g.at = [mid(pts[i].map((p) => p[0])), mid(pts[i].map((p) => p[1]))]; });
   const types = TYPES.filter(([k]) => focusAllowsType(k) && homes.some((h) => h[8] === k));
   // a must-have is only worth asking when some homes have it and some don't
-  const musts = MUSTS.filter(([k]) => { if (k === "o" && (f?.waterfront || f?.view)) return false; const n = homes.filter((h) => h[9].includes(k)).length; return n >= 3 && n < homes.length * 0.9; });
+  const mustFor = Object.fromEntries(Object.entries(MUST_FOR).map(([type, keys]) => {
+    const of = homes.filter((h) => !type || h[8] === type);
+    return [type, [...keys].filter((k) => { if (k === "o" && (f?.waterfront || f?.view)) return false; const n = of.filter((h) => h[9].includes(k)).length; return n >= 3 && n < of.length * 0.9; }).join("")];
+  }));
+  const musts = MUSTS.filter(([k]) => Object.values(mustFor).some((v) => v.includes(k)));
   const named = groups.filter((g) => g.s !== "other").sort((a, b) => a.n.localeCompare(b.n));
   return {
     kind: "areas", one: "neighbourhood", many: "neighbourhoods", place, noun: focusWords(cityTitle).noun, rowLinks: false, groups, homes,
@@ -113,7 +120,7 @@ async function areasFinder(db: any, city: string) {
       { k: "beds", ui: "pills", label: "How many bedrooms?", opts: [["", "Any"], ["1", "1+"], ["2", "2+"], ["3", "3+"], ["4", "4+"]] },
       { k: "budget", ui: "select", label: "Budget", opts: [["", "Any price"]] },
       ...(named.length > 1 ? [{ k: "where", ui: "select", multi: true, label: "Part of town", opts: [["", `Anywhere in ${place}`], ...named.map((g) => [g.s, g.n])] }] : []),
-      ...(musts.length ? [{ k: "must", ui: "checks", label: "Anything you must have?", opts: musts.map((m) => [m[0], m[2]]) }] : []),
+      ...(musts.length ? [{ k: "must", ui: "checks", label: "Anything you must have?", by: mustFor, opts: musts.map((m) => [m[0], m[2]]) }] : []),
     ],
   };
 }

@@ -150,6 +150,7 @@ export async function pageSearchMatches(
   if (pf.singleLevel) t("single_level");
   if (pf.updatedKitchen) t("has_updated_kitchen");
   if (pf.oceanView) t("ocean_view");
+  if (pf.undergroundParking) conds.push(`${encodeURIComponent("raw->details->>parkingFeatures")}=ilike.*underground*`); // parking-field-v1
   if (Number(pf.minKitchens) > 1) conds.push(`kitchen_count=gte.${Number(pf.minKitchens)}`);
   if (Number(pf.minParking) > 0) conds.push(`parking_spaces=gte.${Number(pf.minParking)}`);
   const styles = Array.isArray(pf.styles) ? pf.styles.filter(Boolean) : [];

@@ -27,7 +27,9 @@
     return { a: a, now: fit.filter(function (x) { return x.homes.length; }), none: C.kind === "parks" ? fit.filter(function (x) { return !x.homes.length; }) : [], all: fit.length };
   }
   function homesIn(f) { return f.now.reduce(function (t, x) { return t + x.homes.length; }, 0); }
-  function sum(f) { var n = homesIn(f); return n ? many(n, "home") + " in " + many(f.now.length, C.one, C.many) : ""; }
+  // kind-labels-v1: counts are named after the type picked ("87 condos"), or "homes" for any type
+  function kind(f) { return KIND[(f ? f.a : answers()).type] || "home"; }
+  function sum(f) { var n = homesIn(f); return n ? many(n, kind(f)) + " in " + many(f.now.length, C.one, C.many) : ""; }
   function label() { var f = find(); go.textContent = sum(f) ? "Show " + sum(f) : C.kind === "parks" ? (f.all ? "No homes for sale now. See " + many(f.all, C.one, C.many) : "No parks fit") : "Nothing fits today. Get an email instead"; }
 
   // ---- budget steps come from today's asking prices for the kind of home picked: each opens up roughly another sixth of them
@@ -68,7 +70,7 @@
         rows.sort(function (p, q) { return q.n - p.n || p.o.textContent.localeCompare(q.o.textContent); }); rows.forEach(function (r) { sel.add(r.o); });
       }
       menu.textContent = ""; opts = [].map.call(sel.options, function (o, i) {
-        var li = el("li"), over = {}; over[sel.name] = o.value; var c = homesIn(find(over)); li.id = menu.id + "-" + i; li.setAttribute("role", "option"); li.append(el("span", "", o.textContent), el("small", "", many(c, "home")));
+        var li = el("li"), over = {}; over[sel.name] = o.value; var c = homesIn(find(over)); li.id = menu.id + "-" + i; li.setAttribute("role", "option"); li.append(el("span", "", o.textContent), el("small", "", many(c, kind())));
         li.classList.toggle("is-none", !c);  li.addEventListener("click", function () { pick(i); }); li.addEventListener("pointermove", function () { mark(i); }); menu.append(li); return li;
       });
       if (multi) { var end = el("li", "pf-done"), ok = el("button", "", "Done"); end.setAttribute("role", "none"); ok.type = "button"; ok.tabIndex = -1; ok.addEventListener("click", function () { close(true); }); end.append(ok); menu.append(end); }
@@ -82,7 +84,7 @@
     function close(back) { if (menu.hidden) return; menu.hidden = true; btn.setAttribute("aria-expanded", "false"); if (back) btn.focus(); }
     function show() {
       closeAll(); draw(); menu.hidden = false; btn.setAttribute("aria-expanded", "true");
-      var b = btn.getBoundingClientRect(); var wide = Math.min(innerWidth - 24, Math.max(b.width, multi ? 320 : 0)); menu.style.left = Math.max(12, b.right - wide) + "px"; menu.style.width = wide + "px";
+      var b = btn.getBoundingClientRect(); var wide = Math.min(innerWidth - 24, Math.max(b.width, multi ? 330 : 300)); menu.style.left = Math.max(12, multi ? b.right - wide : Math.min(b.left, innerWidth - wide - 12)) + "px"; menu.style.width = wide + "px";
       var below = innerHeight - b.bottom - 14, above = b.top - 14, need = menu.scrollHeight + 2, up = need > below && above > below;
       menu.style.maxHeight = Math.min(need, up ? above : below) + "px"; menu.style.top = up ? "auto" : b.bottom + 6 + "px"; menu.style.bottom = up ? innerHeight - b.top + 6 + "px" : "auto";
       menu.focus({ preventScroll: true }); mark(Math.max(0, sel.selectedIndex));
@@ -138,7 +140,14 @@
     var line = lastLine(); again.hidden = !line; again.lastElementChild.textContent = line; // stays put while answers are picked, so nothing moves under the cursor
   }
   wipe.addEventListener("click", function () { closeAll(); clear(); var n = qBox.querySelector("input"); if (n) n.focus(); });
-  function refresh() { wipe.hidden = !picked(); var land = field("type") && answers().type === "land", beds = d.querySelector('[data-q="beds"]'); if (beds) beds.hidden = !!land; label(); dds.forEach(function (x) { x.sync(); }); }
+  // only must-haves that suit the type picked, in the order that matters for it; one that no longer applies is switched off
+  function fitMusts() {
+    var fs = d.querySelector('[data-q="must"]'), q = C.questions.find(function (x) { return x.k === "must"; }); if (!fs || !q.by) return;
+    var ok = q.by[field("type") ? new FormData(form).get("type") || "" : ""] || "", w = fs.querySelector(".pf-opts");
+    fs.querySelectorAll("input").forEach(function (n) { var on = ok.indexOf(n.value) > -1; n.parentElement.hidden = !on; if (!on) n.checked = false; });
+    if (fs.dataset.ok !== ok) ok.split("").forEach(function (k) { var n = w.querySelector('[value="' + k + '"]'); if (n) w.append(n.parentElement); }); fs.dataset.ok = ok; fs.hidden = !ok;
+  }
+  function refresh() { fitMusts(); wipe.hidden = !picked(); var land = field("type") && answers().type === "land", beds = d.querySelector('[data-q="beds"]'); if (beds) beds.hidden = !!land; label(); dds.forEach(function (x) { x.sync(); }); }
   form.addEventListener("change", function (e) { if (e.target.name === "type") budgets(); refresh(); });
   d.addEventListener("pointerdown", function (e) { dds.forEach(function (x) { if (!x.box.contains(e.target)) x.close(); }); });
   d.addEventListener("cancel", function (e) { if (dds.some(function (x) { return x.isOpen(); })) { e.preventDefault(); closeAll(); } });
@@ -150,11 +159,11 @@
   function mix(homes) { var c = {}; homes.forEach(function (x) { c[x[8]] = (c[x[8]] || 0) + 1; }); return Object.keys(c).filter(function (k) { return KIND[k]; }).sort(function (a, b) { return c[b] - c[a]; }).slice(0, 3).map(function (k) { return many(c[k], KIND[k]); }).join(", "); }
   function row(x) {
     var a = el(C.rowLinks ? "a" : "button", "pf-park"), t = el("span", "pf-txt"); if (C.rowLinks) a.href = x.g.href + "#homes-for-sale"; else { a.type = "button"; a.addEventListener("click", function () { showHomes([x]); all.scrollIntoView({ block: "nearest" }); }); }
-    t.append(el("strong", "", x.g.n), el("b", "", many(x.homes.length, "home") + (x.homes.length === 1 ? " at " : " from ") + money(x.homes[0][1])), el("small", "", x.g.sub || mix(x.homes)));
+    t.append(el("strong", "", x.g.n), el("b", "", many(x.homes.length, kind(last)) + (x.homes.length === 1 ? " at " : " from ") + money(x.homes[0][1])), el("small", "", x.g.sub || (last.a.type ? "" : mix(x.homes))));
     a.append(photo(x.g.ph || (x.homes.find(function (o) { return o[2]; }) || [])[2], 320, 240), t); return a;
   }
   function showGroups() {
-    var f = last, n = homesIn(f); view = null; drawMap(f); list.textContent = ""; all.hidden = !n; all.classList.remove("is-back"); all.textContent = n === 1 ? "Show the home" : "Show all " + n.toLocaleString("en-CA") + " homes";
+    var f = last, n = homesIn(f); view = null; drawMap(f); list.textContent = ""; all.hidden = !n; all.classList.remove("is-back"); all.textContent = n === 1 ? "Show the " + kind(f) : "Show all " + many(n, kind(f));
     if (C.kind === "parks" ? !f.all : !n) list.append(el("p", "pf-empty", C.empty));
     f.now.forEach(function (x) { list.append(row(x)); });
     if (f.none.length) {
@@ -165,7 +174,7 @@
   function showHomes(xs) {
     var homes = []; xs.forEach(function (x) { x.homes.forEach(function (o) { homes.push([x.g, o]); }); }); homes.sort(function (a, b) { return a[1][1] - b[1][1]; });
     view = homes.map(function (k) { return k[1][3]; }); limit = 24; list.textContent = ""; all.hidden = false; all.classList.add("is-back"); all.textContent = "\u2190 Back to the " + C.many;
-    list.append(el("h3", "", xs.length === last.now.length ? (homes.length === 1 ? "1 home" : "All " + many(homes.length, "home") + ", lowest price first") : many(homes.length, "home") + " in " + xs.map(function (x) { return x.g.n; }).join(" and ")));
+    list.append(el("h3", "", xs.length === last.now.length ? (homes.length === 1 ? "1 " + kind(last) : "All " + many(homes.length, kind(last)) + ", lowest price first") : many(homes.length, kind(last)) + " in " + xs.map(function (x) { return x.g.n; }).join(" and ")));
     if (!C.rowLinks && xs.length === 1 && xs[0].g.href) { var about = el("a", "pf-about", "About " + xs[0].g.n + " \u2192"); about.href = xs[0].g.href; list.append(about); }
     var g = el("div", "pf-homes"), more = el("button", "pf-more"); more.type = "button"; list.append(g, more);
     function draw() {
@@ -220,8 +229,8 @@
     var keys = Object.keys(spots), dots = keys.length > 40; // prices would cover each other
     paint(keys.length, function () {
       keys.forEach(function (k) {
-        var xs = spots[k].xs, x = xs[0], one = xs.length === 1, title = one ? money(x[1]) + ", " + x[4] : xs.length + " homes from " + money(x[1]) + ", " + x[4].replace(/^#\S+\s+/, "");
-        var m = L.marker(spots[k].at, { title: title, alt: title, riseOnHover: true, icon: L.divIcon({ className: "pf-tag" + (dots ? " is-dot" : ""), html: "<i>" + (dots ? (one ? "" : xs.length) : one ? short(x[1]) : xs.length + " homes") + "</i>", iconSize: [0, 0] }) }).bindTooltip(title, { direction: "top", offset: [0, -14] });
+        var xs = spots[k].xs, x = xs[0], one = xs.length === 1, title = one ? money(x[1]) + ", " + x[4] : many(xs.length, kind(last)) + " from " + money(x[1]) + ", " + x[4].replace(/^#\S+\s+/, "");
+        var m = L.marker(spots[k].at, { title: title, alt: title, riseOnHover: true, icon: L.divIcon({ className: "pf-tag" + (dots ? " is-dot" : ""), html: "<i>" + (dots ? (one ? "" : xs.length) : one ? short(x[1]) : many(xs.length, kind(last))) + "</i>", iconSize: [0, 0] }) }).bindTooltip(title, { direction: "top", offset: [0, -14] });
         m.on("click", function () {
           var cards = xs.map(function (o) { return cardOf(o[3]); }).filter(Boolean); if (one) return cards[0] && cards[0].click();
           list.querySelectorAll(".pf-home.is-on").forEach(function (c) { c.classList.remove("is-on"); }); cards.forEach(function (c) { c.classList.add("is-on"); }); if (cards[0]) cards[0].scrollIntoView({ block: "center", behavior: "smooth" });
@@ -235,7 +244,7 @@
     var keys = Object.keys(spots);
     paint(keys.length, function () {
       keys.forEach(function (k) {
-        var xs = spots[k], here = xs.filter(function (x) { return x.homes.length; }), n = here.reduce(function (t, x) { return t + x.homes.length; }, 0), title = xs.map(function (x) { return x.g.n; }).join(", ") + ": " + (n ? many(n, "home") : "nothing " + (+f.a.budget ? "in your budget" : "for sale") + " today");
+        var xs = spots[k], here = xs.filter(function (x) { return x.homes.length; }), n = here.reduce(function (t, x) { return t + x.homes.length; }, 0), title = xs.map(function (x) { return x.g.n; }).join(", ") + ": " + (n ? many(n, kind(f)) : "nothing " + (+f.a.budget ? "in your budget" : "for sale") + " today");
         var m = L.marker(xs[0].g.at, { title: title, alt: title, zIndexOffset: n ? 500 : 0, icon: L.divIcon({ className: "pf-pin" + (n ? "" : " is-none"), html: "<span>" + (n || "") + "</span>", iconSize: n ? [36, 36] : [14, 14] }) }).bindTooltip(title, { direction: "top", offset: [0, n ? -18 : -8] });
         m.on("click", function () { if (n) { showHomes(here); all.scrollIntoView({ block: "nearest" }); } else m.openTooltip(); }); pins.addLayer(m);
       });
@@ -291,13 +300,13 @@
       name = (fit.length === 1 ? fit[0].n : (a.age === "yes" ? "55+ parks" : a.age === "no" ? "Parks without a 55+ rule" : "Mobile home parks") + (pet ? " that take " + pet : "") + (a.where ? ", " + places(a.where) : "")) + cap;
       what = "a new home is listed" + cap + " in " + (fit.length === 1 ? fit[0].n : "any of these " + fit.length + " parks"); c.parks = fit.map(function (g) { return g.s; });
     } else {
-      var kinds = { house: "Houses", condo: "Condos", townhouse: "Townhomes", mobile: "Mobile homes", land: "Lots and land" }, must = a.must.map(function (m) { return { s: "a suite", o: "an ocean view", l: "everything on one level", w: "a shop" }[m]; });
+      var kinds = { house: "Houses", condo: "Condos", townhouse: "Townhomes", mobile: "Mobile homes", land: "Lots and land" }, must = a.must.map(function (m) { return { s: "a suite", o: "an ocean view", l: "everything on one level", w: "a shop", h: "a heat pump", a: "air conditioning", f: "a fireplace", u: "underground parking" }[m]; });
       name = (kinds[a.type] || C.noun.replace(/^./, function (x) { return x.toUpperCase(); })) + (+a.beds ? " with " + a.beds + "+ bedrooms" : "") + (must.length ? (+a.beds ? " and " : " with ") + must.join(" and ") : "") + " in " + (a.where ? places(a.where) : C.place) + cap;
       what = "a new one is listed that fits: " + name.charAt(0).toLowerCase() + name.slice(1);
       if (+a.beds) c.beds = a.beds; if (a.where) { // drawn areas go by name; the rest by the names the MLS files their homes under
         c.area = []; a.where.split(",").forEach(function (s) { var g = C.groups.find(function (x) { return x.ar === s; }) || {}, more = g.al || []; if (g.href || !more.length) c.area.push(s.replace(/-/g, " ")); c.area = c.area.concat(more); });
       }
-      var ft = {}; a.must.forEach(function (m) { ft[{ s: "suite", o: "oceanView", l: "singleLevel", w: "shop" }[m]] = true; }); if (a.must.length) c.features = ft;
+      var ft = {}; a.must.forEach(function (m) { ft[{ s: "suite", o: "oceanView", l: "singleLevel", w: "shop", h: "heatPump", a: "ac", f: "fireplace", u: "undergroundParking" }[m]] = true; }); if (a.must.length) c.features = ft;
     }
     var u = new URL(parks ? "/mobile-home-parks-in-nanaimo" : homeUrl, location.origin); u.searchParams.set("finder", "1"); if (siteQs) u.searchParams.set("siteDomain", siteQs);
     C.questions.forEach(function (q) { var v = q.k === "must" ? a.must.join("") : a[q.k]; if (v) u.searchParams.set("f_" + q.k, v); }); c.url = u.href; watch = { name: name, criteria: c };
