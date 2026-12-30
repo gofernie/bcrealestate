@@ -245,13 +245,24 @@
   // ---- a home opens in the usual pop-up, and Prev and Next step through only the homes in the list it came from.
   // On the home page closing it brings these results back; elsewhere the link opens the home page, which picks the same set up again.
   function cardsFor(ids) { return window.ensureHomeListingCards(ids); }
+  // open-fast-v1: only the homes near the one on screen are fetched. The rest hold their place with empty tags, so "3 of 577" is right from the start.
   function openHome(ids, id, onClose, copy) {
-    return cardsFor(ids).then(function (cards) {
-      if (copy) { var hold = el("div"); hold.hidden = true; document.body.append(hold); cards = cards.map(function (c) { var k = c.cloneNode(true); k.hidden = false; hold.append(k); return k; }); } // right after the page loads it redraws its own list, which would drop these cards
-      var card = cards.find(function (c) { return String(c.dataset.listingId) === String(id); }); if (!card) return false;
-      if (d.open) d.close(); window.__sheetCardsOverride = cards; window.__sheetCardsNow = true; try { window.openSheet(card); } finally { window.__sheetCardsNow = false; }
-      var sheet = document.getElementById("preview-sheet"), was = false; if (!sheet) return true;
-      var ob = new MutationObserver(check); function check() { if (sheet.classList.contains("open")) was = true; else if (was) { ob.disconnect(); window.__sheetCardsOverride = null; if (onClose) onClose(); } }
+    ids = ids.map(String); var hold = el("div"), at = Math.max(0, ids.indexOf(String(id))), have = {}, asked = {}; hold.hidden = true; document.body.append(hold);
+    var cards = ids.map(function (x) { var t = el("i"); t.dataset.listingId = x; hold.append(t); return t; });
+    function near(n) {
+      var want = []; for (var k = Math.max(0, n - 10); k < Math.min(ids.length, n + 31); k++) if (!asked[k]) want.push(k);
+      if (!want.length) return Promise.resolve(); want.forEach(function (k) { asked[k] = 1; });
+      return cardsFor(want.map(function (k) { return ids[k]; })).then(function (got) {
+        got.forEach(function (c) { var k = ids.indexOf(String(c.dataset.listingId)); if (k < 0 || have[k]) return; have[k] = 1; if (copy) { c = c.cloneNode(true); c.hidden = false; hold.append(c); } cards[k] = c; }); // copy: right after the page loads it redraws its own list, which would drop these cards
+      }, function (err) { want.forEach(function (k) { asked[k] = 0; }); throw err; });
+    }
+    return near(at).then(function () {
+      if (!have[at]) { hold.remove(); return false; }
+      if (d.open) d.close(); window.__sheetCardsOverride = cards; window.__sheetCardsNow = true; try { window.openSheet(cards[at]); } finally { window.__sheetCardsNow = false; }
+      var sheet = document.getElementById("preview-sheet"), pos = document.getElementById("sheet-position"), was = false; if (!sheet) return true;
+      var step = new MutationObserver(function () { var n = parseInt(pos.textContent, 10) - 1; if (n >= 0 && (!asked[Math.min(ids.length - 1, n + 12)] || !asked[Math.max(0, n - 5)])) near(n).catch(function () {}); });
+      if (pos) step.observe(pos, { childList: true, characterData: true, subtree: true });
+      var ob = new MutationObserver(check); function check() { if (sheet.classList.contains("open")) was = true; else if (was) { ob.disconnect(); step.disconnect(); window.__sheetCardsOverride = null; hold.remove(); if (onClose) onClose(); } }
       ob.observe(sheet, { attributes: true, attributeFilter: ["class"] }); check(); return true;
     });
   }
