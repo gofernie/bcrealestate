@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { createClient } from "@supabase/supabase-js";
 import { notReallyMobile } from "../../lib/listingKind";
 import { mobileHomeParks } from "../../data/mobileHomeParks";
-import { refreshParks } from "../../lib/parks"; // directory-v1
+import { refreshParks, parkForListing } from "../../lib/parks"; // directory-v1
 import { GET as getGreaterVictoriaListings } from "./greater-victoria-listings";
 
 export const prerender = false;
@@ -362,7 +362,7 @@ const getMobileHomePark = (address: unknown) => {
 };
 export const GET: APIRoute = async ({ request }) => {
   const url = new URL(request.url);
-  if (/[?&](age55|otherPark|petsAllowed)=/.test(url.search)) await refreshParks();
+  if (/[?&](age55|otherPark|petsAllowed|parks)=/.test(url.search)) await refreshParks();
   const city = String(url.searchParams.get("city") || "nanaimo").trim().toLowerCase();
   // The shared homepage keeps one API URL; regional requests use the existing regional data pipeline.
   if (city === "greater-victoria") return getGreaterVictoriaListings({ request } as any);
@@ -393,6 +393,7 @@ export const GET: APIRoute = async ({ request }) => {
   const maxPrice = Number(url.searchParams.get("maxPrice") || 0);
   const beds = Number(url.searchParams.get("beds") || 0); const bedsExact = url.searchParams.get("bedsMode") === "exact"; /* beds-exact-v1 */
   const baths = Number(url.searchParams.get("baths") || 0);
+  const inParks = new Set(String(url.searchParams.get("parks") || "").split("|").map((v) => v.trim()).filter(Boolean)); // park-alerts-v1: only homes in these parks (slugs)
   const age55 = url.searchParams.get("age55") === "true";
   const otherPark = url.searchParams.get("otherPark") === "true";
   const petsAllowed = url.searchParams.get("petsAllowed") === "true";const minSqft = Number(url.searchParams.get("minSqft") || 0);
@@ -558,6 +559,7 @@ export const GET: APIRoute = async ({ request }) => {
 
       if (type === "mobile" && notReallyMobile(listing.mls, listing.address)) return false;
     }
+    if (inParks.size && !inParks.has(parkForListing(listing)?.slug || "")) return false;
     if (age55 || otherPark || petsAllowed) {
       const park = getMobileHomePark(listing.address);
 

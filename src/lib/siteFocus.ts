@@ -114,6 +114,9 @@ const FOCUS_API = /^\/api\/(home-listings|listing-filters|intent-match-count|pri
 /** nanaimomobiles.com only ever covers mobile homes, whether or not the setting is on in admin. */
 const BUILT_IN: Record<string, SiteFocus | null> = { "nanaimomobiles.com": parseFocus({ types: ["mobile"] }) };
 
+/** The focus of a site row, for admin previews of its public pages. */
+export const focusOfSite = (site: any): SiteFocus | null => parseFocus(site?.focus) || BUILT_IN[String(site?.domain || "").trim().toLowerCase().replace(/^www\./, "")] || null;
+
 export class FocusUnknown extends Error {}
 let saved: { at: number; byDomain: Map<string, SiteFocus> } | null = null;
 async function savedFocus(domain: string): Promise<SiteFocus | null> {

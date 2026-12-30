@@ -31,7 +31,7 @@ export function isPageSearch(filters: any) {
 const PASS_THROUGH = [
   "type", "area", "areas", "areaBufferKm", "minPrice", "maxPrice", "beds", "baths", "minSqft",
   "minLotSqft", "minYear", "primaryOnMain", "threeSameFloor", "fourSameFloor", "oceanViews",
-  "viewType", "waterfrontType", "age55", "otherPark", "petsAllowed", "planMode", "district",
+  "viewType", "waterfrontType", "age55", "otherPark", "petsAllowed", "parks", "planMode", "district",
 ];
 
 /** Turn a saved page search into /api/home-listings parameters. */
@@ -56,6 +56,7 @@ export function apiParamsFor(savedSearch: { city: string; filters: any }) {
   };
   if (page && is55Path(page.pathname)) out.set("age55", "true"); // park-rule-v1: saved on a 55+ page
   fill("type", criteria.propertyType);
+  if (Array.isArray(criteria.parks)) fill("parks", criteria.parks.join("|")); // park-alerts-v1: saved from Find my home
   if (!out.has("area") && !out.has("areas")) {
     const areas = Array.isArray(criteria.area) ? criteria.area.filter(Boolean) : String(criteria.area || "").split("|").filter(Boolean);
     if (areas.length > 1) out.set("areas", areas.join("|"));

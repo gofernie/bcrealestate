@@ -9,8 +9,8 @@ import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
 import { getSite } from "../../../../lib/getSite";
 import { getNavIntentPages } from "../../../../lib/getNavIntentPages";
 import { siteForRequest } from "../../../../lib/buildings";
+import { directoryHomes, NEAR_KM } from "../../../../lib/directoryHomes";
 import { loadDirectory, dirPath, entryPath, slugify } from "../../../../lib/directories";
-import { listingAddress, matchStrength } from "../../../../lib/placeMatch";
 import { bannerArt, brandTone } from "../../../../lib/heroArt";
 import { loadLandmarks } from "../../../../lib/landmarks";
 export const prerender = false;
@@ -33,24 +33,10 @@ await loadLandmarks(site);
 const navIntentPages = await getNavIntentPages(supabase, city);
 const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-// Homes at the matched addresses if any were given; otherwise the closest ones within 2 km of the pin
-const KM = 2;
-const spaced = city.replace(/-/g, " ");
-let homes: any[] = [];
-const atAddress = e.matchAddresses.length > 0;
-const hasPin = e.lat != null && e.lng != null;
-if (atAddress || hasPin) {
-  let q = supabase.from("listing_rows").select("*").eq("status", "A").in("normalized_city", [...new Set([city, spaced])]).order("listed_at", { ascending: false }).limit(1000);
-  if (!atAddress) { const dLat = KM / 111, dLng = KM / (111 * Math.cos((e.lat! * Math.PI) / 180)); q = q.gte("lat", e.lat! - dLat).lte("lat", e.lat! + dLat).gte("lng", e.lng! - dLng).lte("lng", e.lng! + dLng); }
-  const { data, error } = await q;
-  if (error) console.error("[directory] homes failed:", error.message);
-  if (atAddress) homes = (data || []).filter((l: any) => matchStrength(listingAddress(l), e.matchAddresses) > 0);
-  else {
-    const km = (l: any) => { const r = Math.PI / 180, a = Math.sin(((l.lat - e.lat!) * r) / 2) ** 2 + Math.cos(e.lat! * r) * Math.cos(l.lat * r) * Math.sin(((l.lng - e.lng!) * r) / 2) ** 2; return 12742 * Math.asin(Math.sqrt(a)); };
-    homes = (data || []).map((l: any) => ({ l, d: km(l) })).filter((x) => x.d <= KM).sort((a, b) => a.d - b.d).slice(0, 6).map((x) => x.l);
-  }
-  homes = homes.map((l: any) => ({ ...l, listing_brokerage: String(l.listing_brokerage || l?.raw?.office?.brokerageName || l?.raw?.agents?.[0]?.brokerage?.name || "").trim() }));
-}
+const KM = NEAR_KM, hasPin = e.lat != null && e.lng != null;
+const found2 = await directoryHomes(supabase, city, e); // directory-homes-v1
+const atAddress = found2.here;
+const homes = found2.homes.map((l: any) => ({ ...l, listing_brokerage: String(l.listing_brokerage || l?.raw?.office?.brokerageName || l?.raw?.agents?.[0]?.brokerage?.name || "").trim() }));
 const cardImg = (l: any) => { const f = Array.isArray(l?.images) ? l.images[0] : null; return l?.image_url || (typeof f === "string" ? f : f?.highRes || f?.mediumRes || f?.lowRes || f?.url || "") || ""; };
 const others = entries.filter((x) => x.slug !== e.slug).slice(0, 6);
 const seed = [...e.slug].reduce((t, c) => t + c.charCodeAt(0), 0);

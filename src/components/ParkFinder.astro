@@ -1,17 +1,31 @@
 ---
-// park-finder-v1: "Find my park" pop-up. Four optional questions (55+, pets, budget, area), answered from the parks list
+// park-finder-v1: "Find my home" pop-up. Four optional questions (55+, pets, budget, area), answered from the parks list
 // and today's homes for sale. Nothing is sent anywhere: it all runs in the visitor's browser.
-interface Park { name: string; slug: string; address: string; age: string; category: string; pets: string; petType: string; lat?: number | null; prices: number[] }
-const { parks = [] } = Astro.props as { parks: Park[] };
+// Drop <ParkFinder /> on any page: it loads the parks itself, and any element with data-park-finder opens it.
+import { createClient } from "@supabase/supabase-js";
+import { mobileHomeParks } from "../data/mobileHomeParks";
+import { refreshParks, parkForListing } from "../lib/parks";
+await refreshParks();
+const homes: Record<string, [number, string][]> = {}; // [asking price, photo] for each home for sale, by park
+const photoUrl = (v: any) => { const u = String(v || "").trim(); return !u || /placehold/.test(u) ? "" : /^https?:/.test(u) ? u : "https://cdn.repliers.io/" + u.replace(/^\//, ""); };
+try {
+  const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  const { data } = await sb.from("listing_rows").select("address, price, image_url").eq("status", "A").eq("normalized_city", "nanaimo").eq("normalized_type", "mobile");
+  for (const l of data || []) { const s = parkForListing(l)?.slug; if (s && Number(l.price) > 0) (homes[s] ||= []).push([Number(l.price), photoUrl(l.image_url)]); }
+} catch (e) { console.error("park finder homes", e); }
 // Parks sit in four clear groups up and down the highway, so the pin decides the area.
 const areaOf = (lat: any) => { const n = Number(lat); return !n ? "" : n >= 49.2 ? "north" : n >= 49.155 ? "central" : n >= 49.12 ? "south" : "cedar"; };
-const data = parks.map((p) => ({ n: p.name, s: p.slug, a: p.address, age: p.age, c: p.category, pets: p.pets, pt: p.petType, ar: areaOf(p.lat), pr: [...p.prices].sort((x, y) => x - y) }));
+const data = mobileHomeParks.map((p) => ({ n: p.name.replace(/ Manufactured Home Park$/, ""), s: p.slug, age: p.age, c: p.category, pets: p.pets, pt: p.petType, ar: areaOf(p.lat), ph: p.photo || "", pr: (homes[p.slug] || []).sort((x, y) => x[0] - y[0]) }));
 const AREAS = [["north", "North Nanaimo"], ["central", "Central Nanaimo"], ["south", "South Nanaimo"], ["cedar", "Cedar, Cassidy and the airport"]].filter(([k]) => data.some((d) => d.ar === k));
-const BUDGETS = [150, 200, 250, 300, 400, 500];
+// budget steps come from today's asking prices: each one opens up roughly another sixth of the homes, rounded to a number people
+// would say, and the last covers the most expensive. They move by themselves as the market does.
+const asks = data.flatMap((d) => d.pr.map((h) => h[0])).sort((a, b) => a - b);
+const roundUp = (n: number) => { const step = n <= 300e3 ? 25e3 : n <= 1e6 ? 50e3 : 250e3; return Math.ceil(n / step) * step; };
+const BUDGETS = !asks.length ? [] : [...new Set([1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 0.95, 1].map((q) => roundUp(asks[Math.ceil(q * asks.length) - 1])))];
 ---
 <dialog class="pf" id="park-finder" aria-labelledby="pf-title">
   <form class="pf-form" method="dialog">
-    <div class="pf-head"><h2 id="pf-title">Find my park</h2><button type="button" class="pf-x" data-pf-close aria-label="Close">&times;</button></div>
+    <div class="pf-head"><h2 id="pf-title">Find my home</h2><button type="button" class="pf-x" data-pf-close aria-label="Close">&times;</button></div>
     <p class="pf-sub">Answer what matters to you and skip the rest.</p>
     <fieldset><legend>Do you want a 55+ park?</legend><div class="pf-opts">
       {[["", "Either"], ["yes", "Yes"], ["no", "No"]].map(([v, l], i) => <label><input type="radio" name="age" value={v} checked={i === 0} /><span>{l}</span></label>)}
@@ -20,15 +34,24 @@ const BUDGETS = [150, 200, 250, 300, 400, 500];
       {[["", "No"], ["cat", "Cat"], ["dog", "Dog"], ["both", "Both"]].map(([v, l], i) => <label><input type="radio" name="pet" value={v} checked={i === 0} /><span>{l}</span></label>)}
     </div></fieldset>
     <div class="pf-two">
-      <label class="pf-sel"><span>Budget</span><select name="budget"><option value="">Any price</option>{BUDGETS.map((b) => <option value={b * 1000}>Up to ${b},000</option>)}</select></label>
-      <label class="pf-sel"><span>Part of town</span><select name="where"><option value="">Anywhere in Nanaimo</option>{AREAS.map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
+      <div class="pf-sel" data-dd="homes"><span id="pf-l-budget">Budget</span><select name="budget" aria-labelledby="pf-l-budget"><option value="">Any price</option>{BUDGETS.map((b) => <option value={b}>{`Up to $${b.toLocaleString("en-CA")}`}</option>)}</select></div>
+      <div class="pf-sel" data-dd="homes"><span id="pf-l-where">Part of town</span><select name="where" aria-labelledby="pf-l-where"><option value="">Anywhere in Nanaimo</option>{AREAS.map(([k, l]) => <option value={k}>{l}</option>)}</select></div>
     </div>
-    <button type="submit" class="pf-go">Show parks</button>
+    <button type="submit" class="pf-go">Show homes</button>
   </form>
   <div class="pf-results" hidden>
     <div class="pf-head"><h2 tabindex="-1" id="pf-count"></h2><button type="button" class="pf-x" data-pf-close aria-label="Close">&times;</button></div>
     <button type="button" class="pf-back">&larr; Change my answers</button>
     <div class="pf-list"></div>
+    <div class="pf-alert">
+      <button type="button" class="pf-ask" aria-expanded="false" aria-controls="pf-alert-form">Email me when one comes up</button>
+      <form id="pf-alert-form" hidden>
+        <p class="pf-what"></p>
+        <div class="pf-two"><label class="pf-sel"><span>First name</span><input name="name" autocomplete="given-name" /></label><label class="pf-sel"><span>Email</span><input name="email" type="email" required autocomplete="email" /></label></div>
+        <button type="submit" class="pf-go">Send me alerts</button>
+      </form>
+      <p class="pf-said" role="status"></p>
+    </div>
     <p class="pf-note">Rules can change. Confirm age and pet rules with the park before you make an offer.</p>
   </div>
   <script type="application/json" id="pf-data" set:html={JSON.stringify(data).replace(/</g, "\\u003c")} />
@@ -38,42 +61,116 @@ const BUDGETS = [150, 200, 250, 300, 400, 500];
   var d = document.getElementById("park-finder"); if (!d || d.dataset.ready) return; d.dataset.ready = "1";
   var parks = JSON.parse(document.getElementById("pf-data").textContent), form = d.querySelector("form"), res = d.querySelector(".pf-results"), list = d.querySelector(".pf-list"), go = d.querySelector(".pf-go"), h = document.getElementById("pf-count");
   var money = function (n) { return "$" + Math.round(n).toLocaleString("en-CA"); };
-  function find() {
-    var f = new FormData(form), age = f.get("age"), pet = f.get("pet"), max = Number(f.get("budget")) || 0, area = f.get("where");
+  function find(over) {
+    var f = new FormData(form); if (over) for (var k in over) f.set(k, over[k]);
+    var age = f.get("age"), pet = f.get("pet"), max = Number(f.get("budget")) || 0, area = f.get("where");
     var fit = parks.filter(function (p) {
       if (age === "yes" && p.c !== "55-plus") return false;
       if (age === "no" && p.c === "55-plus") return false;
       if (pet && p.pt === "none") return false;
       if ((pet === "dog" || pet === "both") && /no dogs/i.test(p.pets)) return false;
       return !area || p.ar === area;
-    }).map(function (p) { return { p: p, homes: max ? p.pr.filter(function (x) { return x <= max; }) : p.pr }; });
+    }).map(function (p) { return { p: p, homes: max ? p.pr.filter(function (x) { return x[0] <= max; }) : p.pr }; });
     fit.sort(function (a, b) { return b.homes.length - a.homes.length || a.p.n.localeCompare(b.p.n); });
     return { max: max, now: fit.filter(function (x) { return x.homes.length; }), none: fit.filter(function (x) { return !x.homes.length; }), all: fit.length };
   }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
   function row(x) {
-    var a = el("a", "pf-park"); a.href = "/parks/" + x.p.s;
-    var l = el("div"); l.append(el("strong", "", x.p.n), el("span", "", x.p.a), el("span", "", (/not confirmed/i.test(x.p.age) ? x.p.age : "Age: " + x.p.age) + ". Pets: " + x.p.pets.replace(/\.$/, "") + "."));
-    a.append(l);
-    if (x.homes.length) { var r = el("div", "pf-homes"); r.append(el("b", "", x.homes.length + (x.homes.length === 1 ? " home" : " homes")), el("span", "", (x.homes.length === 1 ? "" : "from ") + money(x.homes[0]))); a.append(r); }
-    return a;
+    var a = el("a", "pf-park"); a.href = "/parks/" + x.p.s + "#homes-for-sale";
+    var src = x.p.ph || (x.homes.find(function (h) { return h[1]; }) || [])[1], pic = el("span", "pf-pic");
+    if (src) { var im = el("img"); im.alt = ""; im.loading = "lazy"; im.decoding = "async"; im.onerror = function () { im.remove(); }; im.src = window.__optImg ? window.__optImg(src, 320, 240, 68) : src; pic.append(im); }
+    var t = el("span", "pf-txt"), age = /not confirmed/i.test(x.p.age) ? "Age rule not confirmed" : x.p.age;
+    t.append(el("strong", "", x.p.n), el("b", "", many(x.homes.length, "home") + (x.homes.length === 1 ? " at " : " from ") + money(x.homes[0][0])), el("small", "", age + " · " + x.p.pets.replace(/\.$/, "")));
+    a.append(pic, t); return a;
   }
-  function label() { var n = find(); go.textContent = !n.all ? "No parks fit" : "Show " + n.all + (n.all === 1 ? " park" : " parks"); }
-  form.addEventListener("change", label);
+  function names(list) { var w = el("div", "pf-names"); list.forEach(function (x) { var a = el("a", "", x.p.n); a.href = "/parks/" + x.p.s; w.append(a); }); return w; }
+  function many(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+  function homesIn(f) { return f.now.reduce(function (t, x) { return t + x.homes.length; }, 0); }
+  // "17 homes in 9 parks"; with nothing for sale, the parks that fit
+  function sum(f) { var h = homesIn(f); return h ? many(h, "home") + " in " + many(f.now.length, "park") : ""; }
+  function label() { var f = find(); go.textContent = !f.all ? "No parks fit" : sum(f) ? "Show " + sum(f) : "No homes for sale now. See " + many(f.all, "park"); }
+  // styled dropdowns with counts; the real <select> stays underneath and holds the answer
+  var dds = [].map.call(d.querySelectorAll("[data-dd]"), function (box, n) {
+    var sel = box.querySelector("select"), unit = box.dataset.dd, name = box.querySelector("span").id;
+    var btn = el("button", "pf-dd"), menu = el("ul", "pf-menu"), at = 0; btn.type = "button"; btn.id = "pf-dd-" + n;
+    btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false"); btn.setAttribute("aria-labelledby", name + " " + btn.id);
+    menu.id = "pf-menu-" + n; menu.setAttribute("role", "listbox"); menu.setAttribute("aria-labelledby", name); menu.tabIndex = -1; menu.hidden = true; btn.setAttribute("aria-controls", menu.id);
+    var opts = [].map.call(sel.options, function (o, i) {
+      var li = el("li"); li.id = menu.id + "-" + i; li.setAttribute("role", "option"); li.append(el("span", "", o.textContent), el("small"));
+      li.addEventListener("click", function () { pick(i); }); li.addEventListener("pointermove", function () { mark(i); }); menu.append(li); return li;
+    });
+    sel.hidden = true; box.append(btn, menu);
+    function mark(i) { at = i; opts.forEach(function (o, j) { o.classList.toggle("is-at", j === i); }); menu.setAttribute("aria-activedescendant", opts[i].id); opts[i].scrollIntoView({ block: "nearest" }); }
+    function sync() {
+      btn.textContent = sel.options[sel.selectedIndex].textContent;
+      opts.forEach(function (li, i) {
+        var o = {}; o[sel.name] = sel.options[i].value; var c = homesIn(find(o));
+        li.querySelector("small").textContent = c + " " + (c === 1 ? unit.slice(0, -1) : unit); li.classList.toggle("is-none", !c); li.setAttribute("aria-selected", String(i === sel.selectedIndex));
+      });
+    }
+    function close(back) { if (menu.hidden) return; menu.hidden = true; btn.setAttribute("aria-expanded", "false"); if (back) btn.focus(); }
+    function show() {
+      dds.forEach(function (x) { x.close(); }); sync(); menu.hidden = false; btn.setAttribute("aria-expanded", "true");
+      var b = btn.getBoundingClientRect(), below = innerHeight - b.bottom - 14, above = b.top - 14, need = menu.scrollHeight + 2, up = need > below && above > below;
+      menu.style.left = b.left + "px"; menu.style.width = b.width + "px"; menu.style.maxHeight = Math.min(need, up ? above : below) + "px";
+      menu.style.top = up ? "auto" : b.bottom + 6 + "px"; menu.style.bottom = up ? innerHeight - b.top + 6 + "px" : "auto";
+      menu.focus({ preventScroll: true }); mark(sel.selectedIndex);
+    }
+    function pick(i) { sel.selectedIndex = i; close(true); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+    btn.addEventListener("click", function () { menu.hidden ? show() : close(); });
+    btn.addEventListener("keydown", function (e) { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); show(); } });
+    menu.addEventListener("keydown", function (e) {
+      var k = e.key, last = opts.length - 1;
+      if (k === "Tab") return close(true);
+      if (["ArrowDown", "ArrowUp", "Home", "End", "Enter", " ", "Escape"].indexOf(k) < 0) return;
+      e.preventDefault(); e.stopPropagation();
+      if (k === "Escape") close(true); else if (k === "Enter" || k === " ") pick(at); else mark(k === "Home" ? 0 : k === "End" ? last : Math.max(0, Math.min(last, at + (k === "ArrowDown" ? 1 : -1))));
+    });
+    return { sync: sync, close: close, box: box, isOpen: function () { return !menu.hidden; } };
+  });
+  function closeAll() { dds.forEach(function (x) { x.close(); }); }
+  d.addEventListener("pointerdown", function (e) { dds.forEach(function (x) { if (!x.box.contains(e.target)) x.close(); }); });
+  d.addEventListener("cancel", function (e) { if (dds.some(function (x) { return x.isOpen(); })) { e.preventDefault(); closeAll(); } });
+  d.addEventListener("scroll", closeAll); addEventListener("resize", closeAll);
+  form.addEventListener("change", function () { label(); dds.forEach(function (x) { x.sync(); }); });
   form.addEventListener("submit", function (e) {
     e.preventDefault(); var f = find(); list.textContent = "";
-    h.textContent = !f.all ? "No parks fit all of that" : f.all + (f.all === 1 ? " park fits" : " parks fit");
+    h.textContent = !f.all ? "No parks fit all of that" : sum(f) || "No homes for sale now";
     if (!f.all) list.append(el("p", "pf-empty", "Try taking off one answer. Part of town and pets narrow it down the most."));
-    if (f.now.length) { list.append(el("h3", "", f.max ? "For sale in your budget now" : "Homes for sale now")); f.now.forEach(function (x) { list.append(row(x)); }); }
-    if (f.none.length) { list.append(el("h3", "", f.max ? "Nothing in your budget there today" : "Nothing for sale there today")); f.none.forEach(function (x) { list.append(row(x)); }); }
-    form.hidden = true; res.hidden = false; d.scrollTop = 0; h.focus();
+    f.now.forEach(function (x) { list.append(row(x)); });
+    if (f.none.length) list.append(el("h3", "", (f.now.length ? many(f.none.length, "more park") + (f.none.length === 1 ? " fits" : " fit") + ", with nothing " : "These parks fit, with nothing ") + (f.max ? "in your budget today" : "for sale today")), names(f.none));
+    alertFor(f); form.hidden = true; res.hidden = false; d.scrollTop = 0; h.focus();
+  });
+  // park-alerts-v1: the answers become a saved search that watches the parks that fit
+  var box = d.querySelector(".pf-alert"), ask = box.querySelector(".pf-ask"), af = box.querySelector("form"), said = box.querySelector(".pf-said"), watch = null;
+  function alertFor(f) {
+    box.hidden = !f.all; ask.hidden = false; af.hidden = true; ask.setAttribute("aria-expanded", "false"); said.textContent = ""; if (!f.all) return;
+    var a = new FormData(form), fit = f.now.concat(f.none).map(function (x) { return x.p; }), price = f.max ? " up to " + money(f.max) : "", pet = { cat: "a cat", dog: "a dog", both: "a cat and a dog" }[a.get("pet")];
+    var where = form.elements.where, name = (fit.length === 1 ? fit[0].n : (a.get("age") === "yes" ? "55+ parks" : a.get("age") === "no" ? "Parks without a 55+ rule" : "Mobile home parks") + (pet ? " that take " + pet : "") + (a.get("where") ? ", " + where.options[where.selectedIndex].text : "")) + price;
+    var u = new URL("/mobile-home-parks-in-nanaimo", location.origin), sd = new URLSearchParams(location.search).get("siteDomain"); u.searchParams.set("finder", "1"); if (sd) u.searchParams.set("siteDomain", sd);
+    ["age", "pet", "budget", "where"].forEach(function (k) { if (a.get(k)) u.searchParams.set("f_" + k, a.get(k)); });
+    watch = { name: name, url: u.href, parks: fit.map(function (p) { return p.s; }), price: f.max ? String(f.max / 1000) : "" };
+    ask.textContent = f.now.length ? "Email me when a new one comes up" : "Email me when one comes up";
+    af.querySelector(".pf-what").textContent = "You'll get an email when a new home is listed" + price + " in " + (fit.length === 1 ? fit[0].n : "any of these " + fit.length + " parks") + ". Reply \"stop\" any time to end the emails.";
+  }
+  ask.addEventListener("click", function () { ask.hidden = true; ask.setAttribute("aria-expanded", "true"); af.hidden = false; af.elements.name.focus({ preventScroll: true }); af.scrollIntoView({ block: "nearest" }); });
+  af.addEventListener("submit", function (e) {
+    e.preventDefault(); e.stopPropagation(); var b = af.querySelector(".pf-go"), email = af.elements.email.value.trim(); if (b.disabled) return; b.disabled = true; b.textContent = "Saving..."; said.textContent = "";
+    fetch("/api/intent-lead", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: af.elements.name.value.trim(), email: email, source: "saved_search", city: "nanaimo", slug: "find-my-home", search_name: watch.name, message: watch.name + "\nSaved from Find my home. Parks: " + watch.parks.join(", ") + "\nSearch URL: " + watch.url, criteria: { url: watch.url, propertyType: "mobile", price: watch.price, parks: watch.parks } }) })
+      .then(function (r) { if (!r.ok) throw 0; af.hidden = true; said.textContent = "You're set. Alerts will go to " + email + "."; })
+      .catch(function () { said.textContent = "That didn't save. Please try again."; })
+      .then(function () { b.disabled = false; b.textContent = "Send me alerts"; });
   });
   d.querySelector(".pf-back").addEventListener("click", function () { res.hidden = true; form.hidden = false; });
   d.querySelectorAll("[data-pf-close]").forEach(function (b) { b.addEventListener("click", function () { d.close(); }); });
   d.addEventListener("click", function (e) { if (e.target === d) d.close(); });
-  function open() { res.hidden = true; form.hidden = false; label(); d.showModal(); }
-  document.querySelectorAll("[data-park-finder]").forEach(function (b) { b.addEventListener("click", open); });
-  if (/[?&]finder=/.test(location.search)) open();
+  function open() { res.hidden = true; form.hidden = false; label(); dds.forEach(function (x) { x.close(); x.sync(); }); d.showModal(); }
+  document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-park-finder]") && d.isConnected) { e.preventDefault(); open(); } });
+  // on the home page the button sits in the search bar's Park rules row, which stays in view while you scroll
+  function addToBar() { var bar = document.querySelector(".nanaimo-mobile-park-rule-bar"); if (!bar || bar.querySelector("[data-park-finder]")) return; var b = el("button", "pf-bar", "Find my home"); b.type = "button"; b.setAttribute("data-park-finder", ""); bar.append(b); }
+  addToBar(); if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addToBar);
+  var qs = new URLSearchParams(location.search);
+  if (qs.has("finder")) { open(); var any = 0; ["age", "pet", "budget", "where"].forEach(function (k) { var v = qs.get("f_" + k); if (!v) return; any = 1; var s = form.elements[k]; if (k === "budget" && ![].some.call(s.options, function (o) { return o.value === v; }) && +v > 0) s.add(new Option("Up to " + money(+v), v)); s.value = v; }); if (any) { label(); form.requestSubmit(); } } // links in alert emails open the results
 })();
 </script>
 <style is:global>
@@ -81,7 +178,7 @@ const BUDGETS = [150, 200, 250, 300, 400, 500];
   dialog.pf::backdrop { background: rgba(18, 26, 23, .55); }
   .pf [hidden] { display: none !important; }
   .pf-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  dialog.pf h2 { margin: 0; font: 600 1.7rem/1.15 Fraunces, Georgia, serif; letter-spacing: -.015em; outline: none; }
+  dialog.pf h2 { margin: 0; font: 600 1.7rem/1.15 Fraunces, Georgia, serif; letter-spacing: -.015em; outline: none; caret-color: transparent; }
   .pf-x { width: 44px; height: 44px; margin: -10px -12px 0 0; border: 0; background: none; color: #3f4d48; font-size: 28px; line-height: 1; cursor: pointer; }
   dialog.pf .pf-sub { margin: 6px 0 20px; color: #4b5853; font-size: 1rem; }
   .pf fieldset { margin: 0 0 20px; padding: 0; border: 0; }
@@ -94,15 +191,40 @@ const BUDGETS = [150, 200, 250, 300, 400, 500];
   .pf :is(button, select, a):focus-visible, .pf-opts input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--accent, #58736a) 45%, #fff); outline-offset: 2px; }
   .pf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 24px; }
   .pf select { width: 100%; height: 48px; padding: 0 12px; border: 1px solid #c3ccc8; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+  .pf-two .pf-sel { min-width: 0; }
+  dialog.pf button.pf-dd { position: relative; display: block; width: 100%; height: 48px; margin: 0; padding: 0 38px 0 14px; border: 1px solid #c3ccc8; border-radius: 6px; background: #fff; color: #17201d; font: inherit; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .pf-dd::after { content: ""; position: absolute; right: 17px; top: 17px; width: 8px; height: 8px; border: solid #3f4d48; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  dialog.pf button.pf-dd:hover, dialog.pf button.pf-dd[aria-expanded="true"] { border-color: var(--accent, #58736a); }
+  .pf-dd[aria-expanded="true"]::after { top: 21px; transform: rotate(225deg); }
+  dialog.pf ul.pf-menu { position: fixed; z-index: 5; box-sizing: border-box; margin: 0; padding: 6px; list-style: none; overflow-y: auto; border: 1px solid #c3ccc8; border-radius: 8px; background: #fff; box-shadow: 0 16px 40px rgba(20, 30, 26, .22); outline: none; }
+  dialog.pf .pf-menu li { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0; padding: 11px 10px; border-radius: 5px; font-weight: 600; line-height: 1.25; cursor: pointer; }
+  dialog.pf .pf-menu small { flex: none; color: #4b5853; font-size: .88rem; font-weight: 500; white-space: nowrap; }
+  dialog.pf .pf-menu li.is-at { background: color-mix(in srgb, var(--accent, #58736a) 12%, #fff); }
+  dialog.pf .pf-menu li.is-none { color: #66716c; font-weight: 500; }
+  dialog.pf .pf-menu li[aria-selected="true"], dialog.pf .pf-menu li[aria-selected="true"] small { background: var(--accent, #58736a); color: #fff; }
   .pf-go { width: 100%; min-height: 52px; border: 0; border-radius: 6px; background: var(--accent, #58736a); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
   .pf-back { padding: 10px 0; border: 0; background: none; color: var(--accent, #58736a); font: inherit; font-weight: 700; cursor: pointer; }
   dialog.pf h3 { margin: 16px 0 4px; font-size: 1rem; letter-spacing: 0; }
-  a.pf-park { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid #dde3e0; color: inherit; text-decoration: none; }
+  a.pf-park { display: grid; grid-template-columns: 136px 1fr; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid #dde3e0; color: inherit; text-decoration: none; }
+  .pf-pic { display: block; aspect-ratio: 4 / 3; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--accent, #58736a) 14%, #fff); }
+  .pf-pic img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .3s ease; }
+  a.pf-park:hover .pf-pic img { transform: scale(1.05); }
+  .pf-txt > * { display: block; }
+  .pf-txt strong { font: 600 1.2rem/1.2 Fraunces, Georgia, serif; letter-spacing: -.01em; }
   a.pf-park:hover strong { text-decoration: underline; }
-  .pf-park strong, .pf-park span { display: block; }
-  .pf-park span { margin-top: 2px; color: #4b5853; font-size: .92rem; line-height: 1.4; }
-  .pf-homes { flex: none; text-align: right; }
-  .pf-homes b { color: var(--accent, #58736a); }
+  .pf-txt b { margin: 4px 0 3px; color: var(--accent, #58736a); font-size: 1.02rem; }
+  .pf-txt small { color: #4b5853; font-size: .92rem; line-height: 1.4; }
+  .pf-names { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .pf-names a { padding: 8px 12px; border: 1px solid #c3ccc8; border-radius: 6px; color: #17201d; font-size: .95rem; font-weight: 600; text-decoration: none; }
+  .pf-names a:hover { border-color: var(--accent, #58736a); color: var(--accent, #58736a); }
+  @media (prefers-reduced-motion: reduce) { .pf-pic img { transition: none; } }
+  .pf-alert { margin-top: 20px; padding: 18px; border-radius: 8px; background: color-mix(in srgb, var(--accent, #58736a) 9%, #fff); }
+  dialog.pf .pf-ask { width: 100%; min-height: 50px; border: 0; border-radius: 6px; background: var(--accent, #58736a); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  dialog.pf .pf-alert p { margin: 0 0 14px; font-size: 1rem; line-height: 1.5; } dialog.pf .pf-alert .pf-said { margin: 0; font-weight: 700; } .pf-alert .pf-said:not(:empty):not(:first-child) { padding-top: 2px; }
+  .pf-alert .pf-two { margin-bottom: 14px; } .pf-alert input { box-sizing: border-box; width: 100%; height: 48px; padding: 0 12px; border: 1px solid #c3ccc8; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
   dialog.pf .pf-note, dialog.pf .pf-empty { margin: 16px 0 0; color: #4b5853; font-size: .92rem; line-height: 1.5; }
-  @media (max-width: 520px) { dialog.pf { padding: 20px 18px; } .pf-two { grid-template-columns: 1fr; } }
+  html body .nanaimo-mobile-park-rule-bar button.pf-bar { flex: none; width: auto; min-width: 0; min-height: 40px; height: auto; margin: 0 0 0 auto; padding: 0 20px; border: 0; border-radius: 6px; background: var(--accent, #58736a); color: #fff; font: 700 .95rem/1 "DM Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0; text-transform: none; cursor: pointer; }
+  html body .nanaimo-mobile-park-rule-bar button.pf-bar:hover { filter: brightness(1.15); }
+  @media (max-width: 768px) { html body .nanaimo-mobile-park-rule-bar button.pf-bar { width: 100%; min-height: 48px; margin: 6px 0 0; } }
+  @media (max-width: 520px) { a.pf-park { grid-template-columns: 104px 1fr; gap: 12px; } .pf-txt strong { font-size: 1.08rem; } dialog.pf { padding: 20px 18px; } .pf-two { grid-template-columns: 1fr; } }
 </style>
