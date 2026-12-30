@@ -283,7 +283,9 @@
       var kinds = { house: "Houses", condo: "Condos", townhouse: "Townhomes", mobile: "Mobile homes", land: "Lots and land" }, must = a.must.map(function (m) { return { s: "a suite", o: "an ocean view", l: "everything on one level", w: "a shop" }[m]; });
       name = (kinds[a.type] || C.noun.replace(/^./, function (x) { return x.toUpperCase(); })) + (+a.beds ? " with " + a.beds + "+ bedrooms" : "") + (must.length ? (+a.beds ? " and " : " with ") + must.join(" and ") : "") + " in " + (a.where ? places(a.where) : C.place) + cap;
       what = "a new one is listed that fits: " + name.charAt(0).toLowerCase() + name.slice(1);
-      if (+a.beds) c.beds = a.beds; if (a.where) c.area = a.where.split(",").map(function (s) { return s.replace(/-/g, " "); });
+      if (+a.beds) c.beds = a.beds; if (a.where) { // drawn areas go by name; the rest by the names the MLS files their homes under
+        c.area = []; a.where.split(",").forEach(function (s) { var g = C.groups.find(function (x) { return x.ar === s; }) || {}, more = g.al || []; if (g.href || !more.length) c.area.push(s.replace(/-/g, " ")); c.area = c.area.concat(more); });
+      }
       var ft = {}; a.must.forEach(function (m) { ft[{ s: "suite", o: "oceanView", l: "singleLevel", w: "shop" }[m]] = true; }); if (a.must.length) c.features = ft;
     }
     var u = new URL(parks ? "/mobile-home-parks-in-nanaimo" : homeUrl, location.origin); u.searchParams.set("finder", "1"); if (siteQs) u.searchParams.set("siteDomain", siteQs);

@@ -11,15 +11,14 @@ const slugify = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0
 const title = (v: any) => String(v || "").replace(/^pq[\s-]+/i, "").replace(/[-_]+/g, " ").replace(/\s+(neighbou?rhood|area)$/i, "").replace(/\s+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase());
 const photoUrl = (v: any) => { const u = String(v || "").trim(); return !u || /placehold/.test(u) ? "" : /^https?:/.test(u) ? u : "https://cdn.repliers.io/" + u.replace(/^\//, ""); };
 
-/** "parks", "areas" or "" (no finder here yet). Rollout: neighbourhood finders are live on bc.realestate's Nanaimo first; widen the last line to add more. */
-export function finderKind(site: any, city: string): "parks" | "areas" | "" {
+/** "parks", "areas" or "" (no finder). Every town has the neighbourhood finder except the combined Greater Victoria page. */
+export function finderKind(_site: any, city: string): "parks" | "areas" | "" {
   const f = currentFocus();
   if (f?.types.length === 1 && f.types[0] === "mobile" && city === "nanaimo") return "parks"; // the parks list covers Nanaimo only
-  if (!city || city === "greater-victoria") return "";
-  return import.meta.env.DEV || (city === "nanaimo" && String(site?.domain || "").replace(/^www\./, "") === "bc.realestate") ? "areas" : "";
+  return !city || city === "greater-victoria" ? "" : "areas";
 }
 
-type Group = { n: string; s: string; at: [number, number] | null; href?: string; sub?: string; ph?: string; age?: string; pet?: string; noDogs?: boolean; ar?: string };
+type Group = { n: string; s: string; at: [number, number] | null; href?: string; sub?: string; ph?: string; age?: string; pet?: string; noDogs?: boolean; ar?: string; al?: string[] };
 // one home: [group, price, photo, MLS number, address, beds, baths, brokerage, type, flags, lat, lng]
 const homeRow = (l: any, g: number, t = "", flags = "") => [g, Number(l.price) || 0, photoUrl(l.image_url), String(l.mls_number || ""), addressText(l.address).split(",")[0], Number(l.beds) || 0, Number(l.baths) || 0, String(l.listing_brokerage || "").trim(), t, flags, +(Number(l.lat) || 0).toFixed(5), +(Number(l.lng) || 0).toFixed(5)];
 const BASE = "mls_number, address, price, beds, baths, image_url, listing_brokerage, normalized_type, lat, lng";
@@ -50,6 +49,8 @@ async function parksFinder(db: any) {
   };
 }
 
+const BOARD = /^(pq|cr|cv|pa|sk|co|du|isl|na)\s+/; // the board's own code in front of an area name
+const areaName = (raw: string) => /^(unknown|other|none|n\/?a)$/i.test(raw) ? "" : title(raw.replace(BOARD, "").replace(/\(?town of\)?$/, "").replace(/\bvill\b/, "village").replace(/\bpnt\b/, "point").replace(/\brd\b/, "road")).replace(/'S\b/g, "'s");
 const TYPES: [string, string][] = [["house", "House"], ["condo", "Condo"], ["townhouse", "Townhome"], ["mobile", "Mobile home"], ["land", "Lot or land"]];
 // each must-have is a column the saved-search emails can check too (pageSearch.ts "features")
 const MUSTS: [string, string, string][] = [["s", "has_suite", "Suite"], ["o", "ocean_view", "Ocean view"], ["l", "single_level", "One level"], ["w", "has_shop", "Shop"]];
@@ -64,10 +65,10 @@ async function areasFinder(db: any, city: string) {
     db.from("area_boundaries").select("area_slug, area_name, polygon_geojson").in("city", [city, city.replace(/-/g, " ")]),
   ]);
   if (rows.error) throw rows.error;
-  const areas = (bounds.data || []).map((b: any) => ({ s: slugify(b.area_slug || b.area_name), n: title(b.area_name || b.area_slug), geo: b.polygon_geojson })).filter((a: any) => a.s && a.n);
+  const areas = (bounds.data || []).map((b: any) => ({ s: slugify(b.area_slug || b.area_name), n: title(b.area_name || b.area_slug).replace(/\s*\(?Town Of\)?$/, ""), geo: b.polygon_geojson })).filter((a: any) => a.s && a.n);
   const groups: Group[] = [], at = new Map<string, number>(), pts: [number, number][][] = [];
   const groupOf = (s: string, n: string, href?: string) => { if (!at.has(s)) { at.set(s, groups.length); groups.push({ n, s, href, at: null, ar: s }); pts.push([]); } return at.get(s)!; };
-  const homes: any[] = [];
+  const homes: any[] = [], found: any[] = [];
   for (const l of countable(rows.data || [])) {
     if (!l.mls_number || !(Number(l.price) > 0)) continue;
     if (Number(l.price) < 500000 && FRACTION.test(String(l.description || ""))) continue; // a share of a home isn't a home at that price
@@ -75,10 +76,27 @@ async function areasFinder(db: any, city: string) {
     const nt = String(l.normalized_type || "").toLowerCase(), land = looksLikeLand(nt, l.property_type, l.address, l.description);
     const t = nt === "house" ? (land ? "land" : "house") : nt === "townhome" ? "townhouse" : land && nt !== "condo" && nt !== "townhouse" && nt !== "mobile" ? "land" : nt;
     if (t === "mobile" && notReallyMobile(l.mls_number, l.address)) continue;
-    const lat = Number(l.lat), lng = Number(l.lng), name = slugify(l.normalized_area);
-    const a = areas.find((x: any) => inBoundary(x.geo, lat, lng)) || areas.find((x: any) => x.s === name);
-    const g = a ? groupOf(a.s, a.n, `/${city}/${a.s}`) : groupOf("other", `Elsewhere around ${place}`);
-    if (lat && lng) pts[g].push([lat, lng]);
+    const lat = Number(l.lat), lng = Number(l.lng), raw = String(l.normalized_area || "").trim().toLowerCase(), own = areaName(raw);
+    const a = areas.find((x: any) => inBoundary(x.geo, lat, lng)) || areas.find((x: any) => x.s === slugify(raw) || x.s === slugify(own) || slugify(x.n) === slugify(own));
+    if (!a && city.startsWith("saanich-")) continue; // East and West share one feed; the drawn areas say which half a home is in
+    found.push({ l, t, lat, lng, raw, own: a ? "" : own, a });
+  }
+  // finder-all-towns-v1: where no areas are drawn, the MLS area names group the homes. The feed also files homes under building names:
+  // small ones join the area of the closest home. Real areas have a board code, start with the town's name, or hold enough homes.
+  const size = new Map<string, number>(), real = new Set<string>(), least = Math.min(7, Math.max(3, Math.ceil(found.length * 0.1)));
+  for (const x of found) if (x.own) { const k = slugify(x.own); size.set(k, (size.get(k) || 0) + 1); if (BOARD.test(x.raw) || k === city || k.startsWith(city + "-")) real.add(k); }
+  for (const [k, n] of size) if (n >= least) real.add(k);
+  const spotOf = (x: any) => x.a ? groupOf(x.a.s, x.a.n, `/${city}/${x.a.s}`) : real.has(slugify(x.own)) ? groupOf(slugify(x.own), x.own) : -1;
+  const sure = found.map((x) => ({ x, g: spotOf(x) })), known = sure.filter((s) => s.g >= 0 && s.x.lat && s.x.lng);
+  for (const s of sure) {
+    const { l, t, lat, lng, raw, own, a } = s.x; let g = s.g;
+    if (g < 0) {
+      let best = 9; // squared km: nothing within 3 km means it isn't in any of them
+      if (own && lat && lng) for (const k of known) { const d = ((k.x.lat - lat) * 111.2) ** 2 + ((k.x.lng - lng) * 72.5) ** 2; if (d < best) { best = d; g = k.g; } }
+      if (g < 0) g = groupOf("other", known.length ? `Elsewhere around ${place}` : place);
+    }
+    if (!a && raw && groups[g].s !== "other") (groups[g].al ||= []).includes(raw) || groups[g].al!.push(raw); // names an email alert has to match
+    if (s.g >= 0 && lat && lng) pts[g].push([lat, lng]); else if (groups[g].s === "other" && lat && lng) pts[g].push([lat, lng]);
     homes.push(homeRow(l, g, t, MUSTS.filter((m) => l[m[1]] === true).map((m) => m[0]).join("")));
   }
   const mid = (v: number[]) => v.sort((x, y) => x - y)[Math.floor(v.length / 2)];

@@ -495,6 +495,9 @@ export const GET: APIRoute = async ({ request }) => {
       selectedAreaBoundaries = boundaryRows || [];
     }
   }
+  // undrawn-areas-v1: picking a drawn area together with one that has no boundary finds homes in both
+  const drawnSlugs = new Set(selectedAreaBoundaries.map((b) => String(b.area_slug)));
+  const undrawnAreas = [...areas, ...(area ? [area] : [])].filter((v) => !drawnSlugs.has(v.replace(/[\s-]+/g, "-")));
   const filterListings = (skipType = false) =>
     (data || []).map(normalizeListing).filter((listing) => {
     // Classify from structured type fields only. Marketing remarks
@@ -516,7 +519,8 @@ export const GET: APIRoute = async ({ request }) => {
             lng,
             areaBufferKm
           )
-        )
+        ) &&
+        !undrawnAreas.some((value) => String(listing.area).toLowerCase().includes(value))
       ) {
         return false;
       }
