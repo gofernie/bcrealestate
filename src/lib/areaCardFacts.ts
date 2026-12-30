@@ -4,7 +4,7 @@ import { looksLikeLand, notReallyMobile } from "./listingKind";
 
 export type AreaFacts = { img?: string; img2?: string; mix: { n: number; one: string; many: string; from: number; img?: string; img2?: string }[]; fresh: number };
 
-const FRACTION = /fraction|quarter[- ]?(share|ownership|interest)|shared ownership|co-?ownership|time ?share|interval ownership|\b1\s*\/\s*\d{1,2}(th)?\s*(share|ownership|interest)|\bshare [a-h]\b/i;
+export const FRACTION = /fraction|quarter[- ]?(share|ownership|interest)|shared ownership|co-?ownership|time ?share|interval ownership|\b1\s*\/\s*\d{1,2}(th)?\s*(share|ownership|interest)|\bshare [a-h]\b/i;
 
 /** Same key the page script makes from a card's title ("Pq " prefixes are never shown). */
 export const areaFactsKey = (name: unknown) =>

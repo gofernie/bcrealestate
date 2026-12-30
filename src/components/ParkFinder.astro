@@ -5,17 +5,18 @@
 import { createClient } from "@supabase/supabase-js";
 import { mobileHomeParks } from "../data/mobileHomeParks";
 import { refreshParks, parkForListing } from "../lib/parks";
+import { addressText } from "../lib/listingKind";
 await refreshParks();
-const homes: Record<string, [number, string][]> = {}; // [asking price, photo] for each home for sale, by park
+const homes: Record<string, any[][]> = {}; // [asking price, photo, MLS number, address, beds, baths, brokerage] for each home for sale, by park
 const photoUrl = (v: any) => { const u = String(v || "").trim(); return !u || /placehold/.test(u) ? "" : /^https?:/.test(u) ? u : "https://cdn.repliers.io/" + u.replace(/^\//, ""); };
 try {
   const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
-  const { data } = await sb.from("listing_rows").select("address, price, image_url").eq("status", "A").eq("normalized_city", "nanaimo").eq("normalized_type", "mobile");
-  for (const l of data || []) { const s = parkForListing(l)?.slug; if (s && Number(l.price) > 0) (homes[s] ||= []).push([Number(l.price), photoUrl(l.image_url)]); }
+  const { data } = await sb.from("listing_rows").select("address, price, image_url, mls_number, beds, baths, listing_brokerage").eq("status", "A").eq("normalized_city", "nanaimo").eq("normalized_type", "mobile");
+  for (const l of data || []) { const s = parkForListing(l)?.slug; if (s && Number(l.price) > 0) (homes[s] ||= []).push([Number(l.price), photoUrl(l.image_url), String(l.mls_number || ""), addressText(l.address).split(",")[0], Number(l.beds) || 0, Number(l.baths) || 0, String(l.listing_brokerage || "").trim()]); }
 } catch (e) { console.error("park finder homes", e); }
 // Parks sit in four clear groups up and down the highway, so the pin decides the area.
 const areaOf = (lat: any) => { const n = Number(lat); return !n ? "" : n >= 49.2 ? "north" : n >= 49.155 ? "central" : n >= 49.12 ? "south" : "cedar"; };
-const data = mobileHomeParks.map((p) => ({ n: p.name.replace(/ Manufactured Home Park$/, ""), s: p.slug, age: p.age, c: p.category, pets: p.pets, pt: p.petType, ar: areaOf(p.lat), ph: p.photo || "", pr: (homes[p.slug] || []).sort((x, y) => x[0] - y[0]) }));
+const data = mobileHomeParks.map((p) => ({ n: p.name.replace(/ Manufactured Home Park$/, ""), s: p.slug, age: p.age, c: p.category, pets: p.pets, pt: p.petType, ar: areaOf(p.lat), ph: p.photo || "", at: Number(p.lat) && Number(p.lng) ? [Number(p.lat), Number(p.lng)] : null, pr: (homes[p.slug] || []).sort((x, y) => x[0] - y[0]) }));
 const AREAS = [["north", "North Nanaimo"], ["central", "Central Nanaimo"], ["south", "South Nanaimo"], ["cedar", "Cedar, Cassidy and the airport"]].filter(([k]) => data.some((d) => d.ar === k));
 // budget steps come from today's asking prices: each one opens up roughly another sixth of the homes, rounded to a number people
 // would say, and the last covers the most expensive. They move by themselves as the market does.
@@ -40,8 +41,10 @@ const BUDGETS = !asks.length ? [] : [...new Set([1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 /
     <button type="submit" class="pf-go">Show homes</button>
   </form>
   <div class="pf-results" hidden>
-    <div class="pf-head"><h2 tabindex="-1" id="pf-count"></h2><button type="button" class="pf-x" data-pf-close aria-label="Close">&times;</button></div>
+    <div class="pf-head"><h2 tabindex="-1" id="pf-count"></h2><span class="pf-tools"><button type="button" class="pf-full" aria-pressed="false">Full screen</button><button type="button" class="pf-x" data-pf-close aria-label="Close">&times;</button></span></div>
     <button type="button" class="pf-back">&larr; Change my answers</button>
+    <div class="pf-map" role="region" aria-label="Map of the parks that fit" hidden></div>
+    <button type="button" class="pf-go pf-all"></button>
     <div class="pf-list"></div>
     <div class="pf-alert">
       <button type="button" class="pf-ask" aria-expanded="false" aria-controls="pf-alert-form">Email me when one comes up</button>
@@ -134,13 +137,91 @@ const BUDGETS = !asks.length ? [] : [...new Set([1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 /
   d.addEventListener("scroll", closeAll); addEventListener("resize", closeAll);
   form.addEventListener("change", function () { label(); dds.forEach(function (x) { x.sync(); }); });
   form.addEventListener("submit", function (e) {
-    e.preventDefault(); var f = find(); list.textContent = "";
+    e.preventDefault(); var f = last = find();
     h.textContent = !f.all ? "No parks fit all of that" : sum(f) || "No homes for sale now";
+    showParks();
+    alertFor(f); form.hidden = true; res.hidden = false; d.classList.add("is-wide"); d.scrollTop = 0; h.focus(); drawMap(f);
+  });
+  // finder-map-v1: "Show all homes" lists the homes themselves, and the map shows where the parks are. A pin lists that park's homes.
+  var all = d.querySelector(".pf-all"), mapBox = d.querySelector(".pf-map"), last = null, map = null, pins = null;
+  function homeCard(x, h) {
+    var a = el("a", "pf-home"); a.href = "/?listing_id=" + encodeURIComponent(h[2]); a.dataset.home = h[2];
+    var pic = el("span", "pf-pic"); if (h[1]) { var im = el("img"); im.alt = ""; im.loading = "lazy"; im.decoding = "async"; im.onerror = function () { im.remove(); }; im.src = window.__optImg ? window.__optImg(h[1], 480, 360, 68) : h[1]; pic.append(im); }
+    var t = el("span", "pf-txt"); t.append(el("b", "", money(h[0])), el("strong", "", h[3]), el("small", "", [h[4] && h[4] + " bed", h[5] && h[5] + " bath", x.p.n].filter(Boolean).join(" · "))); if (h[6]) t.append(el("small", "pf-by", "Courtesy of " + h[6]));
+    a.append(pic, t); return a;
+  }
+  function showParks() {
+    var f = last, n = homesIn(f); list.textContent = ""; all.hidden = !n; all.classList.remove("is-back"); all.textContent = n === 1 ? "Show the home" : "Show all " + n + " homes";
     if (!f.all) list.append(el("p", "pf-empty", "Try taking off one answer. Part of town and pets narrow it down the most."));
     f.now.forEach(function (x) { list.append(row(x)); });
     if (f.none.length) list.append(el("h3", "", (f.now.length ? many(f.none.length, "more park") + (f.none.length === 1 ? " fits" : " fit") + ", with nothing " : "These parks fit, with nothing ") + (f.max ? "in your budget today" : "for sale today")), names(f.none));
-    alertFor(f); form.hidden = true; res.hidden = false; d.scrollTop = 0; h.focus();
+  }
+  function showHomes(xs) {
+    var cards = []; xs.forEach(function (x) { x.homes.forEach(function (h) { cards.push([x, h]); }); }); cards.sort(function (a, b) { return a[1][0] - b[1][0]; });
+    list.textContent = ""; all.hidden = false; all.classList.add("is-back"); all.textContent = "\u2190 Back to the parks";
+    list.append(el("h3", "", xs.length === last.now.length ? "All " + many(cards.length, "home") + ", lowest price first" : many(cards.length, "home") + " in " + xs.map(function (x) { return x.p.n; }).join(" and ")));
+    var g = el("div", "pf-homes"); cards.forEach(function (k) { g.append(homeCard(k[0], k[1])); }); list.append(g);
+    if (window.ensureHomeListingCard) cardsFor(shown()).catch(function () {}); // get them ready, so a click opens at once
+  }
+  all.addEventListener("click", function () { if (all.classList.contains("is-back")) showParks(); else showHomes(last.now); });
+  // full-screen-v1: map on the left, homes on the right
+  var full = d.querySelector(".pf-full");
+  function setFull(on) {
+    d.classList.toggle("is-full", on); full.setAttribute("aria-pressed", String(on)); full.textContent = on ? "Exit full screen" : "Full screen";
+    if (map && pins && !mapBox.hidden) requestAnimationFrame(function () { map.invalidateSize(); map.fitBounds(pins.getBounds(), { padding: [44, 44], maxZoom: 14, animate: false }); });
+  }
+  full.addEventListener("click", function () { var on = !d.classList.contains("is-full"); setFull(on); if (on && !all.hidden && !all.classList.contains("is-back")) showHomes(last.now); d.scrollTop = 0; });
+  function withMap(cb) {
+    if (!document.getElementById("pf-leaflet")) { var k = el("link"); k.id = "pf-leaflet"; k.rel = "stylesheet"; k.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.append(k); }
+    if (window.L && L.map) return cb();
+    var j = el("script"); j.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; j.onload = cb; j.onerror = function () { mapBox.hidden = true; }; document.head.append(j);
+  }
+  function drawMap(f) {
+    var spots = {}; f.now.concat(f.none).forEach(function (x) { if (!x.p.at) return; var k = x.p.at.map(function (n) { return n.toFixed(4); }).join(); (spots[k] = spots[k] || []).push(x); }); // parks that share a pin are counted together
+    var keys = Object.keys(spots); mapBox.hidden = !keys.length; if (!keys.length) return;
+    withMap(function () {
+      if (last !== f || res.hidden) return;
+      if (!map) { map = L.map(mapBox, { scrollWheelZoom: false, dragging: !L.Browser.mobile, attributionControl: true }); map.attributionControl.setPrefix(false); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map); }
+      if (pins) pins.remove(); pins = L.featureGroup();
+      keys.forEach(function (k) {
+        var xs = spots[k], here = xs.filter(function (x) { return x.homes.length; }), n = here.reduce(function (t, x) { return t + x.homes.length; }, 0), title = xs.map(function (x) { return x.p.n; }).join(", ") + ": " + (n ? many(n, "home") : "nothing " + (f.max ? "in your budget" : "for sale") + " today");
+        var m = L.marker(xs[0].p.at, { title: title, alt: title, zIndexOffset: n ? 500 : 0, icon: L.divIcon({ className: "pf-pin" + (n ? "" : " is-none"), html: n ? "<span>" + n + "</span>" : "<span></span>", iconSize: n ? [36, 36] : [14, 14] }) }).bindTooltip(title, { direction: "top", offset: [0, n ? -18 : -8] });
+        m.on("click", function () { if (n) { showHomes(here); list.scrollIntoView({ block: "nearest" }); } else m.openTooltip(); }); pins.addLayer(m);
+      });
+      pins.addTo(map); map.invalidateSize(); map.fitBounds(pins.getBounds(), { padding: [34, 34], maxZoom: 14, animate: false });
+    });
+  }
+  // just-these-v1: a home opens in the usual pop-up, and Prev and Next step through only the homes listed here, in this order.
+  // On the home page closing it brings these results back; elsewhere the link opens the home page, which picks the same set up again.
+  function shown() { return [].map.call(list.querySelectorAll("a[data-home]"), function (a) { return a.dataset.home; }); }
+  function cardsFor(ids) { return Promise.all(ids.map(function (id) { return window.ensureHomeListingCard(id); })).then(function (cs) { return cs.filter(Boolean); }); }
+  function openHome(ids, id, onClose, copy) {
+    return cardsFor(ids).then(function (cards) {
+      if (copy) { // straight after the page loads it redraws its own list, which would drop these cards, so work from copies
+        var hold = el("div"); hold.hidden = true; document.body.append(hold); cards = cards.map(function (c) { var k = c.cloneNode(true); k.hidden = false; hold.append(k); return k; });
+      }
+      var card = cards.find(function (c) { return String(c.dataset.listingId) === String(id); }); if (!card) return false;
+      if (d.open) d.close(); window.__sheetCardsOverride = cards; window.openSheet(card);
+      if (window.__sheetCardsOverride) window.openSheet(card); // the first call opens it; the list only applies once it's open, so draw "1 of 11" again
+      var sheet = document.getElementById("preview-sheet"), was = false; if (!sheet) return true;
+      var ob = new MutationObserver(check); function check() { if (sheet.classList.contains("open")) was = true; else if (was) { ob.disconnect(); window.__sheetCardsOverride = null; if (onClose) onClose(); } }
+      ob.observe(sheet, { attributes: true, attributeFilter: ["class"] }); check(); return true;
+    });
+  }
+  list.addEventListener("click", function (e) {
+    var a = e.target.closest("a[data-home]"); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var ids = shown(), y = d.scrollTop;
+    if (!window.ensureHomeListingCard || !window.openSheet) { try { sessionStorage.setItem("pf-set", JSON.stringify({ id: a.dataset.home, ids: ids })); } catch (err) {} return; }
+    e.preventDefault(); a.setAttribute("aria-busy", "true");
+    openHome(ids, a.dataset.home, function () { if (!d.open) { d.showModal(); d.scrollTop = y; } }).then(function (ok) { if (!ok) location.href = a.href; }).catch(function () { location.href = a.href; }).then(function () { a.removeAttribute("aria-busy"); });
   });
+  try {
+    var kept = JSON.parse(sessionStorage.getItem("pf-set") || "null");
+    if (kept && new URLSearchParams(location.search).get("listing_id") === kept.id) {
+      sessionStorage.removeItem("pf-set"); var tries = 0;
+      (function wait() { if (window.ensureHomeListingCard && window.openSheet) openHome(kept.ids, kept.id, null, true); else if (++tries < 80) setTimeout(wait, 100); })();
+    }
+  } catch (err) {}
   // park-alerts-v1: the answers become a saved search that watches the parks that fit
   var box = d.querySelector(".pf-alert"), ask = box.querySelector(".pf-ask"), af = box.querySelector("form"), said = box.querySelector(".pf-said"), watch = null;
   function alertFor(f) {
@@ -161,10 +242,10 @@ const BUDGETS = !asks.length ? [] : [...new Set([1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 /
       .catch(function () { said.textContent = "That didn't save. Please try again."; })
       .then(function () { b.disabled = false; b.textContent = "Send me alerts"; });
   });
-  d.querySelector(".pf-back").addEventListener("click", function () { res.hidden = true; form.hidden = false; });
+  d.querySelector(".pf-back").addEventListener("click", function () { res.hidden = true; form.hidden = false; d.classList.remove("is-wide"); setFull(false); });
   d.querySelectorAll("[data-pf-close]").forEach(function (b) { b.addEventListener("click", function () { d.close(); }); });
   d.addEventListener("click", function (e) { if (e.target === d) d.close(); });
-  function open() { res.hidden = true; form.hidden = false; label(); dds.forEach(function (x) { x.close(); x.sync(); }); d.showModal(); }
+  function open() { d.classList.remove("is-wide"); setFull(false); res.hidden = true; form.hidden = false; label(); dds.forEach(function (x) { x.close(); x.sync(); }); d.showModal(); }
   document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-park-finder]") && d.isConnected) { e.preventDefault(); open(); } });
   // on the home page the button sits in the search bar's Park rules row, which stays in view while you scroll
   function addToBar() { var bar = document.querySelector(".nanaimo-mobile-park-rule-bar"); if (!bar || bar.querySelector("[data-park-finder]")) return; var b = el("button", "pf-bar", "Find my home"); b.type = "button"; b.setAttribute("data-park-finder", ""); bar.append(b); }
@@ -175,6 +256,22 @@ const BUDGETS = !asks.length ? [] : [...new Set([1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 /
 </script>
 <style is:global>
   dialog.pf { box-sizing: border-box; width: min(560px, calc(100vw - 24px)); max-height: min(86vh, 760px); margin: auto; padding: 26px; overflow-y: auto; border: 0; border-radius: 10px; background: #fff; color: #17201d; font-family: "DM Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; box-shadow: 0 30px 80px rgba(20, 30, 26, .3); }
+  dialog.pf.is-wide { width: min(680px, calc(100vw - 24px)); max-height: min(90vh, 860px); }
+  .pf-tools { display: flex; flex: none; align-items: center; gap: 14px; } .pf-tools .pf-x { margin-top: -6px; }
+  dialog.pf .pf-full { min-height: 38px; padding: 0 14px; border: 1px solid #c3ccc8; border-radius: 6px; background: #fff; color: #17201d; font: inherit; font-size: .95rem; font-weight: 700; cursor: pointer; } dialog.pf .pf-full:hover { border-color: #17201d; }
+  dialog.pf.is-wide.is-full { width: 100vw; max-width: none; height: 100dvh; max-height: none; padding: 0 32px 32px; border-radius: 0; }
+  dialog.pf.is-full .pf-results { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); column-gap: 32px; align-content: start; max-width: 1640px; margin: 0 auto; }
+  dialog.pf.is-full .pf-results > * { grid-column: 2; } dialog.pf.is-full .pf-results > .pf-head { grid-column: 1 / -1; position: sticky; top: 0; z-index: 3; align-items: center; padding: 18px 0 14px; background: #fff; }
+  dialog.pf.is-full .pf-results > .pf-map { grid-column: 1; grid-row: 2 / span 12; position: sticky !important; /* the map library sets its own */ top: 84px; height: calc(100dvh - 116px); margin: 0; }
+  dialog.pf.is-full .pf-back { justify-self: start; padding-top: 0; } dialog.pf.is-full .pf-homes { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  @media (max-width: 900px) { dialog.pf .pf-full { display: none; } }
+  .pf-map { height: 240px; margin: 4px 0 14px; border-radius: 8px; overflow: hidden; background: #e8ece9; isolation: isolate; }
+  .pf-map .pf-pin span { box-sizing: border-box; display: grid; place-items: center; width: 100%; height: 100%; border: 2px solid #fff; border-radius: 50%; background: var(--accent, #58736a); color: var(--on-accent, #fff); font: 700 15px/1 "DM Sans", sans-serif; box-shadow: 0 2px 8px rgba(0, 0, 0, .35); }
+  .pf-map .pf-pin.is-none span { background: #7b8783; } .pf-map .pf-pin:focus-visible { outline: 3px solid #17201d; border-radius: 50%; }
+  dialog.pf .pf-all { margin-bottom: 6px; } dialog.pf .pf-all.is-back { min-height: 44px; border: 1px solid #c3ccc8; background: #fff; color: #17201d; }
+  .pf-homes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 16px; margin-top: 10px; }
+  a.pf-home { color: inherit; text-decoration: none; } a.pf-home[aria-busy] { opacity: .6; } a.pf-home:hover .pf-pic img { transform: scale(1.05); } a.pf-home:hover strong { text-decoration: underline; }
+  a.pf-home .pf-txt { display: block; padding-top: 8px; } a.pf-home .pf-txt b { margin: 0; font-size: 1.15rem; } a.pf-home .pf-txt strong { font: 700 1rem/1.3 "DM Sans", sans-serif; letter-spacing: 0; } a.pf-home .pf-by { font-size: .82rem; }
   dialog.pf::backdrop { background: rgba(18, 26, 23, .55); }
   .pf [hidden] { display: none !important; }
   .pf-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -219,12 +316,12 @@ const BUDGETS = !asks.length ? [] : [...new Set([1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 /
   .pf-names a:hover { border-color: var(--accent, #58736a); color: var(--accent-text, var(--accent, #58736a)); }
   @media (prefers-reduced-motion: reduce) { .pf-pic img { transition: none; } }
   .pf-alert { margin-top: 20px; padding: 18px; border-radius: 8px; background: color-mix(in srgb, var(--accent, #58736a) 9%, #fff); }
-  dialog.pf .pf-ask { width: 100%; min-height: 50px; border: 0; border-radius: 6px; background: var(--accent, #58736a); color: var(--on-accent, #fff); font: inherit; font-weight: 700; cursor: pointer; }
+  dialog.pf .pf-ask { width: 100%; min-height: 50px; border: 1px solid var(--accent, #58736a); border-radius: 6px; background: #fff; color: #17201d; font: inherit; font-weight: 700; cursor: pointer; }
   dialog.pf .pf-alert p { margin: 0 0 14px; font-size: 1rem; line-height: 1.5; } dialog.pf .pf-alert .pf-said { margin: 0; font-weight: 700; } .pf-alert .pf-said:not(:empty):not(:first-child) { padding-top: 2px; }
   .pf-alert .pf-two { margin-bottom: 14px; } .pf-alert input { box-sizing: border-box; width: 100%; height: 48px; padding: 0 12px; border: 1px solid #c3ccc8; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
   dialog.pf .pf-note, dialog.pf .pf-empty { margin: 16px 0 0; color: #4b5853; font-size: .92rem; line-height: 1.5; }
   html body .nanaimo-mobile-park-rule-bar button.pf-bar { flex: none; width: auto; min-width: 0; min-height: 40px; height: auto; margin: 0 0 0 auto; padding: 0 20px; border: 0; border-radius: 6px; background: var(--accent, #58736a); color: var(--on-accent, #fff); font: 700 .95rem/1 "DM Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0; text-transform: none; cursor: pointer; }
   html body .nanaimo-mobile-park-rule-bar button.pf-bar:hover { filter: brightness(1.15); }
   @media (max-width: 768px) { html body .nanaimo-mobile-park-rule-bar button.pf-bar { width: 100%; min-height: 48px; margin: 6px 0 0; } }
-  @media (max-width: 520px) { a.pf-park { grid-template-columns: 104px 1fr; gap: 12px; } .pf-txt strong { font-size: 1.08rem; } dialog.pf { padding: 20px 18px; } .pf-two { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) { .pf-map { height: 200px; } .pf-homes { gap: 16px 12px; } a.pf-park { grid-template-columns: 104px 1fr; gap: 12px; } .pf-txt strong { font-size: 1.08rem; } dialog.pf { padding: 20px 18px; } .pf-two { grid-template-columns: 1fr; } }
 </style>

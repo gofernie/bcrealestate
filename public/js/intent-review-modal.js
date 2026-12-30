@@ -2465,7 +2465,7 @@ function getHighlightChips(description = "") {
 function getCards() {
   // site-chat-bot-v1: opened from a chat reply: step through just the homes in that reply
   const chatSet = window.__sheetCardsOverride;
-  if (Array.isArray(chatSet) && chatSet.length && sheet?.classList.contains("open")) return chatSet.filter((c) => c && c.isConnected);
+  if (Array.isArray(chatSet) && chatSet.length && (window.__sheetCardsNow || sheet?.classList.contains("open"))) return chatSet.filter((c) => c && c.isConnected);
   return Array.from(
     document.querySelectorAll(".original-card:not(.is-hidden-by-refine), .refined-card")
   ).filter((card) => {
@@ -3464,6 +3464,11 @@ if (mobileMediaNav) {
 
 /* Keep the listing sheet stable between repeated opens.
    Browser history will be reintroduced after the modal flow is stable. */
+/* url-back-v1: Prev and Next put the home's own address in the bar; closing puts the page's address back */
+if (modalHistoryPushed && !options.fromPopState && window.location.href !== modalReturnUrl && /\/listing\//.test(window.location.pathname) && !/\/listing\//.test(new URL(modalReturnUrl, window.location.origin).pathname)) {
+  const { intentModalOpen, modalListingOpen, ...rest } = window.history.state || {};
+  window.history.replaceState(rest, "", modalReturnUrl);
+}
 modalHistoryPushed = false;
 }
 const requestedImageUrls = new Set();

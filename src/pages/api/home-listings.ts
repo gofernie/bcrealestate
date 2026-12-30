@@ -376,6 +376,7 @@ export const GET: APIRoute = async ({ request }) => {
 
   const facetsOnly = url.searchParams.get("facets") === "1";
   const id = String(url.searchParams.get("id") || "").trim();
+  const ids = String(url.searchParams.get("ids") || "").split("|").map((v) => v.trim()).filter((v) => /^[\w-]{3,20}$/.test(v)).slice(0, 48); // home-finder-v1: these homes only
   const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
   const limit = Math.min(48, Math.max(1, Number(url.searchParams.get("limit") || 24)));
   const countOnly = url.searchParams.get("countOnly") === "1";
@@ -456,6 +457,7 @@ export const GET: APIRoute = async ({ request }) => {
     .limit(1000);
 
   if (styles.length) query = query.in("home_style", styles);
+  if (ids.length) query = query.in("mls_number", ids);
   const { data, error } = await query;
   if (error) {
     console.error("home-listings query failed:", error);

@@ -1124,6 +1124,22 @@ if (summaryPriceRange) {
     });
   }
 }
+/* home-finder-v1: cards for a list of homes, in that order. Ones not in the results are made in a hidden holder, so the results stay as they are. */
+window.ensureHomeListingCards = async (ids) => {
+  const grid = document.getElementById("home-listings-grid");
+  let hold = document.getElementById("home-finder-cards");
+  if (!hold) { hold = document.createElement("div"); hold.id = "home-finder-cards"; hold.hidden = true; document.body.appendChild(hold); }
+  const have = () => { const m = new Map(); for (const box of [hold, grid]) if (box) for (const c of box.querySelectorAll(".card")) m.set(String(c.dataset.listingId || ""), c); return m; };
+  let now = have();
+  const missing = ids.map(String).filter((id) => !now.has(id)), sets = [];
+  for (let i = 0; i < missing.length; i += 48) sets.push(missing.slice(i, i + 48));
+  await Promise.all(sets.map(async (set) => {
+    const r = await fetch(`/api/home-listings?city=${encodeURIComponent(city)}&ids=${encodeURIComponent(set.join("|"))}&limit=48&markers=0`);
+    if (r.ok) hold.insertAdjacentHTML("beforeend", ((await r.json()).listings || []).map(cardHtml).join(""));
+  }));
+  now = have();
+  return ids.map((id) => now.get(String(id))).filter(Boolean);
+};
 window.ensureHomeListingCard = async (id) => {
   const grid = document.getElementById("home-listings-grid");
   if (!grid || !id) return null;

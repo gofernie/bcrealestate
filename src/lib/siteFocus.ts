@@ -112,7 +112,7 @@ export const focusFeature = (f: SiteFocus | null = currentFocus()): string => (!
 
 // Screens and APIs about the agent's whole business (admin, CMA, buyers' own homes) are never narrowed.
 const SKIP_PAGE = /^\/(admin|report|shortlists|listings|portal|press|login|logout|crm-demo|reset-password|account|unsubscribe|_astro|_image)(\/|$)/;
-const FOCUS_API = /^\/api\/(home-listings|listing-filters|intent-match-count|price-game|demo-chat|greater-victoria-listings)\/?$/;
+const FOCUS_API = /^\/api\/(home-listings|finder|listing-filters|intent-match-count|price-game|demo-chat|greater-victoria-listings)\/?$/;
 
 /** nanaimomobiles.com only ever covers mobile homes, whether or not the setting is on in admin. */
 const BUILT_IN: Record<string, SiteFocus | null> = { "nanaimomobiles.com": parseFocus({ types: ["mobile"] }) };
