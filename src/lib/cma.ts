@@ -6,7 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { CITY_FETCH_GROUPS } from "./listings/refreshListingMarket";
 
 // cma-group-v1: neighbouring towns whose sales count as local comps (Lantzville with Nanaimo, the site's own groups elsewhere)
-const CMA_GROUPS: Record<string, string[]> = { nanaimo: ["Lantzville"] };
+const CMA_GROUPS: Record<string, string[]> = { nanaimo: ["Lantzville", "Protection Island"] };
 export function cityGroup(city: string) {
   const k = city.toLowerCase().replace(/-/g, " ");
   const extra = CMA_GROUPS[k] || CITY_FETCH_GROUPS[k] || CITY_FETCH_GROUPS[city] || [];

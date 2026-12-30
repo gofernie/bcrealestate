@@ -3,6 +3,7 @@ import { rebuildListingRows } from "../../scripts/rebuild-listing-rows";
 import { applyDdfPhotoOrder } from "./ddfPhotoOrder";
 import { addWaterfrontField } from "../waterfrontKind";
 import { addParkingField } from "../parkingField";
+import { dropNationalRepeats, GULF_ISLANDS_FETCH_CITIES } from "../gulfIslands";
 
 const PAGE_SIZE = 50;
 const RUN_LOCK_MINUTES = 45;
@@ -174,7 +175,11 @@ const COMOX_VALLEY_FETCH_CITIES = [
   "Denman Island",
 ];
 const COLUMBIA_VALLEY_FETCH_CITIES = ["Invermere", "Windermere", "Radium Hot Springs", "Panorama"];
+// towns-within-v1: part of the city for listings only, so the city's sold counts and index stay as they are
+const LISTING_EXTRA_TOWNS: Record<string, string[]> = { nanaimo: ["Protection Island"] };
 export const CITY_FETCH_GROUPS: Record<string, string[]> = {
+  "gulf islands": GULF_ISLANDS_FETCH_CITIES,
+  "gulf-islands": GULF_ISLANDS_FETCH_CITIES,
   "columbia valley": COLUMBIA_VALLEY_FETCH_CITIES,
   "columbia-valley": COLUMBIA_VALLEY_FETCH_CITIES,
   comox: COMOX_VALLEY_FETCH_CITIES,
@@ -245,7 +250,7 @@ export async function refreshListingMarket(
   const effectiveBoardId = boardId || "";
 
   const citiesToFetch =
-    CITY_FETCH_GROUPS[searchKey] || [rawCity];
+    [...(CITY_FETCH_GROUPS[searchKey] || [rawCity]), ...(LISTING_EXTRA_TOWNS[searchKey] || [])];
 
   const cutoff = new Date(
     Date.now() - RUN_LOCK_MINUTES * 60 * 1000
@@ -494,6 +499,12 @@ export async function refreshListingMarket(
           );
         }
       }
+    }
+
+    if (searchKey.replace(/-/g, " ") === "gulf islands") {
+      const kept = dropNationalRepeats(allListings);
+      console.log(`Gulf Islands: dropped ${allListings.length - kept.length} national-feed repeats.`);
+      allListings.splice(0, allListings.length, ...kept);
     }
 
     stats.uniqueRecords =

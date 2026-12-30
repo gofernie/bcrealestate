@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
+import { GULF_ISLAND_AREAS } from "../lib/gulfIslands";
 import { waterfrontKind } from "../lib/waterfrontKind";
 
 const supabase = createClient(
@@ -1876,7 +1877,11 @@ const normalized_city =
       ? "duncan"
       : COLUMBIA_VALLEY_MARKET_CITIES.has(rawCity)
         ? "columbia valley"
-        : clean(rawCity);
+        : GULF_ISLAND_AREAS[rawCity]
+          ? "gulf islands"
+          : rawCity === "protection island"
+            ? "nanaimo"
+            : clean(rawCity);
       const normalized_type = normalizeType(listing);
 
 const rowAddressForType = clean(getNormalizedAddress(listing));
@@ -1948,6 +1953,10 @@ if (normalized_city === "duncan" && normalized_area === "unknown") {
     normalized_area = sourceCityArea;
   }
 }
+
+// gulf-islands-v1: each island is an area, by the name the listing was filed under (the national feed gives no area at all)
+if (normalized_city === "gulf islands") normalized_area = GULF_ISLAND_AREAS[rawCity];
+if (rawCity === "protection island") normalized_area = "protection island";
 
 const rowAddress = clean(getNormalizedAddress(listing));
 
@@ -2371,6 +2380,8 @@ console.log("SAMPLE ROW", {
   );
   console.log("Missing coords:", missingCoords);
   console.log("Missing images:", missingImages);
+
+if ((directInput as any)?.dryRun) return { ok: true, rows: uniqueRows } as any; // checks only: nothing is saved
 
 const BATCH = 50;
 

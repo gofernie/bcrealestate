@@ -5,6 +5,7 @@ export const PENDING_STATUSES = ["Sc"]; // the feed's code for a pending sale
 // Same towns as CITY_FETCH_GROUPS in src/lib/listings/refreshListingMarket.ts, so the nightly job and the hourly job count the same area.
 const OCEANSIDE = ["Parksville", "Errington", "Coombs", "Hilliers", "Nanoose Bay", "Qualicum Beach", "Qualicum North", "French Creek", "Fairwinds", "Little Qualicum River Village", "Bowser/Deep Bay"];
 export const GROUPS = {
+  "gulf islands": ["Salt Spring", "Salt Spring Island", "Pender Island", "Galiano Island", "Mayne Island", "Saturna Island", "Gabriola Island", "Mudge Island", "Decourcy Island", "Ruxton Island", "Thetis Island", "Gulf Islands"],
   "columbia valley": ["Invermere", "Windermere", "Radium Hot Springs", "Panorama"],
   comox: ["Comox", "Courtenay", "Cumberland", "Black Creek", "Merville", "Union Bay", "Fanny Bay", "Royston", "Denman Island"],
   parksville: OCEANSIDE,
