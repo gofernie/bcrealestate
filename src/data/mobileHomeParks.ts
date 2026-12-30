@@ -12,6 +12,7 @@ export type MobileHomePark = {
   description: string;
   features: string[];
   about?: string[];
+  padIncludes?: string; rentals?: string; parking?: string; amenities?: string; nearby?: string[]; confirm?: string[]; // park-questions-v1
 };
 
 // directory-v1: the starting list. Once the parks are in the database (/admin/directory), lib/parks.ts refreshes this array from there;

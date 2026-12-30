@@ -326,7 +326,7 @@ function updateResultsHeading(filters, resultCount) {
       : pluralTypeLabel;
 
   heading.textContent =
-    `${resultCount} ${/[A-Z]/.test(typeLabel) ? typeLabel : typeLabel.replace(/\b\w/g, (c) => c.toUpperCase())} for Sale in ${String(locationLabel || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}`;
+    `${resultCount} ${heading.dataset.feature ? jsTitleCase(heading.dataset.feature) + " " : ""}${/[A-Z]/.test(typeLabel) ? typeLabel : typeLabel.replace(/\b\w/g, (c) => c.toUpperCase())} for Sale in ${String(locationLabel || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}`;
 }
 function submitFilters() {
   const filters = getCurrentFilters();

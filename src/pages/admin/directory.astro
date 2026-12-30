@@ -24,10 +24,12 @@ const mode = !site || setup ? "none" : dir && (editing || q.has("new")) ? "entry
 const sq = `site_id=${encodeURIComponent(siteId)}`;
 const canImport = mode === "lists" && acc.isPlatformAdmin && domain === "nanaimomobiles.com" && !dirs.some((d: any) => d.kind === "parks");
 const parks = dir?.kind === "parks";
-// park pages live on bc.realestate; everything else on the site itself
-const live = (path: string, preview = false) => { const host = parks && path.startsWith("/parks/") ? "bc.realestate" : domain; const p = preview ? "preview=1" : ""; return import.meta.env.DEV ? `${path}?${host === "bc.realestate" ? "" : `siteDomain=${encodeURIComponent(host)}`}${p ? "&" + p : ""}` : `https://${host}${path}${p ? "?" + p : ""}`; };
+const live = (path: string, preview = false) => { const host = domain; const p = preview ? "preview=1" : ""; return import.meta.env.DEV ? `${path}?${host === "bc.realestate" ? "" : `siteDomain=${encodeURIComponent(host)}`}${p ? "&" + p : ""}` : `https://${host}${path}${p ? "?" + p : ""}`; };
 const thing = dir?.singular || "place";
-const QUESTIONS = [`What would you tell a buyer about this ${thing}?`, "What's the best thing about it?", "Anything they should know or watch for?"];
+const QUESTIONS = [`What would you tell a buyer about this ${thing}?`, "What's the best thing about it?", "Anything they should know or watch for?", ...(parks ? ["What is it like to walk or drive through?", "How does it compare with other parks nearby?"] : [])];
+// park-questions-v1: each answer fills its own spot on the park page. Blank ones simply don't show.
+const PARK_QS: [string, string, string, boolean?][] = [["padIncludes", "What does the pad fee include?", "Water, sewer, garbage"], ["rentals", "Can owners rent out their home?", "No rentals"], ["parking", "What is the parking like, and is there visitor parking?", "Two spots per home, visitor parking by the office"], ["amenities", "Is there anything residents share?", "Clubhouse, RV storage"], ["nearby", "What is close by that people really use? One per line.", "Woodgrove Centre, 5 minute walk", true], ["confirm", "What should a buyer check at this park before committing? One per line.", "Ask when the pad fee last went up", true]];
+const parkAnswered = (e: any) => PARK_QS.filter(([k]) => (Array.isArray(e.extra?.[k]) ? e.extra[k].length : e.extra?.[k])).length + (e.myTake ? 1 : 0);
 const boot = JSON.stringify({ siteId, dir, entry: editing, questions: QUESTIONS, parks }).replace(/</g, "\\u003c");
 const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "short", day: "numeric" }) : "");
 ---
@@ -48,7 +50,7 @@ const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "
     .dx button, .dx .btn { font: 600 13px "DM Sans", system-ui, sans-serif; border: 1px solid #1a3a5c; background: #1a3a5c; color: #fff; padding: 9px 14px; border-radius: 3px; cursor: pointer; text-decoration: none; display: inline-block; } .dx .ghost { background: #fff; color: #1a3a5c; } .dx .warn { background: #fff; color: #a33; border-color: #d9b3b3; } .dx button:disabled { opacity: .55; cursor: wait; }
     .dx .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .dx .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .dx .full { grid-column: 1 / -1; }
     .dx label { display: block; font-size: 13px; font-weight: 700; color: #3d4a4a; margin-bottom: 4px; } .dx input, .dx select, .dx textarea { font: 15px "DM Sans", system-ui, sans-serif; padding: 9px 10px; border: 1px solid #cdd5d2; border-radius: 6px; width: 100%; background: #fff; color: inherit; } .dx textarea { min-height: 84px; resize: vertical; } .dx .hint { font-size: 12.5px; color: #667171; margin-top: 4px; }
-    .dx .note { background: #fff6e5; border: 1px solid #f0d9a8; border-radius: 8px; padding: 12px 14px; font-size: 14px; margin: 0 0 16px; } .dx #map { height: 300px; border-radius: 8px; border: 1px solid #d6dcda; margin-top: 10px; isolation: isolate; } .dx .shot { display: block; max-width: 280px; max-height: 180px; border-radius: 6px; margin-top: 10px; } .dx .shot[hidden] { display: none; }
+    .dx .note { background: #fff6e5; border: 1px solid #f0d9a8; border-radius: 8px; padding: 12px 14px; font-size: 14px; margin: 0 0 16px; } .dx #map { height: 300px; border-radius: 8px; border: 1px solid #d6dcda; margin-top: 10px; isolation: isolate; } .dx .shot { display: block; max-width: 280px; max-height: 180px; border-radius: 6px; margin-top: 10px; } .dx [hidden] { display: none !important; }
     .dx .bar { position: sticky; bottom: 0; z-index: 5; background: #f6f5f1; padding: 14px 0; margin-top: 16px; border-top: 1px solid #e3e6e4; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .dx .msg { font-size: 14px; } .dx .msg.ok { color: #2a6d3e; } .dx .msg.err { color: #a33; }
     .dx :is(a, button, input, select, textarea):focus-visible { outline: 2.5px solid #2f6f73; outline-offset: 2px; }
     @media (max-width: 700px) { .dx .grid { grid-template-columns: 1fr; } .dx table, .dx tbody, .dx tr, .dx td { display: block; } .dx thead { display: none; } .dx td { border: 0; padding: 6px 12px; } .dx tr { border-bottom: 1px solid #e3e6e4; padding: 8px 0; } }
@@ -80,7 +82,7 @@ const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "
         <div class="row" style="margin-bottom:12px"><a class="btn" href={`/admin/directory?dir=${dir.id}&new=1&${sq}`}>+ Add a {thing}</a><span class="msg" id="msg" role="status"></span></div>
         {entries.length > 0 && <table><thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>
           {entries.map((e: any) => <tr>
-            <td><b>{e.name}</b>{!e.myTake && <div class="muted">No personal notes yet</div>}</td><td class="muted">{e.address}</td>
+            <td><b>{e.name}</b>{parks ? <div class="muted">{parkAnswered(e) ? `${parkAnswered(e)} of ${PARK_QS.length + 1} parts in your own words` : "Nothing in your own words yet"}</div> : !e.myTake && <div class="muted">No personal notes yet</div>}</td><td class="muted">{e.address}</td>
             <td><span class:list={["pill", { on: e.status === "published" }]}>{e.status === "published" ? "Live" : "Draft"}</span></td><td class="muted">{when(e.updatedAt)}</td>
             <td><div class="row"><a class="btn ghost" href={`/admin/directory?dir=${dir.id}&id=${e.id}&${sq}`} aria-label={`Edit ${e.name}`}>Edit</a><a class="btn ghost" href={live(entryPath(dir, e.slug), e.status !== "published" || dir.status !== "published")} target="_blank" aria-label={`View ${e.name}`}>View</a><button class="ghost" data-act="statusEntry" data-id={e.id} data-status={e.status === "published" ? "draft" : "published"} aria-label={`${e.status === "published" ? "Hide" : "Publish"} ${e.name}`}>{e.status === "published" ? "Hide" : "Publish"}</button><button class="warn" data-act="deleteEntry" data-id={e.id} aria-label={`Delete ${e.name}`}>Delete</button></div></td>
           </tr>)}
@@ -116,6 +118,9 @@ const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "
       <section class="step"><h2>Homes for sale</h2><p class="muted" id="homesmsg" role="status" style="margin:0 0 8px"></p><ul class="dx-homes" id="homes"></ul>
         <details id="matchbox" style="margin-top:12px"><summary>This place covers more than one address</summary><div style="margin-top:10px"><label for="f-match">The other addresses, one per line</label><textarea id="f-match" data-f="matchAddresses"></textarea><div class="hint">For a complex or park where people live. The page then lists homes at these addresses instead of the closest ones. A street name on its own covers every home on it.</div></div></details></section>
       <section class="step"><h2>Photo</h2><div class="grid"><div><label for="ph">Upload one you have the right to use</label><input type="file" id="ph" accept="image/*" /><span class="msg" id="phmsg" role="status"></span><img class="shot" id="shot" alt="Current photo" hidden /></div><div><label for="f-credit">Photo credit</label><input id="f-credit" data-f="photoCredit" /><button type="button" class="ghost" id="phoff" style="margin-top:10px" hidden>Remove photo</button></div></div></section>
+      {parks && <section class="step"><h2>What do you know about this park?</h2><p class="muted" style="margin:0 0 12px">Answer what you can. Each answer goes on the park's page as you write it, and blank ones don't show.</p><div class="grid">
+        {PARK_QS.map(([k, label, eg, lines]) => <div class:list={{ full: lines }}><label for={`x-${k}`}>{label}</label>{lines ? <textarea id={`x-${k}`} data-x={k} data-lines placeholder={`For example: ${eg}`}></textarea> : <input id={`x-${k}`} data-x={k} maxlength="240" placeholder={`For example: ${eg}`} />}</div>)}
+      </div></section>}
       <section class="step"><h2>Your notes</h2><p class="muted" style="margin:0 0 10px">Rough is fine. The AI only uses what you write here, so the page stays yours.</p>
         {QUESTIONS.map((t, i) => <div style="margin-bottom:10px"><label for={`q${i + 1}`}>{t}</label><textarea id={`q${i + 1}`} data-q={`q${i + 1}`}></textarea></div>)}
         <div class="row"><button type="button" id="write">Write the page from my notes</button><span class="msg" id="aimsg" role="status"></span></div></section>
@@ -151,12 +156,12 @@ const when = (t: any) => (t ? new Date(t).toLocaleDateString("en-CA", { month: "
     var LISTS = ["highlights", "matchAddresses"];
     function fill(x) { all("[data-f]").forEach(function (el) { var k = el.dataset.f; if (x[k] == null) return; el.value = k === "facts" ? x.facts.map(function (f) { return f.label + ": " + f.value; }).join("\n") : LISTS.indexOf(k) > -1 ? x[k].join("\n") : x[k]; }); }
     fill(cur);
-    all("[data-x]").forEach(function (el) { var v = (cur.extra || {})[el.dataset.x]; if (v) el.value = v; });
+    all("[data-x]").forEach(function (el) { var v = (cur.extra || {})[el.dataset.x]; if (v) el.value = Array.isArray(v) ? v.join("\n") : v; });
     all("[data-q]").forEach(function (el) { el.value = (cur.answers || {})[el.dataset.q] || ""; });
     function read() {
       var e = { slug: cur.slug || "", photo: photo, lat: pin ? pin[0] : null, lng: pin ? pin[1] : null, extra: {}, answers: {}, facts: cur.facts || [] };
       all("[data-f]").forEach(function (el) { var k = el.dataset.f, v = el.value; e[k] = k === "facts" ? v.split("\n").map(function (l) { var i = l.indexOf(":"); return i > 0 ? { label: l.slice(0, i).trim(), value: l.slice(i + 1).trim() } : null; }).filter(Boolean) : LISTS.indexOf(k) > -1 ? v.split("\n").map(function (s) { return s.trim(); }).filter(Boolean) : v; });
-      all("[data-x]").forEach(function (el) { e.extra[el.dataset.x] = el.value; }); all("[data-q]").forEach(function (el) { e.answers[el.dataset.q] = el.value.trim(); });
+      all("[data-x]").forEach(function (el) { e.extra[el.dataset.x] = "lines" in el.dataset ? el.value.split("\n").map(function (s) { return s.trim(); }).filter(Boolean) : el.value; }); all("[data-q]").forEach(function (el) { e.answers[el.dataset.q] = el.value.trim(); });
       return e;
     }
     document.addEventListener("input", function () { dirty = true; });

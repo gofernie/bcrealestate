@@ -23,6 +23,7 @@ async function load() {
       description: r.summary || "", features: r.highlights || [],
       ...(r.my_take ? { about: String(r.my_take).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean) } : {}),
       ...(r.match_addresses?.length ? { matchAddresses: r.match_addresses } : {}),
+      padIncludes: x.padIncludes || "", rentals: x.rentals || "", parking: x.parking || "", amenities: x.amenities || "", nearby: Array.isArray(x.nearby) ? x.nearby : [], confirm: Array.isArray(x.confirm) ? x.confirm : [], // park-questions-v1
       ...(r.photo ? { photo: r.photo, photoCredit: r.photo_credit || "" } : {}),
     };
   });

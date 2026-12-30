@@ -148,6 +148,16 @@ const heroPrice = heroListing?.price
   ? `$${Number(heroListing.price).toLocaleString()}`
   : "";
 
+// park-slides-v1: the photo at the top steps through the homes for sale here (after the park's own photo, if there is one)
+const slides = [
+  ...(park.photo ? [{ id: "", img: park.photo, price: "", line: park.name, by: park.photoCredit || "" }] : []),
+  ...parkListings.map((l: any) => ({
+    id: String(l.mls_number || l.id || ""), img: getFirstListingImage(l), price: Number(l.price) > 0 ? `$${Number(l.price).toLocaleString("en-CA")}` : "",
+    line: [String(l.address || "").split(",")[0], Number(l.beds) ? `${Number(l.beds)} bed` : "", Number(l.baths) ? `${Number(l.baths)} bath` : ""].filter(Boolean).join(" · "),
+    by: String(l.listing_brokerage || "").trim() ? `Courtesy of ${String(l.listing_brokerage).trim()}` : "",
+  })).filter((x: any) => x.img),
+];
+
 const hasParkCoordinates =
   typeof park.lat === "number" &&
   Number.isFinite(park.lat) &&
@@ -323,33 +333,43 @@ const pageDescription =
               </div>
             <aside slot="side" class="park-hero-feature">
               {
-                heroImage ? (
-                  <a
-                    class="park-hero-image"
-                    href="#homes-for-sale"
-                    aria-label={`View homes available in ${park.name}`}
-                  >
-                    <img
-                      src={heroImage}
-                      alt={park.photo ? park.name : `Mobile home currently listed in ${park.name}`}
-                      width="900"
-                      height="700"
-                      loading="eager"
-                      fetchpriority="high"
-                    />
-
-                    <div class="park-hero-image-overlay">
-                      <span>Currently available</span>
-
-                      <strong>
-                        {heroPrice || availabilityLabel}
-                      </strong>
-
-                      <small>
-                        {availabilityLabel}
-                      </small>
-                    </div>
-                  </a>
+                slides.length > 0 ? (
+                  <div class="ps" id="park-slides" role="group" aria-roledescription="carousel" aria-label={`Homes for sale in ${park.name}`}>
+                    <a class="park-hero-image" href="#homes-for-sale" data-ps-open data-id={slides[0].id}>
+                      <img src={slides[0].img} alt={slides[0].line} width="900" height="700" loading="eager" fetchpriority="high" />
+                      <span class="park-hero-image-overlay" aria-live="polite">
+                        <strong data-ps="price">{slides[0].price || availabilityLabel}</strong>
+                        <small data-ps="line">{slides[0].line}</small>
+                        <small class="ps-by" data-ps="by">{slides[0].by}</small>
+                      </span>
+                    </a>
+                    {slides.length > 1 && (
+                      <Fragment>
+                        <button type="button" class="ps-nav ps-prev" data-ps-step="-1" aria-label="Previous home">&#8249;</button>
+                        <button type="button" class="ps-nav ps-next" data-ps-step="1" aria-label="Next home">&#8250;</button>
+                        <span class="ps-count" data-ps="count">1 of {slides.length}</span>
+                      </Fragment>
+                    )}
+                    <script is:inline type="application/json" id="park-slides-data" set:html={JSON.stringify(slides.map((x) => ({ ...x, price: x.price || availabilityLabel }))).replace(/</g, "\\u003c")} />
+                    <script is:inline>
+                      (function () {
+                        var box = document.getElementById("park-slides"), S = JSON.parse(document.getElementById("park-slides-data").textContent), at = 0, link = box.querySelector("[data-ps-open]"), img = link.querySelector("img"), q = function (k) { return box.querySelector('[data-ps="' + k + '"]'); };
+                        function load(i) { var x = S[(i + S.length) % S.length]; if (x) new Image().src = x.img; }
+                        function go(n) { at = (at + n + S.length) % S.length; var x = S[at]; img.src = x.img; img.alt = x.line; link.dataset.id = x.id; q("price").textContent = x.price; q("line").textContent = x.line; q("by").textContent = x.by; q("count").textContent = at + 1 + " of " + S.length; load(at + 1); }
+                        box.querySelectorAll("[data-ps-step]").forEach(function (b) { b.addEventListener("click", function () { go(+b.dataset.psStep); }); });
+                        if (S.length > 1) {
+                          addEventListener("load", function () { load(1); load(-1); });
+                          box.addEventListener("keydown", function (e) { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); go(e.key === "ArrowLeft" ? -1 : 1); } });
+                          var x0 = null, moved = false;
+                          link.addEventListener("touchstart", function (e) { x0 = e.touches[0].clientX; moved = false; }, { passive: true });
+                          link.addEventListener("touchend", function (e) { if (x0 === null) return; var d = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(d) > 45) { moved = true; go(d > 0 ? -1 : 1); setTimeout(function () { moved = false; }, 400); } });
+                          link.addEventListener("click", function (e) { if (moved) { e.preventDefault(); e.stopImmediatePropagation(); } });
+                        }
+                        // open the home itself, using its card further down the page
+                        link.addEventListener("click", function (e) { var id = link.dataset.id, card = id && [].find.call(document.querySelectorAll("#homes-for-sale [data-listing-id]"), function (c) { return c.dataset.listingId === id; }); if (card) { e.preventDefault(); card.click(); } });
+                      })();
+                    </script>
+                  </div>
                 ) : (
                   <div class="park-hero-placeholder">
                     <div class="park-hero-placeholder-icon">
@@ -439,7 +459,13 @@ const pageDescription =
             </section>
 
             {
-              hasParkCoordinates && (
+              park.nearby?.length ? (
+                <section class="content-card nearby-card">
+                  <div class="park-eyebrow">Around the park</div>
+                  <h2>Useful places nearby</h2>
+                  <div class="nearby-grid">{park.nearby.map((line) => { const [name, ...rest] = line.split(","); return <div class="nearby-item"><strong>{name.trim()}</strong>{rest.length > 0 && <small>{rest.join(",").trim()}</small>}</div>; })}</div>
+                </section>
+              ) : hasParkCoordinates && (
                 <section
                   class="content-card nearby-card"
                   id="nearby-places"
@@ -503,29 +529,11 @@ const pageDescription =
                 <h2>Confirm the details that matter.</h2>
 
                 <div class="park-consideration-list">
-                  <div>
-                    <span>01</span>
-                    <p>
-                      Ask for the current monthly pad fee
-                      and what it includes.
-                    </p>
-                  </div>
-
-                  <div>
-                    <span>02</span>
-                    <p>
-                      Confirm the current age, pet and
-                      occupancy rules directly with management.
-                    </p>
-                  </div>
-
-                  <div>
-                    <span>03</span>
-                    <p>
-                      Review the park approval process before
-                      removing purchase conditions.
-                    </p>
-                  </div>
+                  {(park.confirm?.length ? park.confirm : [
+                    "Ask for the current monthly pad fee and what it includes.",
+                    "Confirm the current age, pet and occupancy rules directly with management.",
+                    "Allow time for the park's approval before removing purchase conditions.",
+                  ]).map((text, i) => <div><span>{String(i + 1).padStart(2, "0")}</span><p>{text}</p></div>)}
                 </div>
               </div>
             </section>
@@ -571,47 +579,9 @@ const pageDescription =
                   </strong>
                 </div>
 
-                <div class="detail-row">
-                  <span>Park approval</span>
-
-                  <strong>
-                    May be required before purchase
-                  </strong>
-                </div>
-              </div>
-            </section>
-
-            <section class="content-card">
-              <div class="park-eyebrow">
-                Community highlights
-              </div>
-
-              <h2>What stands out</h2>
-
-              <div class="feature-grid">
-                {
-                  park.features.map((feature) => (
-                    <div class="feature-card">
-                      <div
-                        class="feature-icon"
-                        aria-hidden="true"
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.7"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        >
-                          <path d="m5 12 4 4L19 6" />
-                        </svg>
-                      </div>
-
-                      <span>{feature}</span>
-                    </div>
-                  ))
-                }
+                {[["What the pad fee covers", park.padIncludes], ["Rentals", park.rentals], ["Parking", park.parking], ["Shared amenities", park.amenities]].filter(([, v]) => v).map(([k, v]) => (
+                  <div class="detail-row"><span>{k}</span><strong>{v}</strong></div>
+                ))}
               </div>
             </section>
 
@@ -1102,11 +1072,7 @@ const pageDescription =
         }
 
         if (!selected.length) {
-          grid.innerHTML = `
-            <p class="nearby-empty">
-              Nearby-place details are being prepared.
-            </p>
-          `;
+section.remove(); // nothing found: no empty box
           return;
         }
 
@@ -1147,11 +1113,7 @@ const pageDescription =
           .join("");
       } catch (error) {
         console.error(error);
-        grid.innerHTML = `
-          <p class="nearby-empty">
-            Nearby-place details are temporarily unavailable.
-          </p>
-        `;
+section.remove();
       }
     }
 
@@ -1205,8 +1167,14 @@ const pageDescription =
 .park-page .park-hero-actions { margin-top: 20px; } #homes-for-sale { scroll-margin-top: 90px; } .park-page .listing-card-wrap :global(.card-body) { padding-bottom: 28px !important; } :global(html body main.park-page section.type-hero.page-banner.page-banner .type-hero__copy > p) { min-height: 0 !important; }
 .park-page .park-hero-feature { border-radius: 8px; box-shadow: none; }
 .park-page .park-hero-image { height: 300px; min-height: 0; }
+.park-page .ps { position: relative; }
+.park-page .ps-nav { position: absolute; z-index: 3; top: 50%; width: 46px; height: 46px; margin-top: -23px; padding: 0 0 4px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .94); color: #17201d; font: 400 30px/1 Georgia, serif; cursor: pointer; box-shadow: 0 3px 12px rgba(0, 0, 0, .25); }
+.park-page .ps-nav:hover { background: var(--accent, #58736a); color: var(--on-accent, #fff); }
+.park-page .ps-prev { left: 12px; } .park-page .ps-next { right: 12px; }
+.park-page .ps-count { position: absolute; z-index: 3; top: 12px; right: 12px; padding: 5px 11px; border-radius: 5px; background: rgba(12, 20, 17, .72); color: #fff; font-size: .9rem; font-weight: 600; }
+.park-page .park-hero-image-overlay small { font-size: 1rem; } .park-page .park-hero-image-overlay small.ps-by { font-size: .82rem; }
 .park-page .park-snapshot-section { margin-top: 28px; }
-.park-page .park-snapshot-item--accent :is(span, strong, small) { color: #fff !important; opacity: 1; }
+.park-page .park-snapshot-item--accent :is(span, strong, small) { color: var(--on-accent, #fff) !important; opacity: 1; }
 @media (max-width: 900px) { .park-page .park-hero-feature { margin-top: 22px; } .park-page .park-hero-image { height: 240px; } }
 
   .park-page {
@@ -1250,7 +1218,7 @@ const pageDescription =
   }
 
   .breadcrumbs a {
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     text-decoration: none;
   }
 
@@ -1265,7 +1233,7 @@ const pageDescription =
 
   .park-eyebrow {
     margin-bottom: 14px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.68rem;
     font-weight: 800;
     letter-spacing: 0.13em;
@@ -1292,7 +1260,7 @@ const pageDescription =
 
   .park-address {
     margin-bottom: 20px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.86rem;
     font-weight: 750;
   }
@@ -1316,7 +1284,7 @@ const pageDescription =
     border: 1px solid
       rgba(88, 115, 106, 0.22);
     border-radius: 999px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: rgba(255, 255, 255, 0.74);
     font-size: 0.7rem;
     font-weight: 750;
@@ -1462,7 +1430,7 @@ const pageDescription =
     height: 32px;
     place-items: center;
     border-radius: 9px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: #fff;
   }
 
@@ -1499,7 +1467,7 @@ const pageDescription =
     position: absolute;
     top: 12px;
     left: 14px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-weight: 900;
     content: "✓";
   }
@@ -1595,12 +1563,12 @@ const pageDescription =
   }
 
   .primary-button {
-    color: #fff;
+    color: var(--on-accent, #fff);
     background: var(--park-accent);
   }
 
   .secondary-button {
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: #fff;
   }
 
@@ -1635,7 +1603,7 @@ const pageDescription =
   }
 
   .related-heading > a {
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.75rem;
     font-weight: 800;
     text-decoration: none;
@@ -1661,7 +1629,7 @@ const pageDescription =
     margin-bottom: 28px;
     padding: 6px 9px;
     border-radius: 999px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: rgba(88, 115, 106, 0.1);
     font-size: 0.64rem;
     font-weight: 800;
@@ -1679,7 +1647,7 @@ const pageDescription =
   }
 
   .related-card strong {
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.7rem;
   }
 
@@ -1714,7 +1682,7 @@ const pageDescription =
     flex: 0 0 auto;
     padding: 8px 11px;
     border-radius: 999px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: rgba(88, 115, 106, 0.1);
     font-size: 0.68rem;
     font-weight: 800;
@@ -1869,7 +1837,7 @@ const pageDescription =
     margin-bottom: auto;
     place-items: center;
     border-radius: 18px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: rgba(255, 255, 255, 0.88);
   }
 
@@ -1880,7 +1848,7 @@ const pageDescription =
 
   .park-hero-placeholder > span {
     margin-bottom: 8px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.65rem;
     font-weight: 850;
     letter-spacing: 0.12em;
@@ -1968,7 +1936,7 @@ const pageDescription =
   }
 
   .park-snapshot-item--accent {
-    color: #fff;
+    color: var(--on-accent, #fff);
     background: var(--park-accent);
   }
 
@@ -2042,7 +2010,7 @@ const pageDescription =
     height: 26px;
     place-items: center;
     border-radius: 50%;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: #fff;
     font-size: 0.72rem;
     font-weight: 900;
@@ -2071,7 +2039,7 @@ const pageDescription =
     place-items: center;
     border: 1px solid var(--park-line);
     border-radius: 10px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     background: #fff;
     font-size: 0.65rem;
     font-weight: 850;
@@ -2134,7 +2102,7 @@ const pageDescription =
 
   .nearby-item span {
     margin-bottom: 10px;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.6rem;
     font-weight: 850;
     letter-spacing: 0.08em;
@@ -2179,7 +2147,7 @@ const pageDescription =
 
   .compare-heading > a {
     flex: 0 0 auto;
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.72rem;
     font-weight: 800;
     text-decoration: none;
@@ -2252,7 +2220,7 @@ const pageDescription =
   }
 
   .park-map-popup a {
-    color: var(--park-accent);
+    color: var(--accent-text, var(--park-accent));
     font-size: 0.66rem;
     font-weight: 800;
     text-decoration: none;
@@ -2280,7 +2248,7 @@ const pageDescription =
 
 .park-compare-link {
   flex: 0 0 auto;
-  color: var(--park-accent);
+  color: var(--accent-text, var(--park-accent));
   font-size: 0.72rem;
   font-weight: 800;
   text-decoration: none;
@@ -2335,7 +2303,7 @@ const pageDescription =
 }
 
 .park-compare-table a {
-  color: var(--park-accent);
+  color: var(--accent-text, var(--park-accent));
   font-weight: 750;
   text-decoration: none;
 }

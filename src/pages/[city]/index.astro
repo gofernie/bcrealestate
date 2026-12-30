@@ -23,6 +23,7 @@ import SiteNav from "../../components/SiteNav.astro";
 import LocalNews from "../../components/LocalNews.astro";
 import { areaFacts, areaFactsKey, inBoundary } from "../../lib/areaCardFacts";
 import { notReallyMobile } from "../../lib/listingKind";
+import { dailyHome, isDaily } from "../../lib/dailyHome";
 import { areaLinesFor } from "../../lib/areaLines";
 import HomeSections from "../../components/HomeSections.astro"; // home-order-v1
 import HomeWorthCta from "../../components/HomeWorthCta.astro"; // home-worth-v1
@@ -2413,9 +2414,20 @@ const firstListingImage = (value: any): string => {
   return "";
 };
 
-const featuredListingMls = String(
+let featuredListingMls = String(
   (isSecondaryMarketPage ? secondaryFeaturedMls : (siteRow?.featured_listing_mls || ""))
 ).trim();
+// daily-home-v1: a different active home each day, instead of one MLS number (a specialist site only picks from its own homes)
+const dailyFeatured = isDaily(featuredListingMls);
+if (dailyFeatured) {
+  let pool: any[] = isGreaterVictoriaMarket ? greaterVictoriaData.listings : [];
+  if (!isGreaterVictoriaMarket) {
+    const { data, error } = await supabase.from("listing_rows").select("mls_number, address, price, normalized_type, image_url").eq("status", "A").in("normalized_city", listingCityKeys).limit(1000);
+    if (error) console.error("daily home", error.message);
+    pool = data || [];
+  }
+  featuredListingMls = dailyHome(pool, `${siteRow?.id || ""}:${routeCity}`);
+}
 
 let featuredListingImages: Record<string, unknown> = {};
 
@@ -2434,11 +2446,12 @@ try {
   featuredListingImages = {};
 }
 
+if (dailyFeatured) featuredListingImages = {}; // photos saved for a home chosen earlier don't apply
 let featuredHeroImage = firstListingImage(
   featuredListingImages.hero
 );
 // featured-hero-v1: "Use as hero" on the featured home is an explicit choice, so it beats the hero photo list
-const explicitFeaturedHero = !!featuredHeroImage;
+let explicitFeaturedHero = !!featuredHeroImage;
 
 let selectedFeaturedCardImage = firstListingImage(
   featuredListingImages.card
@@ -2476,13 +2489,14 @@ if (featuredListingMls) {
 
 
 /* secondary-featured-images-v1: extra markets have no saved featured images, so use the listing's own photos */
-if (isSecondaryMarketPage && selectedFeaturedListing) {
+if ((isSecondaryMarketPage || dailyFeatured) && selectedFeaturedListing) {
   const L: any = selectedFeaturedListing;
   const pool: any[] = [];
   for (const k of ["photos", "images", "image_urls", "photo_urls", "media", "photo_url", "image_url", "primary_photo", "thumbnail_url"]) { const v = L?.[k]; if (Array.isArray(v)) pool.push(...v); else if (v) pool.push(v); }
   const urls = pool.map((v: any) => firstListingImage(v)).filter(Boolean);
   if (!selectedFeaturedCardImage) selectedFeaturedCardImage = urls[0] || "";
-  if (!featuredHeroImage) featuredHeroImage = urls[1] || urls[0] || "";
+  if (!featuredHeroImage) featuredHeroImage = (dailyFeatured ? urls[0] : urls[1] || urls[0]) || "";
+  if (dailyFeatured) { explicitFeaturedHero = !!featuredHeroImage; const other = [...new Set(urls)][1]; if (other) selectedFeaturedCardImage = other; } // lead photo in the hero, the next one on the card
 } else if (isSecondaryMarketPage && featuredListingMls) {
   console.warn("Secondary market featured listing not found:", featuredListingMls);
 }const featuredListing =
@@ -2556,7 +2570,7 @@ const featuredSlug = String(
 );
 
 const featuredHref = featuredListing?.mls_number
-  ? `/${city || "nanaimo"}/?listing_id=${encodeURIComponent(String(featuredListing.mls_number))}`
+  ? `${isNanaimoMobilesSite ? "/" : `/${city || "nanaimo"}/`}?listing_id=${encodeURIComponent(String(featuredListing.mls_number))}`
   : `/${city || "nanaimo"}/`;
 
 const perfViaNetlify = (url, width) => { try { if (!import.meta.env.DEV && url && new URL(url).hostname === "cdn.repliers.io") return `/.netlify/images?url=${encodeURIComponent(url)}&w=${width}&fm=webp&q=85`; /* hero-quality-v1: was 72 */ } catch {} return url; };
@@ -2583,7 +2597,7 @@ try {
     if (r && (r.listing_brokerage || r.address)) heroCredit = {
       address: String(r.address || "").split(",")[0].trim(),
       brokerage: String(r.listing_brokerage || "").trim(),
-      href: r.status === "A" && r.mls_number ? `/${city || "nanaimo"}/?listing_id=${encodeURIComponent(String(r.mls_number))}` : null,
+      href: r.status === "A" && r.mls_number ? `${isNanaimoMobilesSite ? "/" : `/${city || "nanaimo"}/`}?listing_id=${encodeURIComponent(String(r.mls_number))}` : null,
     };
   }
 } catch (e) { console.error("hero credit", e); }
@@ -4435,7 +4449,7 @@ data-liked-tags="[]"
   .locus-market-strip__copy span {
     display: block;
     margin-bottom: 5px;
-    color: var(--accent, #397340);
+    color: var(--accent-text, var(--accent, #397340));
     font-size: 0.7rem;
     font-weight: 800;
     letter-spacing: 0.12em;
@@ -4678,7 +4692,7 @@ data-liked-tags="[]"
 
   .locus-market-strip__markets a:hover,
   .locus-market-strip__markets a:focus-visible {
-    color: var(--accent);
+    color: var(--accent-text, var(--accent));
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -4792,7 +4806,7 @@ data-liked-tags="[]"
     border-radius: 10px !important; font-size: .9rem !important; white-space: nowrap !important; text-decoration: none !important;
   }
   html body .homepage-agent-nudge.locus-home-agent-strip-top--mobile .homepage-agent-nudge__email {
-    background: var(--accent, #2f6f73) !important; color: #fff !important; border: 1px solid var(--accent, #2f6f73) !important; font-weight: 700 !important;
+    background: var(--accent, #2f6f73) !important; color: var(--on-accent, #fff) !important; border: 1px solid var(--accent, #2f6f73) !important; font-weight: 700 !important;
   }
   html body .homepage-agent-nudge.locus-home-agent-strip-top--mobile .homepage-agent-nudge__phone {
     background: #fff !important; color: #101828 !important; border: 1px solid #d0d5dd !important; font-weight: 600 !important;
@@ -5394,7 +5408,7 @@ data-liked-tags="[]"
   /* area-hover-v1: the whole area lights up under the mouse (or keyboard focus); the side shadows widen it a little past the text */
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) { transition: background-color .15s ease, box-shadow .15s ease !important; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all):is(:hover, :focus-visible) { --hn-tint: color-mix(in srgb, var(--accent, #2f6f73) 13%, #fff); background: var(--hn-tint) !important; box-shadow: -14px 0 0 var(--hn-tint), 14px 0 0 var(--hn-tint) !important; outline: none; }
-  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all):hover strong { color: var(--accent, #2f6f73) !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all):hover strong { color: var(--accent-text, var(--accent, #2f6f73)) !important; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) span { grid-column: 3; grid-row: 1; font: 600 .86rem/1.6 var(--dsans, system-ui, sans-serif) !important; color: #4b5257 !important; white-space: nowrap; }
   /* area-tags-v1: listing facts are small tinted tags, so they read as data next to the agent's own line */
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; font-style: normal; font-size: .84rem; line-height: 1.35; }
@@ -5404,11 +5418,11 @@ data-liked-tags="[]"
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix a.hn-tag { display: inline-block; text-decoration: none; cursor: pointer; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix u { text-decoration: none; font-weight: 700; color: inherit; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all):is(:hover, :focus-visible) .hn-mix :is(i, a) { background: #fff; }
-  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix .hn-new { background: var(--accent, #2f6f73); color: #fff; font-weight: 700; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all) .hn-mix .hn-new { background: var(--accent, #2f6f73); color: var(--on-accent, #fff); font-weight: 700; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card:not(.locus-home-neighbourhood-card--all):is(:hover, :focus-visible) .hn-mix .hn-new { background: var(--accent, #2f6f73); }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card b { display: none !important; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all { order: 99 !important; display: block !important; grid-row: auto !important; grid-column: 1 / -1 !important; height: auto !important; min-height: 0 !important; border: 0 !important; background: none !important; padding: 18px 2px 4px !important; text-decoration: none !important; }
-  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all strong { font-size: 1rem !important; color: var(--accent, #2f6f73) !important; }
+  html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all strong { font-size: 1rem !important; color: var(--accent-text, var(--accent, #2f6f73)) !important; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all strong::after { content: " \2192"; }
   html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid > .locus-home-neighbourhood-card--all span { display: none !important; }
   @media (max-width: 900px) { html body .locus-home-explore #explore-panel-areas#explore-panel-areas .locus-home-neighbourhood-grid { grid-template-columns: minmax(0, 1fr) !important; } }
@@ -5673,9 +5687,9 @@ data-liked-tags="[]"
 <Fragment slot="guides">
 {__agentGuides.length > 0 && (
   <section id="local-guides" style="width:100%;scroll-margin-top:90px;" data-hs="guides">
-    <p style="font-size:.78rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent,#2f6f73);margin:0 0 6px;">Local guides</p>
+    <p style="font-size:.78rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color: var(--accent-text, var(--accent,#2f6f73));margin:0 0 6px;">Local guides</p>
     <h2 style="font-family:'Instrument Serif',serif;font-weight:400;font-size:clamp(1.8rem,3.5vw,2.6rem);line-height:1.1;margin:0 0 22px;">{__guidesHeading}</h2>
-    <a href={`/${routeCity}/guides`} style="display:inline-block;margin:-8px 0 22px;font-weight:600;color:var(--accent,#2f6f73);text-decoration:none;">See all guides &rarr;</a>
+    <a href={`/${routeCity}/guides`} style="display:inline-block;margin:-8px 0 22px;font-weight:600;color: var(--accent-text, var(--accent,#2f6f73));text-decoration:none;">See all guides &rarr;</a>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:22px;">
       {__agentGuides.map((g) => (
         <a href={g.href} style="display:block;text-decoration:none;color:inherit;background:#fff;border:1px solid #e4e0d8;border-radius:14px;overflow:hidden;">
@@ -5683,7 +5697,7 @@ data-liked-tags="[]"
           <div style="padding:16px 18px 18px;">
             <div style="font-weight:700;font-size:1.05rem;line-height:1.3;margin:0 0 6px;">{g.title}</div>
             {g.meta_description && <div style="font-size:.9rem;color:#5b6660;line-height:1.45;">{g.meta_description}</div>}
-            <div style="margin-top:10px;font-weight:600;color:var(--accent,#2f6f73);font-size:.9rem;">Read the guide &rarr;</div>
+            <div style="margin-top:10px;font-weight:600;color: var(--accent-text, var(--accent,#2f6f73));font-size:.9rem;">Read the guide &rarr;</div>
           </div>
         </a>
       ))}
@@ -6544,7 +6558,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
   }
 }
   .accent-period {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
   [data-intent-page-id="homepage"] .section {
     padding: 28px 0 100px;
@@ -6581,7 +6595,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 }
 
 .see-all-areas {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   text-decoration: none;
   font-weight: 850;
   white-space: nowrap;
@@ -6711,7 +6725,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 .view-pill__btn.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 
 .filter-select {
@@ -6803,7 +6817,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 .interrupt-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 
 .grid {
@@ -7038,7 +7052,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 .homepage-refine-chips button.active,
 .homepage-refine-chips button:hover {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   border-color: var(--accent);
 }
 
@@ -7050,7 +7064,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
   border-radius: 6px;
   background: var(--accent-soft);
   border: 0.5px solid rgba(0,0,0,0.1);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: 0.78rem;
   font-weight: 900;
   cursor: pointer;
@@ -7097,7 +7111,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 .intent-type {
   margin-bottom: 14px;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: 0.72rem;
   font-weight: 900;
   letter-spacing: 0.08em;
@@ -7123,7 +7137,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 .intent-link {
   margin-top: auto;
   padding-top: 22px;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-weight: 800;
 }
 
@@ -7192,7 +7206,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 .home-search-summary__eyebrow {
   margin: 0 0 6px;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: 0.72rem;
   font-weight: 900;
   letter-spacing: 0.12em;
@@ -7981,7 +7995,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 .area-multiselect__option.is-selected {
   background: color-mix(in srgb, var(--accent) 12%, white);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-weight: 750;
 }
 
@@ -7992,7 +8006,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 }
 
 .area-multiselect__check {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: .95rem;
   font-weight: 850;
   text-align: right;
@@ -8145,7 +8159,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 }
 
 .locus-home-neighbourhoods__intro > a:hover {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .locus-home-neighbourhood-grid {
@@ -8174,7 +8188,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 .locus-home-neighbourhood-card:hover {
   background: #f2f8fb;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .locus-home-neighbourhood-card strong {
@@ -8190,7 +8204,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 }
 
 .locus-home-neighbourhood-card b {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: 1rem;
   line-height: 1;
 }
@@ -8868,7 +8882,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 .area-multiselect__option.is-selected {
   background: color-mix(in srgb, var(--accent) 12%, white);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-weight: 750;
 }
 
@@ -8879,7 +8893,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 }
 
 .area-multiselect__check {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: .95rem;
   font-weight: 850;
   text-align: right;
@@ -9170,7 +9184,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
   border: 0;
   border-radius: 7px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   font: inherit;
   font-weight: 750;
   cursor: pointer;
@@ -9198,11 +9212,11 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 #home-hero-search .area-multiselect__option.is-selected {
   background: color-mix(in srgb, var(--accent) 12%, white) !important;
-  color: var(--accent) !important;
+  color: var(--accent-text, var(--accent)) !important;
 }
 
 #home-hero-search .area-multiselect__check {
-  color: var(--accent) !important;
+  color: var(--accent-text, var(--accent)) !important;
 }
 /* Prevent duplicate custom controls when the homepage script initializes twice */
 :global(#home-hero-search .locus-home-search__field > .hero-single-dropdown:not(:last-of-type)) {
@@ -9308,12 +9322,12 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 :global(#home-hero-search .hero-single-dropdown__option.is-selected) {
   background: color-mix(in srgb, var(--accent) 12%, white);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-weight: 750;
 }
 
 :global(#home-hero-search .hero-single-dropdown__check) {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: .95rem;
   font-weight: 850;
   text-align: right;
@@ -9466,7 +9480,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
 
 </style>
 
-<script is:inline data-astro-rerun src="/home-search-dropdowns.js?v=25"></script>
+<script is:inline data-astro-rerun src="/home-search-dropdowns.js?v=26"></script>
 <script is:inline>
   (() => {
     const heroForm = document.getElementById("home-hero-search");
@@ -9670,7 +9684,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
       border: 0;
       border-radius: 8px;
       background: var(--accent, #2f6f73);
-      color: #fff;
+      color: var(--on-accent, #fff);
       font: inherit;
       font-weight: 800;
       cursor: pointer;
@@ -9684,7 +9698,7 @@ font-size: clamp(3.2rem, 6vw, 6.2rem);
       justify-content: center;
       border-radius: 999px;
       background: #fff;
-      color: var(--accent, #2f6f73);
+      color: var(--accent-text, var(--accent, #2f6f73));
       font-size: .72rem;
     }
 
@@ -11905,7 +11919,7 @@ intro h2,
     place-items: center;
     border-radius: 50%;
     background: var(--accent);
-    color: white;
+    color: var(--on-accent, white);
     font-size: .76rem;
     font-weight: 850;
     letter-spacing: .04em;
@@ -12734,7 +12748,7 @@ html[data-theme="dark"] .homepage-save-search-form button:not([type="submit"]) {
 /* locus-dark-site-accent-v2 */
 html[data-theme="dark"] .locus-home-section-kicker,
 html[data-theme="dark"] .homepage-save-nudge__copy strong {
-  color: var(--accent) !important;
+  color: var(--accent-text, var(--accent)) !important;
 }
 
 html[data-theme="dark"] .locus-home-market__primary {
@@ -12763,7 +12777,7 @@ html[data-theme="dark"] .type-button--primary:hover {
 html[data-theme="dark"] .locus-home-market__heading > span,
 html[data-theme="dark"] .locus-home-market__intel .locus-home-section-kicker,
 html[data-theme="dark"] section:has(+ .locus-home-market) .locus-home-section-kicker {
-  color: var(--accent) !important;
+  color: var(--accent-text, var(--accent)) !important;
 }
 
 html[data-theme="dark"] .locus-home-market__primary {
@@ -12774,7 +12788,7 @@ html[data-theme="dark"] .locus-home-market__primary {
 html[data-theme="dark"] .locus-home-market__intel a {
   background: var(--accent) !important;
   border-color: var(--accent) !important;
-  color: #fff !important;
+  color: var(--on-accent, #fff) !important;
 }
 
 html[data-theme="dark"] .locus-home-market__intel a:hover {
@@ -12783,7 +12797,7 @@ html[data-theme="dark"] .locus-home-market__intel a:hover {
 
 html[data-theme="dark"] section:has(+ .locus-home-market) a:hover,
 html[data-theme="dark"] section:has(+ .locus-home-market) a:focus-visible {
-  color: var(--accent) !important;
+  color: var(--accent-text, var(--accent)) !important;
 }
 
 
@@ -13086,7 +13100,7 @@ html[data-theme="dark"] #home-hero-search.locus-home-search > :is(
 
 #home-search-complete-eyebrow {
   margin-bottom: 5px !important;
-  color: var(--accent) !important;
+  color: var(--accent-text, var(--accent)) !important;
   font-size: .66rem !important;
   font-weight: 850 !important;
   letter-spacing: .13em !important;
@@ -14878,7 +14892,7 @@ html[data-theme="dark"] #home-hero-search.locus-home-search > :is(
   position: absolute;
   right: 11px;
   bottom: 12px;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: 1rem;
   line-height: 1;
 }
@@ -14894,7 +14908,7 @@ html[data-theme="dark"] #home-hero-search.locus-home-search > :is(
 }
 
 .locus-home-explore__intro a.locus-home-explore__all-listings:hover {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .locus-home-explore__content .locus-home-neighbourhood-grid {
@@ -15053,7 +15067,7 @@ html[data-theme="dark"] #home-hero-search.locus-home-search > :is(
 .locus-home-explore .locus-home-collection-card__body b {
   right: 14px !important;
   bottom: 15px !important;
-  color: var(--accent) !important;
+  color: var(--accent-text, var(--accent)) !important;
   font-size: 1rem !important;
 }
 
@@ -15726,7 +15740,7 @@ html[data-theme="dark"] #home-hero-search.locus-home-search > :is(
   .locus-home-explore .city-home-explore-panel__intro > span {
     display: block !important;
     margin-bottom: 3px !important;
-    color: var(--accent) !important;
+    color: var(--accent-text, var(--accent)) !important;
     font-size: .61rem !important;
     font-weight: 900 !important;
     letter-spacing: .1em !important;
@@ -15861,7 +15875,7 @@ html[data-theme="dark"] #home-hero-search.locus-home-search > :is(
 
   .locus-home-explore .city-home-intent-card:hover {
     background: #edf6f7 !important;
-    color: var(--accent) !important;
+    color: var(--accent-text, var(--accent)) !important;
     box-shadow: none !important;
     transform: none !important;
   }
@@ -16007,7 +16021,7 @@ html[data-theme="dark"] #home-hero-search.locus-home-search > :is(
   }
 
   .locus-home-explore--stacked .locus-home-explore__browse-all:hover {
-    color: var(--accent) !important;
+    color: var(--accent-text, var(--accent)) !important;
   }
 
   .locus-home-explore--stacked .city-home-intent-grid {

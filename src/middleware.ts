@@ -180,7 +180,7 @@ const mainHandler = defineMiddleware(async (context, next) => {
         /^\/(api|admin|_astro|_image|js|css|images|img|fonts|login|logout|shortlists|listings|account|unsubscribe|reset-password)(\/|$)/.test(p) ||
         /\.[a-z0-9]{2,5}$/i.test(p);
       if (!keep) {
-        if (p === "/nanaimo") return context.redirect("/", 301);
+        if (p === "/nanaimo") return new Response(null, { status: 302, headers: { Location: "/" + search, "Cache-Control": "no-store" } }); // keep ?listing_id= so links to a home still open it
         const q = new URLSearchParams(search);
         q.delete("siteDomain");
         if (isLocalReq) { q.set("siteDomain", "bc.realestate"); return new Response(null, { status: 302, headers: { Location: `${pathname}?${q}`, "Cache-Control": "no-store" } }); } // local preview: stay on this computer

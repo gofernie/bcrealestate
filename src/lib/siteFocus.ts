@@ -105,6 +105,9 @@ export function focusWords(cityTitle: string, f: SiteFocus | null = currentFocus
   return { place, noun, plain: noun === "homes" };
 }
 
+/** The feature a specialist site is about: "oceanfront", "waterfront", "view", "acreage". "" for a site that is only narrowed to areas or home types. */
+export const focusFeature = (f: SiteFocus | null = currentFocus()): string => (!f ? "" : f.waterfront ? f.water || "waterfront" : f.view ? "view" : f.minAcres ? "acreage" : "");
+
 // ---- which focus applies to this request
 
 // Screens and APIs about the agent's whole business (admin, CMA, buyers' own homes) are never narrowed.

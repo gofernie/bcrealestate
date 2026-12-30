@@ -18,7 +18,9 @@ export function entryToRow(e: any) {
     summary: str(e.summary, 1200) || null, my_take: str(e.myTake, 8000) || null, highlights: list(e.highlights, 12),
     facts: (Array.isArray(e.facts) ? e.facts : []).map((f: any) => ({ label: str(f?.label, 60), value: str(f?.value, 240) })).filter((f: any) => f.label && f.value).slice(0, 14),
     match_addresses: list(e.matchAddresses), photo: webUrl(e.photo) || null, photo_credit: str(e.photoCredit, 160) || null,
-    extra: { age: str(x.age, 80), category: str(x.category, 20), pets: str(x.pets, 240), petType: str(x.petType, 20) },
+    extra: { age: str(x.age, 80), category: str(x.category, 20), pets: str(x.pets, 240), petType: str(x.petType, 20),
+      // park-questions-v1: answers that fill their own spots on a park page
+      padIncludes: str(x.padIncludes, 240), rentals: str(x.rentals, 240), parking: str(x.parking, 240), amenities: str(x.amenities, 240), nearby: list(x.nearby, 8), confirm: list(x.confirm, 6) },
     answers: e.answers && typeof e.answers === "object" ? e.answers : {}, updated_at: new Date().toISOString(),
   };
 }

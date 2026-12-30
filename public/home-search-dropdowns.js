@@ -483,7 +483,9 @@
     });
 
     const nextUrl = new URL(window.location.href);
+    const openHome = nextUrl.searchParams.get("listing_id"); // keep a link to one home: it opens a moment after this runs
     nextUrl.search = "";
+    if (openHome) nextUrl.searchParams.set("listing_id", openHome);
 
     const formData = new FormData(form);
 
