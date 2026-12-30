@@ -1,3 +1,4 @@
+import { is55Path } from "../says55";
 /**
  * Saved searches made from the site's search pages store the page URL and the
  * criteria the buyer saw. To match them we ask the site's own listing API with
@@ -53,6 +54,7 @@ export function apiParamsFor(savedSearch: { city: string; filters: any }) {
     const v = String(value ?? "").trim();
     if (v && v !== "all" && v !== "false" && !out.has(key)) out.set(key, v);
   };
+  if (page && is55Path(page.pathname)) out.set("age55", "true"); // park-rule-v1: saved on a 55+ page
   fill("type", criteria.propertyType);
   if (!out.has("area") && !out.has("areas")) {
     const areas = Array.isArray(criteria.area) ? criteria.area.filter(Boolean) : String(criteria.area || "").split("|").filter(Boolean);

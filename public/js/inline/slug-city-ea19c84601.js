@@ -53,7 +53,7 @@
           ["townhouse", "Townhomes"],
           ["mobile", "Mobile homes"],
           ["land", "Lots and land"],
-        ];
+        ].filter(([v]) => v === "all" || !window.__focusTypes || window.__focusTypes.includes(v));
 
         type.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
         type.value = choices.some(([value]) => value === selected) ? selected : "all";

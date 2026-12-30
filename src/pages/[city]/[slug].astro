@@ -21,6 +21,7 @@ import "../../styles/area-page.css";
 import "../../styles/page-hero.css";
 import RelatedIntentCards from "../../components/RelatedIntentCards.astro";
 import { notReallyMobile } from "../../lib/listingKind";
+import { is55Page, in55Park, refreshParks } from "../../lib/parkRule";
 import { getNavIntentPages } from "../../lib/getNavIntentPages";
 import MobileHomeAreaPage from "../../components/sites/MobileHomeAreaPage.astro";
 import Breadcrumbs from "../../components/Breadcrumbs.astro";
@@ -1388,7 +1389,7 @@ const filterWaterfrontType =
 let navRowsQuery = supabase
   .from("listing_rows")
   .select(
-    "normalized_type, normalized_area, price, beds, baths, sqft, waterfront, waterfront_type, lat, lng, lot_size_sqft, lot_size_acres, year_built, has_suite, primary_on_main, image_url"
+    "normalized_type, normalized_area, price, beds, baths, sqft, waterfront, waterfront_type, lat, lng, lot_size_sqft, lot_size_acres, year_built, has_suite, primary_on_main, image_url, address"
   )
   .in("normalized_city", listingCityKeys)
   .eq("status", "A")
@@ -2184,6 +2185,8 @@ console.log(
   }ms | rows=${rawListings?.length || 0}`
 );
 
+if (city === "nanaimo") await refreshParks(); // park-rule-v1: a 55+ page only lists homes in 55+ parks
+if (is55Page(page)) rawListings = (rawListings || []).filter(in55Park);
 let listings = rawListings || [];
 if (page.area && hasPolygonSearch && useHomepageListingPipeline && pageKind === "area" && districtAreas.length === 0) listings = listings.filter((l: any) => Number.isFinite(Number(l.lat)) && Number.isFinite(Number(l.lng)) && pointInPolygon([Number(l.lng), Number(l.lat)], pagePolygonGeojson)); // area-polygon-count-v1
 if (effectivePropertyType === "land") listings = listings.filter(looksLikeLandRow); // land-pages-v1
@@ -2909,6 +2912,7 @@ try {
   /* suite-filter-v1 facts */ if (page?.requires_suite) fq = fq.eq("has_suite", true);
   const { data: factRows } = await fq.range(0, 4999); /* facts-lot-filter-v1: respect ?minLotSqft= in filter counts */ const factMinLot = Number(filterMinLotSqft || 0); /* facts-lot-filter-v2: include intent page min_lot_sqft */ const factLotOk = (r: any) => !factMinLot || Number(r.lot_size_sqft || 0) >= factMinLot; /* facts-lot-filter-v3: sqft only, matches listing query */
   /* facts-dedupe-v1 */ filterFacts = (() => { const seen = new Set(); return (factRows || []).filter((r: any) => effectivePropertyType !== "land" || looksLikeLandRow(r)).filter((r: any) => /* polygon-facts-v2 */ !navPolygonRings.length || insidePolygon(r, navPolygonRings)).filter(factLotOk).filter((r: any) => { /* facts-land-check-v2 */ if (!(useHomepageListingPipeline && effectivePropertyType === "house") || String(r.normalized_type || "") !== "house") return true; const ad = String(r.address || ""); const t = (ad + " " + (r.property_type || "") + " " + (r.description || "")).toLowerCase(); return !(/^\s*(lot|lt)\b/i.test(ad) || /\b(vacant land|bare land|building lot|residential lot|development lot|land only|lot for sale)\b/i.test(t) || /\b(vacant|bare|building|residential|serviced)\s+lot\b/i.test(t)); }).filter((r: any) => { const k = String(r.mls_number || "").trim().toUpperCase() || (String(r.address || "").toLowerCase().replace(/[^a-z0-9]/g, "") + "|" + (Number(r.price) || 0)); if (!k || k === "|0") return true; if (seen.has(k)) return false; seen.add(k); return true; }); })().map((r: any) => [Number(r.price) || 0, Number(r.beds) || 0, Number(r.baths) || 0, String(r.normalized_type || ""), String(r.normalized_area || "").toLowerCase().replace(/-/g, " ").trim()]);
+  if (is55Page(page)) filterFacts = filterFacts.filter(in55Park); // park-rule-v1
 } catch (e) { filterFacts = []; }/* type-dom-freshness-v1 */
 const typePageDomValues = __statListings
   .map((listing: any) => { const t = new Date(listing.listed_at || "").getTime(); return Number.isFinite(t) ? Math.max(0, Math.round((Date.now() - t) / 86400000)) : null; })
@@ -10790,6 +10794,9 @@ grid-template-columns: 30px minmax(0, 1fr);
 
 
 <script define:vars={{ filterFacts }}>window.__filterFacts = filterFacts;</script>
+{/* focus-type-filter-v1: a specialist site offers only its own home types; with one type there is nothing to pick, so the filter goes */}
+{(currentFocus()?.types.length || 0) > 0 && <script is:inline define:vars={{ focusTypes: currentFocus()!.types }}>window.__focusTypes = focusTypes;</script>}
+{currentFocus()?.types.length === 1 && <style is:inline>html body .type-filter-select, html body .filter-dd--type { display: none !important; }</style>}
 <!-- intent-type-filter-control -->
 {!isDedicatedTypePage && (
   <select
@@ -14256,7 +14263,7 @@ function __rawAddr5(v) {
 
     <script is:inline src="/js/inline/slug-map-e3dfdeaa6f.js"></script><script is:inline defer src="/js/inline/listing-photos-c96bd9d06a.js"></script>
 
-  <script is:inline src="/js/inline/slug-city-68c458f7f3-n2.js"></script>
+  <script is:inline src="/js/inline/slug-city-68c458f7f3-n2.js?v=focus1"></script>
 
     <script is:inline src="/js/inline/slug-city-8178c0d20f.js?v=5"></script>
 <style is:global>
@@ -16902,7 +16909,7 @@ document.addEventListener("click", (event) => {
 
 
 <script is:inline src="/js/inline/slug-city-7bf9eb45c7.js"></script>
-<script is:inline src="/js/inline/slug-city-ea19c84601.js"></script>
+<script is:inline src="/js/inline/slug-city-ea19c84601.js?v=focus1"></script>
 <style is:global>
   /* type-page-home-card-parity-v1 */
 

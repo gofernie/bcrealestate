@@ -99,8 +99,34 @@ function stripRootCity(body: string, city: string, host: string, cities: string[
   return /<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + meta) : body;
 }
 
+// mobiles-areas-v1: Nanaimo's area pages, so nanaimomobiles.com can show them (its focus leaves only the mobile homes)
+let mobilesAreas: { at: number; set: Set<string> } | null = null;
+async function isNanaimoArea(slug: string) {
+  if (!mobilesAreas || Date.now() - mobilesAreas.at > 600_000) {
+    try {
+      const { createClient } = await import("@supabase/supabase-js");
+      const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+      const { data, error } = await sb.from("area_boundaries").select("area_slug").eq("city", "nanaimo");
+      if (error) throw error;
+      mobilesAreas = { at: Date.now(), set: new Set((data || []).map((r: any) => String(r.area_slug || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-"))) };
+    } catch (e) { console.error("mobiles areas failed", e); if (!mobilesAreas) return false; }
+  }
+  return mobilesAreas.set.has(slug);
+}
+
 const mainHandler = defineMiddleware(async (context, next) => {
   const { pathname, search } = context.url;
+  // local-site-carry-v1: dev server only. A clicked link loses ?siteDomain=; carry it over from the page it was clicked on, so the preview stays on that site
+  if (import.meta.env.DEV && /^(localhost|127\.0\.0\.1)$/.test(context.url.hostname) && context.request.method === "GET" && context.request.headers.get("sec-fetch-dest") === "document" && !context.url.searchParams.has("siteDomain") && !/^\/(api|admin|_[^/]*|login|logout)(\/|$)/.test(pathname) && !/\.[a-z0-9]{2,5}$/i.test(pathname)) {
+    try {
+      const ref = new URL(context.request.headers.get("referer") || "");
+      const from = ref.origin === context.url.origin && !ref.pathname.startsWith("/admin") ? ref.searchParams.get("siteDomain") : "";
+      if (from) {
+        const u = new URL(context.url); u.searchParams.set("siteDomain", from);
+        return new Response(null, { status: 302, headers: { Location: u.pathname + u.search, "Cache-Control": "no-store" } });
+      }
+    } catch {}
+  }
   // slug-normalize-v1: /campbell%20river/... or /Campbell-River/... 301 to /campbell-river/...
   {
     const segs = pathname.split("/");
@@ -146,8 +172,10 @@ const mainHandler = defineMiddleware(async (context, next) => {
         p === "/nanaimo/mobile-homes" || p.startsWith("/nanaimo/mobile-homes/") ||
         p === "/nanaimo/areas" || /^\/nanaimo\/[a-z0-9-]*mobile-homes[a-z0-9-]*$/.test(p) /* nm-area-pages-v1 */ ||
         p === "/nanaimo/park-directory" || p.startsWith("/nanaimo/park-directory/") ||
-        p === "/nanaimo/guides" || p.startsWith("/nanaimo/guides/") /* its own mobile home guides */ ||
-        p.startsWith("/nanaimo/directory/") /* directory-v1; park pages (/parks/x) stay on bc.realestate */ ||
+        p === "/nanaimo/market-intelligence" || p === "/nanaimo/mobile-market" /* mobile-market-v1 */ ||
+        (/^\/nanaimo\/[a-z0-9-]+$/.test(p) && (await isNanaimoArea(p.slice(9)))) /* mobiles-areas-v1 */ ||
+        p === "/nanaimo/collections" || p === "/nanaimo/guides" || p.startsWith("/nanaimo/guides/") /* its own mobile home guides */ ||
+        p.startsWith("/nanaimo/directory/") /* directory-v1 */ || p.startsWith("/parks/") /* mobiles-parks-v1 */ ||
         p === "/mobile-home-parks-in-nanaimo" || p.startsWith("/mobile-home-parks-in-nanaimo/") ||
         /^\/(api|admin|_astro|_image|js|css|images|img|fonts|login|logout|shortlists|listings|account|unsubscribe|reset-password)(\/|$)/.test(p) ||
         /\.[a-z0-9]{2,5}$/i.test(p);
@@ -155,6 +183,7 @@ const mainHandler = defineMiddleware(async (context, next) => {
         if (p === "/nanaimo") return context.redirect("/", 301);
         const q = new URLSearchParams(search);
         q.delete("siteDomain");
+        if (isLocalReq) { q.set("siteDomain", "bc.realestate"); return new Response(null, { status: 302, headers: { Location: `${pathname}?${q}`, "Cache-Control": "no-store" } }); } // local preview: stay on this computer
         const qs = q.toString();
         return new Response(null, {
           status: 301,

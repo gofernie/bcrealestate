@@ -2,6 +2,8 @@
 import { createClient } from "@supabase/supabase-js";
 import Layout from "../../layouts/Layout.astro";
 import SiteNav from "../../components/SiteNav.astro";
+import PageBanner from "../../components/PageBanner.astro";
+import { getAgentForSite } from "../../lib/getAgentForSite";
 import ListingCard from "../../components/ListingCard.astro";
 import IntentModalController from "../../components/IntentModalController.astro";
 import { getSite } from "../../lib/getSite";
@@ -43,10 +45,17 @@ const requestHostname = Astro.url.hostname.replace(/\.localhost$/, ".bc.realesta
 const siteHostname =
   requestHostname === "localhost" ||
   requestHostname === "127.0.0.1"
-    ? "bc.realestate"
+    ? (import.meta.env.DEV && Astro.url.searchParams.get("siteDomain")) || "bc.realestate"
     : requestHostname;
 
 const site = await getSite(siteHostname, city);
+// mobiles-parks-v1: park pages show on nanaimomobiles.com too, in its own look. bc.realestate stays the copy Google is pointed at.
+const onMobiles = siteHostname === "nanaimomobiles.com";
+const canonicalUrl = `https://bc.realestate/parks/${park.slug}`;
+const agent: any = await getAgentForSite(site).catch(() => null);
+const askEmail = String(agent?.email || site?.agent_email || site?.email || site?.contact_email || "").trim();
+const askPhone = String(agent?.phone || site?.agent_phone || site?.phone || site?.contact_phone || "").trim();
+const askHref = askEmail ? `mailto:${askEmail}?subject=${encodeURIComponent(`Question about ${park.name}`)}` : askPhone ? `tel:${askPhone.replace(/[^\d+]/g, "")}` : "";
 
 const accentColor =
   site?.accent_color ||
@@ -183,8 +192,11 @@ if (parkListingIds) {
   );
 }
 
-const parkExploreHref =
-  `/explore?${parkExploreParams.toString()}`;
+// Explore is bc.realestate's map; on nanaimomobiles.com the map of all parks does the job
+const parkExploreHref = onMobiles
+  ? "/mobile-home-parks-in-nanaimo#parks-overview-map"
+  : `/explore?${parkExploreParams.toString()}`;
+const exploreLabel = onMobiles ? "See all parks on the map" : "View park in Explore";
 
 const availabilityLabel =
   parkListingCount === 0
@@ -257,6 +269,8 @@ const pageDescription =
   description={pageDescription}
   accentColor={accentColor}
   city={city}
+  site={site}
+  canonical={canonicalUrl}
 >
   <link
     rel="stylesheet"
@@ -278,53 +292,15 @@ const pageDescription =
   />
 
   <main class="park-page">
-      <section class="park-hero">
-        <div class="park-shell">
-          <nav
-            class="breadcrumbs"
-            aria-label="Breadcrumb"
-          >
-            <a href="/">Home</a>
-
-            <span>/</span>
-
-            <a href="/mobile-home-parks-in-nanaimo">
-              Mobile home parks
-            </a>
-
-            <span>/</span>
-
-            <span>{park.name}</span>
-          </nav>
-
-          <div class="park-hero-grid">
-            <div class="park-hero-copy">
-              <div class="park-eyebrow">
-                {categoryLabel}
-              </div>
-
-              <h1>{park.name}</h1>
-
-              <p class="park-address">
-                {park.address}, {park.city}, BC
-              </p>
-
-              <p class="park-intro">
-                {park.description}
-              </p>
-
-              <div class="park-badges">
-                <span>{park.age}</span>
-                <span>{petLabel}</span>
-              </div>
-
+      <PageBanner accent={site?.accent_color} kind="mobile" place={city} site={site} crumbs={[{ label: "Park Directory", href: "/mobile-home-parks-in-nanaimo" }, { label: park.name }]} eyebrow={categoryLabel} title={park.name} intro={park.description} seed={park.name.length}>
+              <div class="park-place">{park.address}, {park.city}, BC</div>
               <div class="park-hero-actions">
                 <a
                   class="primary-button"
                   href={
                     parkListingCount > 0
                       ? "#homes-for-sale"
-                      : "/#mobile-home-alerts"
+                      : "/nanaimo/mobile-homes"
                   }
                 >
                   {
@@ -334,7 +310,7 @@ const pageDescription =
                             ? "home"
                             : "homes"
                         }`
-                      : "Create a park alert"
+                      : "See all mobile homes"
                   }
                 </a>
 
@@ -342,12 +318,10 @@ const pageDescription =
                   class="secondary-button"
                   href={parkExploreHref}
                 >
-                  View park in Explore
+                  {exploreLabel}
                 </a>
               </div>
-            </div>
-
-            <aside class="park-hero-feature">
+            <aside slot="side" class="park-hero-feature">
               {
                 heroImage ? (
                   <a
@@ -402,27 +376,8 @@ const pageDescription =
                   </div>
                 )
               }
-
-              <div class="park-hero-facts">
-                <div>
-                  <span>Community</span>
-                  <strong>{park.age}</strong>
-                </div>
-
-                <div>
-                  <span>Pets</span>
-                  <strong>{petLabel}</strong>
-                </div>
-
-                <div>
-                  <span>Location</span>
-                  <strong>{park.city}, BC</strong>
-                </div>
-              </div>
             </aside>
-          </div>
-        </div>
-      </section>
+      </PageBanner>
 
       <section
         class="park-snapshot-section"
@@ -775,18 +730,12 @@ const pageDescription =
                     </strong>
 
                     <p>
-                      New listings will appear here when
-                      they become available.
+                      New listings appear here as they come up. To
+                      get an email, open all mobile homes and
+                      choose Save this search.
                     </p>
 
                     <div class="empty-actions">
-                      <a
-                        class="primary-button"
-                        href="/#mobile-home-alerts"
-                      >
-                        Create a park alert
-                      </a>
-
                       <a
                         class="secondary-button"
                         href="/nanaimo/mobile-homes"
@@ -856,6 +805,7 @@ const pageDescription =
                     data-lng={park.lng}
                     data-name={park.name}
                     data-href={parkExploreHref}
+                    data-link={onMobiles ? "See all parks" : "Open in Explore"}
                     data-listing-count={parkListingCount}
                     aria-label={`Map showing ${park.name}`}
                   >
@@ -872,7 +822,7 @@ const pageDescription =
                 class="secondary-button sidebar-map-button"
                 href={parkExploreHref}
               >
-                Open interactive map
+                {onMobiles ? "See all parks on the map" : "Open interactive map"}
                 <span aria-hidden="true">→</span>
               </a>
             </div>
@@ -892,12 +842,7 @@ const pageDescription =
                 locations across Nanaimo.
               </p>
 
-              <a
-                class="primary-button"
-                href="/contact"
-              >
-                Ask about this park
-              </a>
+              {askHref && <a class="primary-button" href={askHref}>Ask about this park</a>}
             </div>
 
             <div class="sidebar-card">
@@ -1048,7 +993,7 @@ const pageDescription =
               ? "1 home currently available"
               : `${listingCount} homes currently available`
           }</span>
-          <a href="${href}">Open in Explore →</a>
+          <a href="${href}">${element.dataset.link} →</a>
         </div>
       `);
 
@@ -1251,6 +1196,18 @@ const pageDescription =
 </Layout>
 
 <style>
+/* parks-match-site-v1: same banner, fonts and width as the rest of the site */
+.park-page { font-family: "DM Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+.park-page .park-shell { width: min(1400px, calc(100% - 48px)); }
+.park-page :is(.content-card, .sidebar-card, .related-heading, .park-listings-heading, .park-fit-column, .park-compare-heading) h2 { font-family: Fraunces, Georgia, serif; font-weight: 600; letter-spacing: -.015em; }
+.park-page .park-place { margin: 12px 0 0; color: #333; font-size: 1rem; font-weight: 600; }
+.park-page .park-hero-actions { margin-top: 20px; } :global(html body main.park-page section.type-hero.page-banner.page-banner .type-hero__copy > p) { min-height: 0 !important; }
+.park-page .park-hero-feature { border-radius: 8px; box-shadow: none; }
+.park-page .park-hero-image { height: 300px; min-height: 0; }
+.park-page .park-snapshot-section { margin-top: 28px; }
+.park-page .park-snapshot-item--accent :is(span, strong, small) { color: #fff !important; opacity: 1; }
+@media (max-width: 900px) { .park-page .park-hero-feature { margin-top: 22px; } .park-page .park-hero-image { height: 240px; } }
+
   .park-page {
     --park-accent: var(--accent, #58736a);
     --park-ink: var(--ink, #17201d);
@@ -2549,3 +2506,4 @@ const pageDescription =
     }
   }
 </style>
+

@@ -92,7 +92,7 @@ export async function pageEntries(host: string = PRIMARY): Promise<Entry[]> {
     add(base + dirPath(dir));
     if (dir.kind !== "parks") for (const e of entries) add(base + entryPath(dir, e.slug), e.updated_at ? String(e.updated_at).slice(0, 10) : undefined);
   }
-  if (host === PRIMARY) { // park pages live on bc.realestate (nanaimomobiles.com sends them here)
+  if (host === PRIMARY) { // park pages: nanaimomobiles.com shows them too, but names these as canonical
     const { data: parks } = await supabase.from("directory_entries").select("slug, updated_at, directories!inner(kind, status)").eq("directories.kind", "parks").eq("directories.status", "published").eq("status", "published");
     for (const p of (parks || []) as any[]) add(`${base}/parks/${p.slug}`, p.updated_at ? String(p.updated_at).slice(0, 10) : undefined);
   }

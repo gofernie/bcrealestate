@@ -5,7 +5,9 @@ import SiteNav from "../../components/SiteNav.astro";
 import { getSite } from "../../lib/getSite";
 import { getNavIntentPages } from "../../lib/getNavIntentPages";
 import { mobileHomeParks } from "../../data/mobileHomeParks";
-import { refreshParks } from "../../lib/parks";
+import { refreshParks, parkForListing } from "../../lib/parks";
+import PageBanner from "../../components/PageBanner.astro";
+import ParkFinder from "../../components/ParkFinder.astro";
 
 export const prerender = false;
 
@@ -18,7 +20,7 @@ const hostname = Astro.url.hostname.replace(/\.localhost$/, ".bc.realestate")
   .toLowerCase()
   .replace(/^www\./, "");
 
-const site = await getSite(hostname);
+const site = await getSite((import.meta.env.DEV && Astro.url.searchParams.get("siteDomain")) || hostname); // local preview: ?siteDomain=
 
 const navIntentPages = await getNavIntentPages(
   supabase,
@@ -27,6 +29,21 @@ const navIntentPages = await getNavIntentPages(
 
 await refreshParks(0); /* directory-v1: one parks list, edited at /admin/directory */
 const parks = mobileHomeParks.map((park) => ({ ...park, address: `${park.address}, ${park.city}` }));
+
+// homes for sale in each park (same matching as the park pages)
+const homesIn: Record<string, number> = {};
+const pricesIn: Record<string, number[]> = {};
+{
+  const { data } = await supabase.from("listing_rows").select("address, price").eq("status", "A").eq("normalized_city", "nanaimo").eq("normalized_type", "mobile");
+  for (const l of data || []) { const slug = parkForListing(l)?.slug; if (!slug) continue; homesIn[slug] = (homesIn[slug] || 0) + 1; if (Number(l.price) > 0) (pricesIn[slug] ||= []).push(Number(l.price)); }
+}
+
+// park-tones-v1: each card is the site's accent colour mixed into white, a touch lighter or darker than its neighbours.
+// Seven steps, so a colour never lines up in a column at 2, 3 or 4 across.
+const TONES = [6, 9, 7, 10, 6.5, 8, 9.5];
+
+// tags that only repeat the age and pet box
+const REPEATS = /\d+\+|\b(pets?|cats?|dogs?|ages|adult|family)\b/i;
 
 const filters = [
   { value: "all", label: "All Nanaimo parks" },
@@ -45,6 +62,13 @@ const familyCount = parks.filter(
 const petFriendlyCount = parks.filter(
   (park) => park.petType !== "none"
 ).length;
+// parks-glance-v1: the summary beside the title. Always about every park; each row filters the list below.
+const homesForSale = Object.values(homesIn).reduce((a, b) => a + b, 0);
+const glance = [
+  { filter: "55-plus", n: fiftyFiveCount, title: "55+ parks", note: "Residents must meet the age rule" },
+  { filter: "other", n: familyCount, title: "Other parks", note: "All ages, 19+, 45+ or not confirmed" },
+  { filter: "pets", n: petFriendlyCount, title: "Take some pets", note: "Most limit size or number" },
+];
 /* parks-nav-counts-v1 */
 const __parkNavCounts: Record<string, number> = await (async () => { try { const { createClient } = await import("@supabase/supabase-js"); const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }); const { data } = await sb.from("listing_rows").select("normalized_area").eq("status", "A").eq("normalized_type", "mobile").ilike("normalized_city", "nanaimo").limit(5000); const m: Record<string, number> = {}; (data || []).forEach((r: any) => { const k = String(r.normalized_area || "").replace(/-/g, " ").replace(/\s+/g, " ").trim().toLowerCase(); if (k) m[k] = (m[k] || 0) + 1; }); return m; } catch { return {}; } })();
 ---
@@ -54,6 +78,7 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
   description="Compare mobile home parks in Nanaimo by age restrictions, pet policies, location and community features."
   accentColor={site?.accent_color || "#58736a"}
   city="nanaimo"
+  site={site}
 >
   <link
     rel="stylesheet"
@@ -72,65 +97,18 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
     intentPages={navIntentPages}
   />
     <div class="parks-page">
-      <header class="parks-hero">
-        <div class="parks-shell">
-          <a class="parks-back" href="/">
-            ← Nanaimo Mobile Homes
-          </a>
-
-          <div class="parks-hero-grid">
-            <div>
-              <div class="parks-eyebrow">
-                Nanaimo park directory
-              </div>
-
-              <h1>Find the right mobile home park.</h1>
-
-              <p class="parks-intro">
-                Compare Nanaimo’s 55+, adult-oriented, family
-                and all-ages manufactured home communities by
-                age restrictions, pet policies and location.
-              </p>
-            </div>
-
-            <aside class="parks-summary">
-  <div>
-    <strong id="summary-total">
-      {totalParks}
-    </strong>
-
-    <span id="summary-total-label">
-      Nanaimo parks
-    </span>
-  </div>
-
-  <div>
-    <strong id="summary-55">
-      {fiftyFiveCount}
-    </strong>
-
-    <span>55+ communities</span>
-  </div>
-
-  <div>
-    <strong id="summary-family">
-      {familyCount}
-    </strong>
-
-    <span>All other parks</span>
-  </div>
-
-  <div>
-    <strong id="summary-pets">
-      {petFriendlyCount}
-    </strong>
-
-    <span>Permit some pets</span>
-  </div>
-</aside>
-          </div>
-        </div>
-      </header>
+      <PageBanner accent={site?.accent_color} kind="mobile" place="nanaimo" site={site} crumbs={[{ label: "Park Directory" }]} eyebrow="Nanaimo park directory" title="Find the right mobile home park" intro="Compare Nanaimo’s mobile home parks by age rule, pet rule and location, and see which ones have homes for sale.">
+            <aside slot="side" class="parks-glance" aria-label="Nanaimo parks at a glance">
+              <p class="parks-glance-lead"><strong>{totalParks} parks</strong> {homesForSale > 0 && <span>with {homesForSale} homes for sale today</span>}</p>
+              {glance.map((g) => (
+                <button type="button" data-glance={g.filter}>
+                  <span class="parks-glance-text"><b>{g.title}</b><small>{g.note}</small></span>
+                  <span class="parks-glance-n">{g.n} of {totalParks}</span>
+                  <span class="parks-glance-bar" aria-hidden="true"><i style={`width:${Math.round((g.n / Math.max(1, totalParks)) * 100)}%`}></i></span>
+                </button>
+              ))}
+            </aside>
+      </PageBanner>
 
       <main>
       <section class="parks-filter-section">
@@ -275,6 +253,7 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
                 </div>
 
                 <h2>Nanaimo mobile home parks</h2>
+                <p class="parks-approval">Every park has to approve you before you can buy. Ask what they need early, and leave time for it in your offer.</p>
               </div>
 
               <a
@@ -287,8 +266,9 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
 
             <div class="parks-grid" id="parks-grid">
               {
-                parks.map((park) => (
+                parks.map((park, i) => (
                                <article
+  style={`--tone:${TONES[i % TONES.length]}%`}
   id={`park-${park.slug}`}
   class="park-card"
   data-slug={park.slug}
@@ -299,49 +279,9 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
 >
                   
 
-                 <div
-  class="park-map"
-  data-lat={park.lat}
-  data-lng={park.lng}
-  data-name={park.name}
-  aria-label={`Map showing ${park.name}`}
->
-  <span class="park-map-placeholder">
-    Map location coming soon
-  </span>
-</div>
+{park.photo && <figure class="park-photo"><img src={park.photo} alt={park.name} loading="lazy" decoding="async" />{park.photoCredit && <figcaption>{park.photoCredit}</figcaption>}</figure>}
 
-<div class="park-card-top">
-  <span class="park-age-badge">
-    {park.age}
-  </span>
-
-  <span
-    class:list={[
-      "park-pet-badge",
-      {
-        "park-pet-badge--none":
-          park.petType === "none",
-      },
-    ]}
-  >
-  {
-  park.petType === "none"
-    ? "No pets"
-    : park.petType === "approval"
-      ? "Approval required"
-      : park.pets.toLowerCase().includes("cats") &&
-          park.pets.toLowerCase().includes("no dogs")
-        ? "Cats only"
-        : park.pets.toLowerCase().includes("dog") &&
-            !park.pets.toLowerCase().includes("cat")
-          ? "Dogs allowed"
-          : "Pets allowed"
-}
-  </span>
-</div>
-
-                    <h3>{park.name}</h3>
+<h3>{park.name}</h3>
 
                     <p class="park-address">
                       {park.address}
@@ -365,7 +305,7 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
 
                     <div class="park-features">
                       {
-                        park.features.map((feature) => (
+                        park.features.filter((f) => !REPEATS.test(f)).map((feature) => (
                           <span>{feature}</span>
                         ))
                       }
@@ -375,7 +315,7 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
                       class="park-link"
                       href={`/parks/${park.slug}`}
                     >
-                      View park details
+                      {homesIn[park.slug] ? `View park: ${homesIn[park.slug]} ${homesIn[park.slug] === 1 ? "home" : "homes"} for sale` : "View park details"}
                       <span aria-hidden="true">→</span>
                     </a>
                   </article>
@@ -411,12 +351,7 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
               </div>
 
               <div class="parks-help-actions">
-                <a
-                  class="parks-primary-button"
-                  href="/parks?finder=true"
-                >
-                  Find my park
-                </a>
+                <button type="button" class="parks-primary-button" data-park-finder>Find my park</button>
 
                 <a
                   class="parks-secondary-button"
@@ -442,6 +377,7 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
         </section>
       </main>
     </div>
+<ParkFinder parks={parks.map((p) => ({ ...p, prices: pricesIn[p.slug] || [] }))} />
 <script is:inline>
  function initializeOverviewMap() {
   if (!window.L) return;
@@ -732,117 +668,6 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
     map.invalidateSize();
   }, 100);
 }
-  function initializeParkMaps() {
-  if (!window.L) return;
-
-  const mapElements = Array.from(
-    document.querySelectorAll(".park-map")
-  );
-
-  const createParkMap = (element) => {
-    if (
-      element.dataset.mapInitialized === "true"
-    ) {
-      return;
-    }
-
-    const lat = Number(element.dataset.lat);
-    const lng = Number(element.dataset.lng);
-    const name =
-      element.dataset.name ||
-      "Mobile home park";
-
-    if (
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng) ||
-      lat === 0 ||
-      lng === 0
-    ) {
-      element.classList.add(
-        "park-map--missing"
-      );
-      return;
-    }
-
-    const placeholder =
-      element.querySelector(
-        ".park-map-placeholder"
-      );
-
-    const map = window.L.map(element, {
-      zoomControl: false,
-      attributionControl: false,
-      dragging: false,
-      scrollWheelZoom: false,
-      doubleClickZoom: false,
-      boxZoom: false,
-      keyboard: false,
-      touchZoom: false,
-    }).setView([lat, lng], 15);
-
-    window.L.tileLayer(
-"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-      {
-        maxZoom: 19,
-      }
-    ).addTo(map);
-
-    window.L.circleMarker(
-      [lat, lng],
-      {
-        radius: 9,
-        weight: 3,
-        color: "#ffffff",
-        fillColor: "#58736a",
-        fillOpacity: 1,
-      }
-    )
-      .addTo(map)
-      .bindTooltip(name, {
-        direction: "top",
-        offset: [0, -7],
-      });
-
-    element.dataset.mapInitialized = "true";
-
-    window.setTimeout(() => {
-      map.invalidateSize();
-
-      if (placeholder) {
-        placeholder.remove();
-      }
-    }, 150);
-  };
-
-  if (!("IntersectionObserver" in window)) {
-    mapElements.forEach(createParkMap);
-    return;
-  }
-
-  const observer = new IntersectionObserver(
-    (entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-
-        createParkMap(entry.target);
-        observer.unobserve(entry.target);
-      });
-    },
-    {
-      rootMargin: "300px 0px",
-      threshold: 0.01,
-    }
-  );
-
-  mapElements.forEach((element) => {
-    if (
-      element.dataset.mapInitialized !== "true"
-    ) {
-      observer.observe(element);
-    }
-  });
-}
-
   function initializeParkFilters() {
   const buttons = Array.from(
     document.querySelectorAll(
@@ -1123,6 +948,14 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
     }
   );
 
+  document.querySelectorAll("[data-glance]").forEach((row) => {
+    row.addEventListener("click", () => {
+      activeFilter = row.dataset.glance;
+      applyResults();
+      document.querySelector(".parks-directory")?.scrollIntoView({ behavior: "smooth" });
+    });
+  });
+
   cards.forEach((card) => {
     const slug = card.dataset.slug || "";
 
@@ -1192,7 +1025,6 @@ const __parkNavCounts: Record<string, number> = await (async () => { try { const
 function initializeParksPage() {
   initializeOverviewMap();
   initializeParkFilters();
-  initializeParkMaps();
 }
 
 if (document.readyState === "loading") {
@@ -1213,6 +1045,43 @@ document.addEventListener(
 </Layout>
 
 <style>
+/* park-tones-v1: 4 across on wide screens, tinted from the accent colour */
+.parks-page .parks-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.parks-page .park-card {
+  padding: 20px;
+  border-color: color-mix(in srgb, var(--accent, #58736a) 22%, #fff);
+  background: color-mix(in srgb, var(--accent, #58736a) var(--tone, 8%), #fff);
+  box-shadow: none;
+}
+.parks-page .park-card:hover { transform: translateY(-3px); border-color: var(--accent, #58736a); box-shadow: 0 12px 28px rgba(27, 41, 35, .09); }
+.parks-page .park-card :is(.park-details, .park-features span) { background: rgba(255, 255, 255, .62); }
+.parks-page p.parks-approval { max-width: 62ch !important; margin: 12px 0 0 !important; color: #3f4d48 !important; font-size: 1rem; line-height: 1.55; }
+/* parks-match-site-v1: same fonts and page width as the rest of the site */
+.parks-page { --parks-accent: var(--accent, #58736a); font-family: "DM Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+.parks-page .parks-shell { width: min(1400px, calc(100% - 48px)); }
+.parks-page :is(.parks-heading-row, .parks-map-heading, .parks-help-card, .parks-overview-section) h2 { font-family: Fraunces, Georgia, serif; font-weight: 600; letter-spacing: -.015em; }
+.parks-page .park-card h3 { font-family: Fraunces, Georgia, serif; font-weight: 600; letter-spacing: -.01em; }
+.parks-page .parks-filter-section { margin-top: 32px; }
+.parks-page .parks-filter-card { box-shadow: none; }
+.parks-page .parks-result-count strong { font-family: inherit; font-weight: 600; }
+.parks-page .parks-glance { padding: 0; } @media (max-width: 900px) { .parks-page .parks-glance { margin-top: 26px; } }
+.parks-page .parks-glance-lead { margin: 0 0 8px; color: #3f4d48; font-size: 1rem; }
+.parks-page .parks-glance-lead strong { display: block; color: #17201d; font-size: 2rem; line-height: 1.15; letter-spacing: -.03em; }
+.parks-page .parks-glance button { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; width: 100%; padding: 13px 0; border: 0; border-top: 1px solid rgba(23, 32, 29, .12); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.parks-page .parks-glance-text b { display: block; font-size: 1.05rem; }
+.parks-page .parks-glance button:hover .parks-glance-text b { text-decoration: underline; }
+.parks-page .parks-glance-text small { color: #4b5853; font-size: .9rem; }
+.parks-page .parks-glance-n { font-weight: 700; }
+.parks-page .parks-glance-bar { grid-column: 1 / -1; height: 8px; margin-top: 4px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--accent, #58736a) 16%, #fff); }
+.parks-page .parks-glance-bar i { display: block; height: 100%; background: var(--accent, #58736a); }
+.parks-page .parks-help-actions button.parks-primary-button { border: 0; font-family: inherit; cursor: pointer; }
+.parks-page .park-card .park-link { background: rgba(255, 255, 255, .8); }
+.parks-page .park-card .park-link:hover { background: var(--accent, #58736a); border-color: var(--accent, #58736a); color: #fff; }
+.parks-page .park-card :is(.park-address, .park-description, .park-features span, .park-details span) { color: #3f4d48; }
+@media (max-width: 1240px) { .parks-page .parks-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 960px) { .parks-page .parks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .parks-page .parks-grid { grid-template-columns: minmax(0, 1fr); } }
+
   :root {
     --parks-accent: #58736a;
     --parks-ink: #17201d;
@@ -1499,6 +1368,10 @@ document.addEventListener(
     box-shadow: 0 18px 38px rgba(27, 41, 35, 0.09);
   }
 
+  .park-photo { position: relative; height: 170px; margin: 0 0 18px; overflow: hidden; border-radius: 6px; }
+  .park-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .park-photo figcaption { position: absolute; right: 0; bottom: 0; padding: 3px 8px; background: rgba(12, 18, 28, .62); color: #fff; font-size: .68rem; }
+
   .park-card[hidden] {
     display: none !important;
   }
@@ -1507,7 +1380,7 @@ document.addEventListener(
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 16px 0 14px;
+  margin: 0 0 14px;
 }
 
   .park-age-badge,
@@ -1831,73 +1704,12 @@ document.addEventListener(
       0 20px 45px rgba(27, 41, 35, 0.12);
   }
 
-.park-map {
-  position: relative;
-  z-index: 0;
-  height: 170px;
-  margin: -24px -24px 20px;
-  overflow: hidden;
-  border-radius: 19px 19px 0 0;
-  background:
-    linear-gradient(
-      135deg,
-      #edf2ef,
-      #d9e5df
-    );
-}
 
-.park-map .leaflet-pane,
-.park-map .leaflet-control {
-  z-index: auto;
-}
 
-.park-map .leaflet-tile-pane {
-  filter:
-    saturate(0.78)
-    contrast(0.94)
-    brightness(1.04);
-}
 
-.park-map .leaflet-control-container {
-  display: none;
-}
 
-.park-map-placeholder {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  color: #62716b;
-  font-size: 0.72rem;
-  font-weight: 750;
-  text-align: center;
-}
 
-.park-map--missing::before {
-  position: absolute;
-  inset: 18px;
-  content: "";
-  border: 1px dashed rgba(88, 115, 106, 0.25);
-  border-radius: 13px;
-}
 
-.park-map .leaflet-tooltip {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 8px;
-  color: var(--parks-ink);
-  background: #fff;
-  box-shadow: 0 8px 22px rgba(23, 32, 29, 0.16);
-  font-family:
-    Inter,
-    ui-sans-serif,
-    system-ui,
-    sans-serif;
-  font-size: 0.68rem;
-  font-weight: 750;
-}
 
 .parks-overview-map .leaflet-interactive {
   cursor: pointer;
@@ -2100,12 +1912,6 @@ document.addEventListener(
   padding: 21px;
 }
 
-.park-map {
-  margin:
-    -21px
-    -21px
-    18px;
-}
 
     .parks-help-card {
       padding: 28px;

@@ -39,7 +39,7 @@ if (typeSelect instanceof HTMLSelectElement && typeSelect.options.length < 3) {
     ["townhouse", "Townhomes"],
     ["mobile", "Mobile homes"],
     ["land", "Lots and land"],
-  ];
+  ].filter(([v]) => v === "all" || !window.__focusTypes || window.__focusTypes.includes(v));
 
   typeSelect.replaceChildren(
     ...typeChoices.map(([value, label]) => {

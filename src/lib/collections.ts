@@ -1,24 +1,27 @@
 // collections-lib-v1: shared helpers for collection cards (intent pages shown as photo cards with live counts).
 // Used by the homepage CollectionsPreview. Same matching rules as the intent pages and /collections.
+import { notReallyMobile } from "./listingKind";
 import { createClient } from "@supabase/supabase-js";
 import { areaTwins } from "./areaTwins";
 import { focusKey } from "./siteFocus";
 import { polygonRings, insidePolygon } from "./intentCounts";
+import { keep55, refreshParks } from "./parkRule";
 
 const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
 const memo = new Map<string, { exp: number; rows: any[] }>();
 
-const BASE = "normalized_type, property_type, normalized_area, area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, has_suite, primary_on_main, year_built, image_url, mls_number";
+const BASE = "normalized_type, property_type, normalized_area, area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, has_suite, primary_on_main, year_built, image_url, mls_number, address";
 const EXTRA = "single_level, has_shop, has_detached_suite, has_garden_suite, has_updated_kitchen, has_heat_pump, has_ac, has_fireplace, parking_spaces, kitchen_count, home_style, three_plus_beds_same_floor, four_plus_beds_same_floor";
 
 /** Active listings for a city, remembered for 10 minutes per server instance. */
 export async function collectionInventory(city: string): Promise<any[]> {
   const c = String(city || "").trim().toLowerCase();
   if (!c) return [];
+  if (c === "nanaimo") await refreshParks(); // park-rule-v1: 55+ cards need the parks list
   const mk = focusKey() + c; // site-focus-v1
   const hit = memo.get(mk);
   if (hit && hit.exp > Date.now()) return hit.rows;
-  const keys = Array.from(new Set([c, c.replace(/-/g, " ")]));
+  const keys = Array.from(new Set([c, c.replace(/-/g, " "), ...(c === "nanaimo" ? ["lantzville"] : [])])); // lantzville-in-nanaimo: same as the pages
   const run = (cols: string) => sb.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").range(0, 9999);
   try {
     let r: any = await run(BASE + ", " + EXTRA);
@@ -72,7 +75,7 @@ const norm = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z
 const num = (v: unknown) => Number(v || 0) || 0;
 const typeIs = (l: any, want: string) => {
   const a = norm(l.normalized_type || l.property_type);
-  if (want === "mobile") return /^(mobile|mobiles|mobile-homes?|manufactured(-homes?)?)$/.test(a);
+  if (want === "mobile") return /^(mobile|mobiles|mobile-homes?|manufactured(-homes?)?)$/.test(a) && !notReallyMobile(l.mls_number, l.address); // same rule as the pages
   if (want === "house") return ["house", "homes", "houses"].includes(a);
   if (want === "townhouse") return ["townhouse", "townhouses", "townhome", "townhomes"].includes(a);
   if (want === "land") return ["land", "lot", "lots"].includes(a);
@@ -95,6 +98,7 @@ export function collectionMatches(p: any, inventory: any[]): any[] {
   let m = [...(inventory || [])];
   const types = String(p.property_type || "").split(",").map(norm).filter(Boolean);
   if (types.length) m = m.filter((l) => types.some((t) => typeIs(l, t)));
+  m = keep55(p, m); // park-rule-v1
   if (p.area) m = m.filter((l) => norm(l.normalized_area || l.area) === norm(p.area));
   const rings = polygonRings(p.polygon_geojson);
   if (rings.length) m = m.filter((l) => insidePolygon(l, rings));
@@ -115,7 +119,7 @@ export function collectionMatches(p: any, inventory: any[]): any[] {
   const lot = (l: any) => num(l.lot_size_sqft) || num(l.lot_size_acres) * 43560;
   if (num(p.price_min)) m = m.filter((l) => num(l.price) >= num(p.price_min));
   if (num(p.price_max)) m = m.filter((l) => num(l.price) <= num(p.price_max));
-  if (num(p.beds_min)) m = m.filter((l) => num(l.beds) >= num(p.beds_min));
+  if (num(p.beds_min)) m = m.filter((l) => (num(p.beds_min) >= 4 ? num(l.beds) >= num(p.beds_min) : num(l.beds) === num(p.beds_min))); // same as the page: 1 to 3 is exact
   if (num(p.baths_min)) m = m.filter((l) => num(l.baths) >= num(p.baths_min));
   if (num(p.min_sqft)) m = m.filter((l) => num(l.sqft) >= num(p.min_sqft));
   if (num(p.min_lot_sqft)) m = m.filter((l) => lot(l) >= num(p.min_lot_sqft));
@@ -132,6 +136,9 @@ export function collectionTitle(p: any, cityLabel: string): string {
   const out = t || raw;
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
+
+/** A modern-house stock photo that is some pages' hero. Wrong on a mobile home card, so a real listing is shown instead. */
+export const wrongForMobile = (p: any, url: string) => String(p?.property_type || "").toLowerCase() === "mobile" && url.includes("/fce06a30-9101-40ee-012b-7a8c90fefb00/");
 
 export const collectionPhotoUrl = (u: unknown) => { const v = String(u || "").trim(); if (!v) return ""; if (/^https?:\/\//.test(v)) return v; return "https://cdn.repliers.io/" + v.replace(/^\/+/, ""); };
 

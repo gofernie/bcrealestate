@@ -1,5 +1,8 @@
 ---
-import { collectionCount } from "../../lib/collections";
+import { currentFocus } from "../../lib/siteFocus";
+import { notReallyMobile } from "../../lib/listingKind";
+import { collectionCount, wrongForMobile } from "../../lib/collections";
+import { keep55, refreshParks } from "../../lib/parkRule";
 import { createClient } from "@supabase/supabase-js";
 import Layout from "../../layouts/Layout.astro";
 import SiteNav from "../../components/SiteNav.astro";
@@ -18,7 +21,8 @@ const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.e
 
 const city = String(Astro.params.city || "nanaimo").toLowerCase().trim();
 const host = Astro.url.hostname.replace(/\.localhost$/, ".bc.realestate").toLowerCase().replace(/^www\./, "");
-const siteRow: any = await getSite(host === "localhost" || host === "127.0.0.1" ? "bc.realestate" : host, city);
+const siteRow: any = await getSite((import.meta.env.DEV && Astro.url.searchParams.get("siteDomain")) || (host === "localhost" || host === "127.0.0.1" ? "bc.realestate" : host), city);
+if (city === "nanaimo") await refreshParks(); // park-rule-v1
 const titleCase = (v: unknown) => String(v || "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim();
 const cityLabel = titleCase(city);
 const site: any = siteRow ? { ...siteRow } : { city, site_name: `${cityLabel} Homes`, accent_color: "#2f6f73" };
@@ -31,7 +35,7 @@ const [{ data: rows }, navIntentPages] = await Promise.all([
 
 // Live listings for this city. The extra feature columns let ranchers, shops, suites etc. count properly;
 // if any of them is missing, fall back to the basic set so the page still works.
-const BASE = "normalized_type, property_type, normalized_area, area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, has_suite, primary_on_main, year_built, image_url, mls_number";
+const BASE = "normalized_type, property_type, normalized_area, area, price, waterfront, waterfront_type, view_type, beds, baths, sqft, lot_size_sqft, lot_size_acres, lat, lng, has_suite, primary_on_main, year_built, image_url, mls_number, address";
 const EXTRA = "single_level, has_shop, has_detached_suite, has_garden_suite, has_updated_kitchen, has_heat_pump, has_ac, has_fireplace, parking_spaces, kitchen_count, home_style, three_plus_beds_same_floor, four_plus_beds_same_floor";
 let inventory: any[] = [];
 if (city === "greater-victoria") {
@@ -41,6 +45,7 @@ if (city === "greater-victoria") {
   const keys = Array.from(new Set(
     ["saanich-east", "saanich-west"].includes(city) ? [city, city.replace(/-/g, " "), "saanich"]
       : city === "comox" ? ["comox", "courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"]
+      : city === "nanaimo" ? ["nanaimo", "lantzville"] // same as the pages
       : [city, city.replace(/-/g, " ")]
   ));
   const fetchInv = (cols: string) => supabase.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").range(0, 9999);
@@ -53,7 +58,7 @@ const norm = (v: unknown) => String(v || "").trim().toLowerCase().replace(/[^a-z
 const num = (v: unknown) => Number(v || 0) || 0;
 const typeIs = (l: any, want: string) => {
   const a = norm(l.normalized_type || l.property_type);
-  if (want === "mobile") return /^(mobile|mobiles|mobile-homes?|manufactured(-homes?)?)$/.test(a);
+  if (want === "mobile") return /^(mobile|mobiles|mobile-homes?|manufactured(-homes?)?)$/.test(a) && !notReallyMobile(l.mls_number, l.address); // same rule as the pages
   if (want === "house") return ["house", "homes", "houses"].includes(a);
   if (want === "townhouse") return ["townhouse", "townhouses", "townhome", "townhomes"].includes(a);
   if (want === "land") return ["land", "lot", "lots"].includes(a);
@@ -66,6 +71,7 @@ function matches(p: any): any[] {
   let m = [...inventory];
   const types = String(p.property_type || "").split(",").map(norm).filter(Boolean);
   if (types.length) m = m.filter((l) => types.some((t) => typeIs(l, t)));
+  m = keep55(p, m); // park-rule-v1
   if (p.area) m = m.filter((l) => norm(l.normalized_area || l.area) === norm(p.area));
   const rings = polygonRings(p.polygon_geojson);
   if (rings.length) m = m.filter((l) => insidePolygon(l, rings));
@@ -86,7 +92,7 @@ function matches(p: any): any[] {
   const lot = (l: any) => num(l.lot_size_sqft) || num(l.lot_size_acres) * 43560;
   if (num(p.price_min)) m = m.filter((l) => num(l.price) >= num(p.price_min));
   if (num(p.price_max)) m = m.filter((l) => num(l.price) <= num(p.price_max));
-  if (num(p.beds_min)) m = m.filter((l) => num(l.beds) >= num(p.beds_min));
+  if (num(p.beds_min)) m = m.filter((l) => (num(p.beds_min) >= 4 ? num(l.beds) >= num(p.beds_min) : num(l.beds) === num(p.beds_min))); // same as the page: 1 to 3 is exact
   if (num(p.baths_min)) m = m.filter((l) => num(l.baths) >= num(p.baths_min));
   if (num(p.min_sqft)) m = m.filter((l) => num(l.sqft) >= num(p.min_sqft));
   if (num(p.min_lot_sqft)) m = m.filter((l) => lot(l) >= num(p.min_lot_sqft));
@@ -95,7 +101,18 @@ function matches(p: any): any[] {
 }
 
 // Groups, in page order. A collection lands in the first group whose rule fits.
-const GROUPS: { id: string; title: string; blurb: string; test: (p: any, sig: string) => boolean }[] = [
+type Group = { id: string; title: string; blurb: string; test: (p: any, sig: string) => boolean };
+// mobile-market-v1: a site that covers only mobile homes gets its own groups
+const mobileOnly = (() => { const f = currentFocus(); return !!f && f.types.length === 1 && f.types[0] === "mobile"; })();
+const MOBILE_GROUPS: Group[] = [
+  { id: "price", title: "By price", blurb: "Start with what you want to spend.", test: (p) => num(p.price_min) > 0 || num(p.price_max) > 0 },
+  { id: "family", title: "By size", blurb: "Pick the number of bedrooms.", test: (p, s) => num(p.beds_min) > 0 || num(p.min_sqft) > 0 || /bedroom/i.test(s) },
+  { id: "newer", title: "By age", blurb: "Newer homes often need less work and can be easier to finance.", test: (p, s) => num(p.min_year) > 0 || /newer|modern/i.test(s) },
+  { id: "styles", title: "55+ and downsizing", blurb: "Homes in parks with a 55+ rule.", test: (p, s) => /55|downsiz|senior|adult/i.test(s) },
+  { id: "near", title: "By area", blurb: "Mobile homes in one part of town.", test: (p) => !!p.area || polygonRings(p.polygon_geojson).length > 0 },
+  { id: "types", title: "All mobile homes", blurb: "Everything for sale today.", test: () => true },
+];
+const GROUPS: Group[] = mobileOnly ? MOBILE_GROUPS : [
   { id: "styles", title: "Home styles", blurb: "Ranchers, main-floor living and homes with a particular look.", test: (p, s) => p.requires_single_level === true || p.primary_on_main === true || (Array.isArray(p.home_styles) && p.home_styles.length > 0) || /rancher|level|character|craftsman|style/i.test(s) },
   { id: "water", title: "Water & views", blurb: "Oceanfront, lakefront and homes that look out over the water.", test: (p, s) => p.requires_waterfront === true || !!p.waterfront_type || !!p.view_type || /ocean|lake|water|view|beach/i.test(s) },
   { id: "suites", title: "Suites & income", blurb: "Homes with a suite, garden suite or room for family to live together.", test: (p, s) => p.requires_suite === true || p.requires_detached_suite === true || p.requires_inhome_suite === true || p.requires_garden_suite === true || num(p.min_kitchens) > 1 || /suite|income|multi/i.test(s) },
@@ -122,6 +139,7 @@ const median = (a: number[]) => { const s = a.filter(Boolean).sort((x, y) => x -
 const usedPhotos = new Set<string>();
 const collections = (rows || [])
   .filter((p: any) => p.slug && p.is_published !== false && String(p.city || "").toLowerCase() === city)
+  .filter((p: any) => !mobileOnly || /mobile/i.test(String(p.property_type || "")) || /mobile/i.test(p.slug))
   .map((p: any) => {
     const m = matches(p);
     const sig = `${p.slug || ""} ${p.hero_heading || ""} ${p.seo_heading || ""} ${p.card_title || ""} ${p.nav_label || ""}`;
@@ -136,7 +154,7 @@ const collections = (rows || [])
       blurb: String(p.card_blurb || p.meta_description || p.intro_copy || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(),
       sort: num(p.sort_order) || 999,
       group: GROUPS.find((g) => g.test(p, sig))!.id,
-      photo: fixUrl(p.card_image_url || p.hero_image_url),
+      photo: ((u: string) => (wrongForMobile(p, u) ? "" : u))(fixUrl(p.card_image_url || p.hero_image_url)),
     };
   })
   .sort((a: any, b: any) => a.sort - b.sort || b.count - a.count || a.title.localeCompare(b.title));
@@ -154,7 +172,7 @@ const empty = collections.filter((c: any) => c.count === 0);
 const featured = [...live].filter((c: any) => c.group !== "types").sort((a: any, b: any) => a.sort - b.sort || b.count - a.count).slice(0, 3);
 const featuredSet = new Set(featured);
 const groups = GROUPS.map((g) => ({ ...g, items: live.filter((c: any) => c.group === g.id && !featuredSet.has(c)) })).filter((g) => g.items.length);
-const totalActive = inventory.length;
+const totalActive = mobileOnly ? inventory.filter((l: any) => typeIs(l, "mobile")).length : inventory.length;
 const short = (t: string, n = 120) => (t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : t);
 
 const itemList = {
@@ -166,8 +184,8 @@ const itemList = {
 Astro.response.headers.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
 ---
 <Layout
-  canonical={isAgentSite(site) ? portalUrl(`/${city}/collections`) : undefined}
-  title={`${cityLabel} Home Collections: Ranchers, Oceanfront, Suites & More`}
+  canonical={mobileOnly ? `https://${site?.domain}/${city}/collections` : isAgentSite(site) ? portalUrl(`/${city}/collections`) : undefined}
+  title={mobileOnly ? `${cityLabel} Mobile Homes by Price, Size and Area` : `${cityLabel} Home Collections: Ranchers, Oceanfront, Suites & More`}
   description={`Browse ${cityLabel} homes for sale by collection: ${live.slice(0, 4).map((c: any) => c.title.toLowerCase()).join(", ")} and more. Updated as listings change.`}
   accentColor={accent}
   city={city}
@@ -176,15 +194,15 @@ Astro.response.headers.set("Cache-Control", "public, max-age=60, stale-while-rev
   <SiteNav city={city} site={site} areas={[]} types={["house", "condo", "townhouse", "mobile", "land"]} intentPages={navIntentPages} showAreaNav={false} areaListingCounts={{}} />
 
   <PageBanner
-    kind="house"
+    kind={mobileOnly ? "mobile" : "house"}
     peekKey="page:collections"
     accent={site?.accent_color}
     place={city}
     site={site}
     crumbs={[{ label: "Collections" }]}
     eyebrow={`${cityLabel} collections`}
-    title="Find your kind of home"
-    intro={`Hand-picked searches, from ranchers to oceanfront. Each one updates as homes are listed and sold.`}
+    title={mobileOnly ? "Find your mobile home" : "Find your kind of home"}
+    intro={mobileOnly ? "Mobile homes grouped by price, size, age and area. Each one updates as homes are listed and sold." : `Hand-picked searches, from ranchers to oceanfront. Each one updates as homes are listed and sold.`}
     seed={cityLabel.length + 3}
     stats={[
       { value: live.length, label: "Collections", note: "With homes for sale" },

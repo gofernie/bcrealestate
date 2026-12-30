@@ -1,0 +1,177 @@
+---
+// mobile-market-v1: Market Intel for a site that covers only mobile homes. Shown at /{city}/market-intelligence there
+// (market-intelligence.astro rewrites here). Sales are totals and medians only, never a single sale, and a median needs MIN sales behind it.
+import { createClient } from "@supabase/supabase-js";
+import Layout from "../../layouts/Layout.astro";
+import SiteNav from "../../components/SiteNav.astro";
+import PageBanner from "../../components/PageBanner.astro";
+import { getSite } from "../../lib/getSite";
+import { getNavIntentPages } from "../../lib/getNavIntentPages";
+import { currentFocus } from "../../lib/siteFocus";
+import { notReallyMobile } from "../../lib/listingKind";
+import { refreshParks, parkForListing } from "../../lib/parks";
+import { mobileHomeParks } from "../../data/mobileHomeParks";
+import { cityGroup } from "../../lib/cma";
+export const prerender = false;
+
+const f = currentFocus();
+if (!f || f.types.length !== 1 || f.types[0] !== "mobile") return Astro.rewrite("/404");
+const city = String(Astro.params.city || "").toLowerCase().trim();
+const cityLabel = city.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const host = Astro.url.hostname.replace(/\.localhost$/, ".bc.realestate").replace(/^www\./, "").toLowerCase();
+const site = await getSite((import.meta.env.DEV && Astro.url.searchParams.get("siteDomain")) || host, city);
+const sb = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+const TYPES = ["mobile", "mobiles", "mobile-home", "mobile-homes", "manufactured"], MIN = 5;
+
+const YEAR = 365 * 864e5, now = Date.now(), iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+const cities = cityGroup(city);
+const soldPages = async () => {
+  const rows: any[] = [];
+  for (let a = 0; a < 5000; a += 1000) {
+    const { data, error } = await sb.from("sold_listings").select("mls_number, address, normalized_area, year_built, list_price, sold_price, sold_date, dom")
+      .in("normalized_type", TYPES).gte("sold_date", iso(now - 3 * YEAR)).gte("sold_price", 20000)
+      .or(cities.flatMap((c: string) => [`city.ilike."${c}"`, `market_city.ilike."${c}"`]).join(",")).order("mls_number").range(a, a + 999);
+    if (error) { console.error("mobile market sales", error.message); break; }
+    rows.push(...(data || [])); if ((data || []).length < 1000) break;
+  }
+  return rows.filter((r) => !notReallyMobile(r.mls_number, r.address));
+};
+const [{ data: act }, soldAll, navIntentPages] = await Promise.all([
+  sb.from("listing_rows").select("mls_number, address, price, normalized_area, year_built, listed_at").in("normalized_city", cities.flatMap((c: string) => [c.toLowerCase(), c.toLowerCase().replace(/\s+/g, "-")])).in("normalized_type", TYPES).eq("status", "A").limit(1000),
+  soldPages(), getNavIntentPages(sb, site?.id), city === "nanaimo" ? refreshParks() : null,
+]);
+const active = (act || []).filter((r: any) => Number(r.price) > 20000 && !notReallyMobile(r.mls_number, r.address));
+
+const med = (xs: number[]) => { const a = xs.map(Number).filter((n) => n > 0).sort((x, y) => x - y), m = a.length >> 1; return !a.length ? 0 : a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+const k = (n: number) => n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : `$${Math.round(n / 1000)}K`;
+const day = (r: any) => Date.parse(String(r.sold_date).slice(0, 10));
+const year1 = soldAll.filter((r) => day(r) >= now - YEAR), year2 = soldAll.filter((r) => day(r) < now - YEAR && day(r) >= now - 2 * YEAR);
+const m1 = year1.length >= MIN ? med(year1.map((r) => r.sold_price)) : 0, m2 = year2.length >= MIN ? med(year2.map((r) => r.sold_price)) : 0;
+const ask = med(active.map((r: any) => r.price));
+const doms = year1.map((r) => Number(r.dom)).filter((n) => n > 0);
+const dom = doms.length >= MIN ? Math.round(med(doms)) : 0;
+const ratios = year1.filter((r) => Number(r.list_price) > 20000).map((r) => Number(r.sold_price) / Number(r.list_price)).filter((x) => x > .5 && x < 1.5);
+const under = ratios.length >= MIN ? Math.round((1 - med(ratios)) * 1000) / 10 : null;
+const fresh = active.filter((r: any) => Date.parse(r.listed_at) >= now - 30 * 864e5).length;
+const change = m1 && m2 ? Math.round((m1 / m2 - 1) * 100) : null;
+
+const stats = [
+  { value: String(active.length), label: "For sale now" },
+  ...(ask ? [{ value: k(ask), label: "Typical asking price" }] : []),
+  ...(m1 ? [{ value: k(m1), label: "Typical sold price" }] : []),
+  ...(dom ? [{ value: `${dom} days`, label: "Typical time to sell" }] : []),
+];
+
+// asking prices, in steps a mobile home buyer thinks in
+const EDGES = [0, 150e3, 200e3, 250e3, 300e3, 400e3, Infinity];
+const bands = EDGES.slice(0, -1).map((lo, i) => {
+  const hi = EDGES[i + 1], homes = active.filter((r: any) => r.price >= lo && r.price < hi);
+  const built = homes.map((r: any) => Number(r.year_built)).filter((y: number) => y > 1940);
+  return { label: !lo ? `Under ${k(hi)}` : hi === Infinity ? `${k(lo)} and up` : `${k(lo)} to ${k(hi)}`, n: homes.length, built: built.length >= 3 ? Math.round(med(built)) : 0 };
+});
+const bandMax = Math.max(1, ...bands.map((b) => b.n));
+
+// sales by half-year: enough sales in each to mean something
+const firstSale = Math.min(...soldAll.map(day)); // our sales records start partway through a year
+const halves = [5, 4, 3, 2, 1, 0].map((i) => {
+  const d = new Date(now), idx = d.getUTCFullYear() * 2 + (d.getUTCMonth() >= 6 ? 1 : 0) - i, y = idx >> 1, h = idx & 1;
+  const from = Date.UTC(y, h * 6, 1), to = Date.UTC(y, h * 6 + 6, 1), rows = soldAll.filter((r) => day(r) >= from && day(r) < to);
+  return { label: `${h ? "Jul to Dec" : "Jan to Jun"} ${y}${to > now + 14 * 864e5 ? " so far" : ""}`, n: rows.length, price: rows.length >= MIN ? med(rows.map((r) => r.sold_price)) : 0, whole: from >= now - 3 * YEAR && firstSale <= from + 21 * 864e5 };
+}).filter((x) => x.whole && x.n);
+const halfMax = Math.max(1, ...halves.map((x) => x.price));
+
+const slug = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const title = (s: string) => s.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const { data: pages } = await sb.from("area_boundaries").select("area_slug").eq("city", city);
+const hasPage = new Set((pages || []).map((r: any) => slug(r.area_slug)));
+const areas = [...new Set([...active, ...year1].map((r: any) => slug(r.normalized_area)).filter(Boolean))].map((s) => {
+  const a = active.filter((r: any) => slug(r.normalized_area) === s), d = year1.filter((r) => slug(r.normalized_area) === s);
+  return { s, n: a.length, ask: a.length ? med(a.map((r: any) => r.price)) : 0, sold: d.length, price: d.length >= MIN ? med(d.map((r) => r.sold_price)) : 0 };
+}).filter((x) => hasPage.has(x.s)).sort((a, b) => b.n + b.sold - a.n - a.sold).slice(0, 12);
+
+const parks = city !== "nanaimo" ? [] : mobileHomeParks.map((p) => {
+  const a = active.filter((r: any) => parkForListing(r)?.slug === p.slug), d = year1.filter((r) => parkForListing(r)?.slug === p.slug);
+  return { p, n: a.length, low: a.length ? Math.min(...a.map((r: any) => Number(r.price))) : 0, sold: d.length, price: d.length >= MIN ? med(d.map((r) => r.sold_price)) : 0 };
+}).filter((x) => x.n || x.sold).sort((a, b) => b.n + b.sold - a.n - a.sold);
+
+const eras = [["Before 1980", 1900, 1979], ["1980 to 1999", 1980, 1999], ["2000 and newer", 2000, 2100]].map(([label, lo, hi]: any) => {
+  const d = soldAll.filter((r) => day(r) >= now - 2 * YEAR && Number(r.year_built) >= lo && Number(r.year_built) <= hi);
+  return { label, n: d.length, price: d.length >= MIN ? med(d.map((r) => r.sold_price)) : 0 };
+}).filter((e) => e.price);
+
+const small = "Which homes happen to sell moves this number too, so read it loosely.";
+const intro = [
+  `${active.length} mobile homes are for sale in ${cityLabel} today${fresh ? `, ${fresh} of them listed in the past 30 days` : ""}.`,
+  year1.length ? `${year1.length} sold in the past year.` : "",
+].filter(Boolean).join(" ");
+const updated = new Date().toLocaleDateString("en-CA", { timeZone: "America/Vancouver", month: "long", day: "numeric", year: "numeric" });
+const canonical = `https://${site?.domain || host}/${city}/market-intelligence`;
+Astro.response.headers.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+---
+<Layout title={`${cityLabel} Mobile Home Prices and Sales | Market Intel`} description={`${intro} See prices by budget, area and park.`} canonical={canonical} accentColor={site?.accent_color || "#58736a"} city={city} site={site}>
+  <SiteNav city={city} site={site} showAreaNav={false} intentPages={navIntentPages} />
+  <main class="mm">
+    <PageBanner accent={site?.accent_color} kind="market" place={city} site={site} crumbs={[{ label: "Market Intel" }]} eyebrow={`${cityLabel} mobile home market`} title={`What mobile homes sell for in ${cityLabel}`} intro={intro} stats={stats} seed={cityLabel.length} />
+    <div class="mm-wrap">
+      {(change !== null || under !== null) && (
+        <section class="mm-read">
+          <h2>Right now</h2>
+          {change !== null && Math.abs(change) < 3 && <p>Prices are <b>about the same</b> as the year before. The typical home sold for {k(m1)}, against {k(m2)}. {small}</p>}
+          {change !== null && Math.abs(change) >= 3 && <p>The typical home sold for <b>{k(m1)}</b> in the past year, {change > 0 ? "up" : "down"} {Math.abs(change)}% from {k(m2)} the year before. {small}</p>}
+          {under !== null && under >= 1 && <p>Most homes sell a little under asking: typically <b>{under}% less</b> than the last list price.</p>}
+          {under !== null && under <= -1 && <p>Homes typically sell for <b>{Math.abs(under)}% more</b> than asking.</p>}
+          {under !== null && Math.abs(under) < 1 && <p>Homes typically sell for <b>close to asking</b>.</p>}
+        </section>
+      )}
+      <section>
+        <h2>What's for sale at each price</h2>
+        <div class="mm-bars">{bands.map((b) => <div><span class="mm-l">{b.label}</span><span class="mm-t"><i style={`width:${(b.n / bandMax) * 100}%`}></i></span><b>{b.n} {b.n === 1 ? "home" : "homes"}</b><small>{b.built ? `Typically built around ${b.built}` : ""}</small></div>)}</div>
+      </section>
+      {halves.filter((x) => x.price).length > 1 && (
+        <section>
+          <h2>Typical sold price over time</h2>
+          <div class="mm-bars">{halves.map((x) => <div><span class="mm-l">{x.label}</span><span class="mm-t"><i style={`width:${(x.price / halfMax) * 100}%`}></i></span><b>{x.price ? k(x.price) : "Too few"}</b><small>{x.n} sold</small></div>)}</div>
+        </section>
+      )}
+      {eras.length > 1 && (
+        <section>
+          <h2>What the age of the home does to price</h2>
+          <div class="mm-eras">{eras.map((e) => <div><span>{e.label}</span><strong>{k(e.price)}</strong><small>typical price, {e.n} sold in two years</small></div>)}</div>
+        </section>
+      )}
+      {parks.length > 0 && (
+        <section>
+          <h2>By park</h2>
+          <div class="mm-scroll"><table><thead><tr><th>Park</th><th>Age rule</th><th>For sale</th><th>From</th><th>Sold, past year</th><th>Typical sold price</th></tr></thead><tbody>
+            {parks.map((x) => <tr><th scope="row"><a href={`/parks/${x.p.slug}`}>{x.p.name.replace(/ Manufactured Home Park$/, "")}</a></th><td>{/not confirmed/i.test(x.p.age) ? "Not confirmed" : x.p.age}</td><td>{x.n || "None"}</td><td>{x.low ? k(x.low) : ""}</td><td>{x.sold || "None"}</td><td>{x.price ? k(x.price) : x.sold ? "Too few to say" : ""}</td></tr>)}
+          </tbody></table></div>
+          <p class="mm-more"><a href="/mobile-home-parks-in-nanaimo">Compare all {mobileHomeParks.length} parks</a></p>
+        </section>
+      )}
+      {areas.length > 0 && (
+        <section>
+          <h2>By area</h2>
+          <div class="mm-scroll"><table><thead><tr><th>Area</th><th>For sale</th><th>Typical asking</th><th>Sold, past year</th><th>Typical sold price</th></tr></thead><tbody>
+            {areas.map((x) => <tr><th scope="row">{hasPage.has(x.s) ? <a href={`/${city}/${x.s}`}>{title(x.s)}</a> : title(x.s)}</th><td>{x.n || "None"}</td><td>{x.ask ? k(x.ask) : ""}</td><td>{x.sold || "None"}</td><td>{x.price ? k(x.price) : x.sold ? "Too few to say" : ""}</td></tr>)}
+          </tbody></table></div>
+        </section>
+      )}
+      <p class="mm-note">Updated {updated}, from MLS® listings and sales. "Typical" is the median: half are higher, half are lower. We leave out prices with fewer than {MIN} sales behind them. Figures cover homes in parks and homes on their own land. Pad rent isn't included in any price here.</p>
+    </div>
+  </main>
+</Layout>
+<style is:global>
+  main.mm { background: #fff; color: #17201d; font-family: "DM Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; }
+  .mm-wrap { box-sizing: border-box; width: min(1400px, calc(100% - 48px)); margin: 0 auto; padding: 44px 0 20px; }
+  .mm-wrap section { margin: 0 0 52px; }
+  main.mm .mm-wrap h2 { margin: 0 0 16px; font: 600 clamp(1.5rem, 2.6vw, 2.1rem)/1.1 Fraunces, Georgia, serif; letter-spacing: -.015em; color: #17201d; }
+  .mm-read p { max-width: 64ch; margin: 0 0 10px; font-size: 1.15rem; line-height: 1.55; }
+  .mm-bars > div { display: grid; grid-template-columns: 160px 1fr 92px 210px; align-items: center; gap: 16px; padding: 9px 0; }
+  .mm-l { font-weight: 600; } .mm-bars small, .mm-eras small { color: #4b5853; font-size: .92rem; }
+  .mm-t { height: 22px; border-radius: 3px; background: color-mix(in srgb, var(--accent, #58736a) 9%, #fff); } .mm-t i { display: block; height: 100%; border-radius: 3px; background: var(--accent, #58736a); }
+  .mm-eras { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid #d9dfdc; border-radius: 8px; } .mm-eras > div { padding: 18px 20px; } .mm-eras > div + div { border-left: 1px solid #d9dfdc; }
+  .mm-eras span { display: block; font-weight: 600; } .mm-eras strong { display: block; margin: 4px 0; font-size: 1.9rem; letter-spacing: -.03em; line-height: 1.1; }
+  .mm-scroll { overflow-x: auto; } .mm table { width: 100%; border-collapse: collapse; font-size: 1rem; } .mm :is(th, td) { padding: 11px 14px 11px 0; border-bottom: 1px solid #dde3e0; text-align: left; white-space: nowrap; } .mm thead th { color: #4b5853; font-size: .9rem; font-weight: 600; }
+  .mm tbody th { font-weight: 600; } .mm-wrap a { color: var(--accent, #58736a); font-weight: 600; } .mm-note { max-width: 78ch; color: #4b5853; font-size: .95rem; line-height: 1.6; }
+  @media (max-width: 760px) { .mm-wrap { width: calc(100% - 32px); padding-top: 30px; } .mm-bars > div { grid-template-columns: 1fr auto; gap: 4px 12px; } .mm-t { grid-column: 1 / -1; grid-row: 2; height: 14px; } .mm-bars small { grid-column: 1 / -1; } .mm-eras { grid-template-columns: 1fr; } .mm-eras > div + div { border-left: 0; border-top: 1px solid #d9dfdc; } }
+</style>

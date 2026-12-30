@@ -3,7 +3,8 @@
    variant "full" (homepage): the pages pinned with "Home #" in Admin > Sites > Pages, in that order (else the biggest), up to 8, rows of 4.
    variant "compact" (above the footer on other pages): one row of 4 from all live collections, mixed differently on each page,
    never the page you are on. */
-import { collectionAreaTwins, collectionStripFor, collectionPages, collectionAreas, collectionInventory, collectionMatches, collectionCount, collectionMoney, collectionTitle, collectionPhotoUrl, collectionSized, collectionSrcset } from "../lib/collections";
+import { is55Page } from "../lib/parkRule";
+import { collectionAreaTwins, collectionStripFor, collectionPages, collectionAreas, collectionInventory, collectionMatches, collectionCount, collectionMoney, collectionTitle, collectionPhotoUrl, collectionSized, collectionSrcset, wrongForMobile } from "../lib/collections";
 
 interface Props { city: string; siteId?: string | null; max?: number; variant?: "full" | "compact" }
 const { city, siteId = null, variant = "full" } = Astro.props;
@@ -23,7 +24,8 @@ const all = live.map((p: any) => {
   const m = collectionMatches(p, inventory);
   const prices = m.map((l: any) => Number(l.price || 0)).filter(Boolean);
   const href = "/" + cityKey + "/" + cardSlug(p);
-  return { p, m, count: m.length, from: prices.length ? Math.min(...prices) : 0, title: collectionTitle(p, cityLabel), href, photo: collectionPhotoUrl(p.card_image_url || p.hero_image_url), rank: Number(p.featured_rank) || 0 };
+  const own = collectionPhotoUrl(p.card_image_url || p.hero_image_url);
+  return { p, m, count: m.length, from: prices.length ? Math.min(...prices) : 0, title: collectionTitle(p, cityLabel), href, photo: wrongForMobile(p, own) ? "" : own, rank: Number(p.featured_rank) || 0 };
 }).filter((c: any) => c.count > 0 && c.href.toLowerCase() !== here);
 
 // a steady shuffle per page (same page, same order, so cached pages stay consistent)
@@ -45,6 +47,9 @@ const isPlainType = (p: any) => {
   if (Object.keys(p).some((k) => (/^requires_/.test(k) || k === "primary_on_main" || /beds_same_floor$/.test(k)) && p[k] === true)) return false;
   return true;
 };
+/* mobile-cards-v1: on nanaimomobiles.com, skip cards that repeat the whole list under another name, or hold only a home or two (pinned cards always stay) */
+const onMobiles = [Astro.url.hostname, Astro.url.searchParams.get("siteDomain") || ""].some((h) => h.replace(/^www\./, "") === "nanaimomobiles.com");
+const autoCards = !onMobiles ? all : all.filter((c: any) => c.count >= 3 && !(isPlainType(c.p) && !c.p.area && !c.p.polygon_geojson && !is55Page(c.p) && !/^(nanaimo-)?mobile-homes$/.test(String(c.p.slug))));
 const typesOf = (p: any) => String(p.property_type || "").split(",").map((x) => norm(x)).filter(Boolean);
 let ctxLabel = "";
 let pool: any[] = [];
@@ -116,7 +121,7 @@ const stripPicks = ownIds.length
   ? ownIds.map((id) => byIdAll.get(id)).filter(Boolean)
   : all.filter((c: any) => Number(c.p.strip_rank) > 0).sort((a: any, b: any) => Number(a.p.strip_rank) - Number(b.p.strip_rank));
 const stripRow = stripPicks.length > max ? shuffled(stripPicks) : [...stripPicks, ...shuffled(all.filter((c: any) => !stripPicks.includes(c)))]; // fewer picks than slots: top up with the automatic mix
-const picks = (compact ? (pool.length ? (ctxLabel && pool[0]?.where ? shuffled(pool) : pool) : stripPicks.length ? stripRow : shuffled(all)) : pinned.length ? pinned : [...all].sort((a: any, b: any) => b.count - a.count)).slice(0, max);
+const picks = (compact ? (pool.length ? (ctxLabel && pool[0]?.where ? shuffled(pool) : pool) : stripPicks.length ? stripRow : shuffled(all)) : pinned.length ? pinned : [...autoCards].sort((a: any, b: any) => b.count - a.count)).slice(0, !compact && onMobiles && !pinned.length && autoCards.length === 5 ? 4 : max);
 const used = new Set(picks.map((c: any) => c.photo).filter(Boolean));
 for (const c of picks) {
   if (c.photo) continue;

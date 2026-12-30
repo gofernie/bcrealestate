@@ -1,0 +1,108 @@
+---
+// park-finder-v1: "Find my park" pop-up. Four optional questions (55+, pets, budget, area), answered from the parks list
+// and today's homes for sale. Nothing is sent anywhere: it all runs in the visitor's browser.
+interface Park { name: string; slug: string; address: string; age: string; category: string; pets: string; petType: string; lat?: number | null; prices: number[] }
+const { parks = [] } = Astro.props as { parks: Park[] };
+// Parks sit in four clear groups up and down the highway, so the pin decides the area.
+const areaOf = (lat: any) => { const n = Number(lat); return !n ? "" : n >= 49.2 ? "north" : n >= 49.155 ? "central" : n >= 49.12 ? "south" : "cedar"; };
+const data = parks.map((p) => ({ n: p.name, s: p.slug, a: p.address, age: p.age, c: p.category, pets: p.pets, pt: p.petType, ar: areaOf(p.lat), pr: [...p.prices].sort((x, y) => x - y) }));
+const AREAS = [["north", "North Nanaimo"], ["central", "Central Nanaimo"], ["south", "South Nanaimo"], ["cedar", "Cedar, Cassidy and the airport"]].filter(([k]) => data.some((d) => d.ar === k));
+const BUDGETS = [150, 200, 250, 300, 400, 500];
+---
+<dialog class="pf" id="park-finder" aria-labelledby="pf-title">
+  <form class="pf-form" method="dialog">
+    <div class="pf-head"><h2 id="pf-title">Find my park</h2><button type="button" class="pf-x" data-pf-close aria-label="Close">&times;</button></div>
+    <p class="pf-sub">Answer what matters to you and skip the rest.</p>
+    <fieldset><legend>Do you want a 55+ park?</legend><div class="pf-opts">
+      {[["", "Either"], ["yes", "Yes"], ["no", "No"]].map(([v, l], i) => <label><input type="radio" name="age" value={v} checked={i === 0} /><span>{l}</span></label>)}
+    </div></fieldset>
+    <fieldset><legend>Bringing a pet?</legend><div class="pf-opts">
+      {[["", "No"], ["cat", "Cat"], ["dog", "Dog"], ["both", "Both"]].map(([v, l], i) => <label><input type="radio" name="pet" value={v} checked={i === 0} /><span>{l}</span></label>)}
+    </div></fieldset>
+    <div class="pf-two">
+      <label class="pf-sel"><span>Budget</span><select name="budget"><option value="">Any price</option>{BUDGETS.map((b) => <option value={b * 1000}>Up to ${b},000</option>)}</select></label>
+      <label class="pf-sel"><span>Part of town</span><select name="where"><option value="">Anywhere in Nanaimo</option>{AREAS.map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
+    </div>
+    <button type="submit" class="pf-go">Show parks</button>
+  </form>
+  <div class="pf-results" hidden>
+    <div class="pf-head"><h2 tabindex="-1" id="pf-count"></h2><button type="button" class="pf-x" data-pf-close aria-label="Close">&times;</button></div>
+    <button type="button" class="pf-back">&larr; Change my answers</button>
+    <div class="pf-list"></div>
+    <p class="pf-note">Rules can change. Confirm age and pet rules with the park before you make an offer.</p>
+  </div>
+  <script type="application/json" id="pf-data" set:html={JSON.stringify(data).replace(/</g, "\\u003c")} />
+</dialog>
+<script is:inline>
+(function () {
+  var d = document.getElementById("park-finder"); if (!d || d.dataset.ready) return; d.dataset.ready = "1";
+  var parks = JSON.parse(document.getElementById("pf-data").textContent), form = d.querySelector("form"), res = d.querySelector(".pf-results"), list = d.querySelector(".pf-list"), go = d.querySelector(".pf-go"), h = document.getElementById("pf-count");
+  var money = function (n) { return "$" + Math.round(n).toLocaleString("en-CA"); };
+  function find() {
+    var f = new FormData(form), age = f.get("age"), pet = f.get("pet"), max = Number(f.get("budget")) || 0, area = f.get("where");
+    var fit = parks.filter(function (p) {
+      if (age === "yes" && p.c !== "55-plus") return false;
+      if (age === "no" && p.c === "55-plus") return false;
+      if (pet && p.pt === "none") return false;
+      if ((pet === "dog" || pet === "both") && /no dogs/i.test(p.pets)) return false;
+      return !area || p.ar === area;
+    }).map(function (p) { return { p: p, homes: max ? p.pr.filter(function (x) { return x <= max; }) : p.pr }; });
+    fit.sort(function (a, b) { return b.homes.length - a.homes.length || a.p.n.localeCompare(b.p.n); });
+    return { max: max, now: fit.filter(function (x) { return x.homes.length; }), none: fit.filter(function (x) { return !x.homes.length; }), all: fit.length };
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+  function row(x) {
+    var a = el("a", "pf-park"); a.href = "/parks/" + x.p.s;
+    var l = el("div"); l.append(el("strong", "", x.p.n), el("span", "", x.p.a), el("span", "", (/not confirmed/i.test(x.p.age) ? x.p.age : "Age: " + x.p.age) + ". Pets: " + x.p.pets.replace(/\.$/, "") + "."));
+    a.append(l);
+    if (x.homes.length) { var r = el("div", "pf-homes"); r.append(el("b", "", x.homes.length + (x.homes.length === 1 ? " home" : " homes")), el("span", "", (x.homes.length === 1 ? "" : "from ") + money(x.homes[0]))); a.append(r); }
+    return a;
+  }
+  function label() { var n = find(); go.textContent = !n.all ? "No parks fit" : "Show " + n.all + (n.all === 1 ? " park" : " parks"); }
+  form.addEventListener("change", label);
+  form.addEventListener("submit", function (e) {
+    e.preventDefault(); var f = find(); list.textContent = "";
+    h.textContent = !f.all ? "No parks fit all of that" : f.all + (f.all === 1 ? " park fits" : " parks fit");
+    if (!f.all) list.append(el("p", "pf-empty", "Try taking off one answer. Part of town and pets narrow it down the most."));
+    if (f.now.length) { list.append(el("h3", "", f.max ? "For sale in your budget now" : "Homes for sale now")); f.now.forEach(function (x) { list.append(row(x)); }); }
+    if (f.none.length) { list.append(el("h3", "", f.max ? "Nothing in your budget there today" : "Nothing for sale there today")); f.none.forEach(function (x) { list.append(row(x)); }); }
+    form.hidden = true; res.hidden = false; d.scrollTop = 0; h.focus();
+  });
+  d.querySelector(".pf-back").addEventListener("click", function () { res.hidden = true; form.hidden = false; });
+  d.querySelectorAll("[data-pf-close]").forEach(function (b) { b.addEventListener("click", function () { d.close(); }); });
+  d.addEventListener("click", function (e) { if (e.target === d) d.close(); });
+  function open() { res.hidden = true; form.hidden = false; label(); d.showModal(); }
+  document.querySelectorAll("[data-park-finder]").forEach(function (b) { b.addEventListener("click", open); });
+  if (/[?&]finder=/.test(location.search)) open();
+})();
+</script>
+<style is:global>
+  dialog.pf { box-sizing: border-box; width: min(560px, calc(100vw - 24px)); max-height: min(86vh, 760px); margin: auto; padding: 26px; overflow-y: auto; border: 0; border-radius: 10px; background: #fff; color: #17201d; font-family: "DM Sans", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; box-shadow: 0 30px 80px rgba(20, 30, 26, .3); }
+  dialog.pf::backdrop { background: rgba(18, 26, 23, .55); }
+  .pf [hidden] { display: none !important; }
+  .pf-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  dialog.pf h2 { margin: 0; font: 600 1.7rem/1.15 Fraunces, Georgia, serif; letter-spacing: -.015em; outline: none; }
+  .pf-x { width: 44px; height: 44px; margin: -10px -12px 0 0; border: 0; background: none; color: #3f4d48; font-size: 28px; line-height: 1; cursor: pointer; }
+  dialog.pf .pf-sub { margin: 6px 0 20px; color: #4b5853; font-size: 1rem; }
+  .pf fieldset { margin: 0 0 20px; padding: 0; border: 0; }
+  .pf legend, .pf-sel > span { display: block; margin: 0 0 8px; padding: 0; font-size: 1rem; font-weight: 700; }
+  .pf-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pf-opts input { position: absolute; opacity: 0; }
+  .pf-opts label { position: relative; }
+  .pf-opts span { display: block; min-width: 64px; padding: 11px 16px; border: 1px solid #c3ccc8; border-radius: 6px; text-align: center; font-weight: 600; cursor: pointer; }
+  .pf-opts input:checked + span { border-color: var(--accent, #58736a); background: var(--accent, #58736a); color: #fff; }
+  .pf :is(button, select, a):focus-visible, .pf-opts input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--accent, #58736a) 45%, #fff); outline-offset: 2px; }
+  .pf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 24px; }
+  .pf select { width: 100%; height: 48px; padding: 0 12px; border: 1px solid #c3ccc8; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+  .pf-go { width: 100%; min-height: 52px; border: 0; border-radius: 6px; background: var(--accent, #58736a); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  .pf-back { padding: 10px 0; border: 0; background: none; color: var(--accent, #58736a); font: inherit; font-weight: 700; cursor: pointer; }
+  dialog.pf h3 { margin: 16px 0 4px; font-size: 1rem; letter-spacing: 0; }
+  a.pf-park { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid #dde3e0; color: inherit; text-decoration: none; }
+  a.pf-park:hover strong { text-decoration: underline; }
+  .pf-park strong, .pf-park span { display: block; }
+  .pf-park span { margin-top: 2px; color: #4b5853; font-size: .92rem; line-height: 1.4; }
+  .pf-homes { flex: none; text-align: right; }
+  .pf-homes b { color: var(--accent, #58736a); }
+  dialog.pf .pf-note, dialog.pf .pf-empty { margin: 16px 0 0; color: #4b5853; font-size: .92rem; line-height: 1.5; }
+  @media (max-width: 520px) { dialog.pf { padding: 20px 18px; } .pf-two { grid-template-columns: 1fr; } }
+</style>
