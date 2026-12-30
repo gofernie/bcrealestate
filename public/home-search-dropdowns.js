@@ -100,12 +100,12 @@
           var(--accent, #2f6f73) 12%,
           white
         );
-        color: var(--accent, #2f6f73);
+        color: var(--accent-text, var(--accent, #2f6f73));
         font-weight: 750;
       }
 
       #home-hero-search .hero-single-dropdown__check {
-        color: var(--accent, #2f6f73);
+        color: var(--accent-text, var(--accent, #2f6f73));
         font-size: .95rem;
         font-weight: 850;
         text-align: right;

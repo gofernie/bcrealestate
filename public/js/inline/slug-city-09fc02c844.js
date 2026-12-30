@@ -97,6 +97,12 @@
 
           if (selectedDifference) return selectedDifference;
 
+          // most homes first (the live count shown beside the name), then A to Z
+          const homes = (button) => Number((button.querySelector(".filter-dd__count") || button.querySelector(".type-area-multi__count"))?.textContent) || 0;
+          const countDifference = homes(b) - homes(a);
+
+          if (countDifference) return countDifference;
+
           return String(aOption?.textContent || "").localeCompare(
             String(bOption?.textContent || "")
           );

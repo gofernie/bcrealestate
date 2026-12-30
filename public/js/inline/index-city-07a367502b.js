@@ -442,7 +442,7 @@ const cardWaterfront = String(card.dataset.waterfront || "").toLowerCase();
                   border-radius:7px;
                   padding:8px 12px;
                   background:var(--accent, #633a98);
-                  color:#fff;
+                  color: var(--on-accent, #fff);
                   font:700 12px/1 'DM Sans',system-ui,sans-serif;
                   cursor:pointer;
                 "

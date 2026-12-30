@@ -123,8 +123,8 @@
     #view-nudge .vn-t{font-weight:700;font-size:17px;padding-right:26px;margin:0 0 4px}
     #view-nudge .vn-p{margin:0 0 14px;color:#3b4650}
     #view-nudge .vn-p b{color:#10202c}
-    #view-nudge .vn-go{display:block;text-align:center;padding:13px;border-radius:4px;background:var(--accent,#2f6f73);color:#fff;font-weight:700;text-decoration:none}
-    #view-nudge .vn-txt{display:block;margin:12px auto 0;background:none;border:0;color:var(--accent,#2f6f73);font-weight:600;font-size:14px;cursor:pointer;text-decoration:underline}
+    #view-nudge .vn-go{display:block;text-align:center;padding:13px;border-radius:4px;background:var(--accent,#2f6f73);color: var(--on-accent, #fff);font-weight:700;text-decoration:none}
+    #view-nudge .vn-txt{display:block;margin:12px auto 0;background:none;border:0;color: var(--accent-text, var(--accent,#2f6f73));font-weight:600;font-size:14px;cursor:pointer;text-decoration:underline}
     #view-nudge form{display:grid;gap:8px;margin-top:12px}
     #view-nudge input{font-size:16px;padding:12px;border:1px solid rgba(16,32,44,.25);border-radius:4px;width:100%;box-sizing:border-box}
     #view-nudge .vn-send{padding:12px;border:0;border-radius:4px;background:#10202c;color:#fff;font-weight:700;font-size:15px;cursor:pointer}

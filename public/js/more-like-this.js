@@ -16,10 +16,10 @@
   const css = `
   #sheet-mlt { text-align: left; margin: 26px 16px 18px; padding: 18px 18px 16px; border: 1px solid #e3e7e4; border-radius: 6px; background: #fff; color: #152536; }
   #sheet-mlt .mlt-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-  #sheet-mlt .mlt-eyebrow { color: var(--accent, #2f6f73); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+  #sheet-mlt .mlt-eyebrow { color: var(--accent-text, var(--accent, #2f6f73)); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
   #sheet-mlt h3 { margin: 4px 0 2px; font-size: 1.2rem; }
   #sheet-mlt .mlt-sub { margin: 0; color: #65717c; font-size: .9rem; }
-  #sheet-mlt .mlt-all { color: var(--accent, #2f6f73); font-weight: 750; font-size: .9rem; text-decoration: none; white-space: nowrap; }
+  #sheet-mlt .mlt-all { color: var(--accent-text, var(--accent, #2f6f73)); font-weight: 750; font-size: .9rem; text-decoration: none; white-space: nowrap; }
   #sheet-mlt .mlt-all:hover { text-decoration: underline; }
   #sheet-mlt .mlt-row { display: grid; grid-auto-flow: column; grid-auto-columns: max(170px, calc((100% - 36px) / 4)); justify-content: start; /* mlt-fixed-cards-v1: same card size whether there is 1 home or 8 */ gap: 12px; margin: 14px 0; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: thin; padding-bottom: 4px; }
   #sheet-mlt .mlt-card { scroll-snap-align: start; display: block; padding: 0; border: 1px solid #e3e7e4; border-radius: 6px; overflow: hidden; background: #fff; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform .12s ease, border-color .12s ease; }
@@ -36,7 +36,7 @@
   #sheet-mlt .mlt-alert-text small { display: block; color: #4a5864; font-size: .82rem; margin-top: 2px; }
   #sheet-mlt form { display: flex; gap: 8px; flex: 1 1 260px; }
   #sheet-mlt input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1.5px solid #d5dbd8; border-radius: 3px; font: inherit; background: #fff; color: #152536; }
-  #sheet-mlt form button { height: 44px; padding: 0 16px; border: 0; border-radius: 3px; background: var(--accent, #2f6f73); color: #fff; font: inherit; font-weight: 750; cursor: pointer; white-space: nowrap; }
+  #sheet-mlt form button { height: 44px; padding: 0 16px; border: 0; border-radius: 3px; background: var(--accent, #2f6f73); color: var(--on-accent, #fff); font: inherit; font-weight: 750; cursor: pointer; white-space: nowrap; }
   #sheet-mlt form button:disabled { opacity: .6; cursor: default; }
   #sheet-mlt .mlt-msg { flex-basis: 100%; margin: 0; font-size: .8rem; color: #65717c; }
   #sheet-mlt .mlt-msg.err { color: #b3261e; }

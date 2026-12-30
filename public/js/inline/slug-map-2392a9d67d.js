@@ -872,7 +872,7 @@ const openFeaturedListing = () => {
       ">
         <p style="
           margin:0 0 5px;
-          color:var(--accent);
+          color: var(--accent-text, var(--accent));
           font-size:.66rem;
           font-weight:850;
           letter-spacing:.12em;
@@ -902,7 +902,7 @@ const openFeaturedListing = () => {
             border:0;
             border-radius:7px;
             background:var(--accent);
-            color:#fff;
+            color: var(--on-accent, #fff);
             font:inherit;
             font-size:.78rem;
             font-weight:800;

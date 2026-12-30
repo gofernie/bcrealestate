@@ -7562,7 +7562,7 @@ window.__lsStyleChip = (() => {
   if (!document.getElementById('ls-pill-css')) {
     const st = document.createElement('style');
     st.id = 'ls-pill-css';
-    st.textContent = 'a.ls-link:not(#ls-a):not(#ls-b){color:var(--accent,#2f6f73)!important;border-color:color-mix(in srgb,var(--accent,#2f6f73) 45%,transparent)!important;transition:background-color .15s,border-color .15s}a.ls-link:not(#ls-a):not(#ls-b):hover{background:color-mix(in srgb,var(--accent,#2f6f73) 12%,#fff)!important;border-color:var(--accent,#2f6f73)!important}a.ls-link:not(#ls-a):not(#ls-b):focus-visible{outline:2px solid var(--accent,#2f6f73);outline-offset:2px}';
+    st.textContent = 'a.ls-link:not(#ls-a):not(#ls-b){color: var(--accent-text, var(--accent,#2f6f73))!important;border-color:color-mix(in srgb,var(--accent,#2f6f73) 45%,transparent)!important;transition:background-color .15s,border-color .15s}a.ls-link:not(#ls-a):not(#ls-b):hover{background:color-mix(in srgb,var(--accent,#2f6f73) 12%,#fff)!important;border-color:var(--accent,#2f6f73)!important}a.ls-link:not(#ls-a):not(#ls-b):focus-visible{outline:2px solid var(--accent,#2f6f73);outline-offset:2px}';
     document.head.appendChild(st);
   }
 

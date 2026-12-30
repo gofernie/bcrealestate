@@ -32,7 +32,7 @@ export function trendSvg(s: TrendStats, miHref: string): string {
 ${grid}<polygon points="${X(t0).toFixed(1)},${H - B} ${pts} ${X(t1).toFixed(1)},${H - B}" fill="url(#${gid})"/><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>${dot(0)}${dot(P.length - 1)}
 <text x="${(X(ts[0]) + 8).toFixed(1)}" y="${(Y(vs[0]) + 18).toFixed(1)}" font-size="12" font-weight="600" fill="#33414b">${money(vs[0])}</text><text x="${(X(ts[P.length - 1]) - 8).toFixed(1)}" y="${(Y(vs[P.length - 1]) - 10).toFixed(1)}" text-anchor="end" font-size="12" font-weight="600" fill="#33414b">${money(vs[P.length - 1])}</text>
 </svg>
-<p style="margin:8px 0 0;font-size:.82rem;color:#6b746f;">${esc(s.note)} <a href="${esc(miHref)}" style="color:var(--accent, #2f6f73);font-weight:600;">See today's live index →</a></p></figure>`;
+<p style="margin:8px 0 0;font-size:.82rem;color:#6b746f;">${esc(s.note)} <a href="${esc(miHref)}" style="color: var(--accent-text, var(--accent, #2f6f73));font-weight:600;">See today's live index →</a></p></figure>`;
 }
 
 /** Swap every {{trend:...}} paragraph in rendered guide HTML for a chart. Unknown/broken markers are removed. */

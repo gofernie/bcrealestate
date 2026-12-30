@@ -70,7 +70,8 @@ if (compact && ctx && ctx.kind === "area" && ctx.areaName) {
     if (areaPhoto) areaUsed.add(areaPhoto);
     pool.push({ ...c, m: am, count: am.length, from: prices.length ? Math.min(...prices) : 0, href: c.href + "?area=" + encodeURIComponent(areaValue), photo: areaPhoto || c.photo, where: "In " + String(ctx.areaName).replace(/\b\w/g, (x: string) => x.toUpperCase()) });
   }
-  if (pool.length >= 3) ctxLabel = String(ctx.areaName).replace(/\b\w/g, (x: string) => x.toUpperCase()) + " collections";
+  // empty-cards-v1: with only a home or two in the area these cards repeat what is listed above, so show the town-wide mix
+  if (pool.length >= 3 && new Set(pool.flatMap((c: any) => c.m)).size >= 4) ctxLabel = String(ctx.areaName).replace(/\b\w/g, (x: string) => x.toUpperCase()) + " collections";
   else pool = [];
 }
 let hideRow = false;
@@ -121,12 +122,21 @@ const stripPicks = ownIds.length
   ? ownIds.map((id) => byIdAll.get(id)).filter(Boolean)
   : all.filter((c: any) => Number(c.p.strip_rank) > 0).sort((a: any, b: any) => Number(a.p.strip_rank) - Number(b.p.strip_rank));
 const stripRow = stripPicks.length > max ? shuffled(stripPicks) : [...stripPicks, ...shuffled(all.filter((c: any) => !stripPicks.includes(c)))]; // fewer picks than slots: top up with the automatic mix
-const picks = (compact ? (pool.length ? (ctxLabel && pool[0]?.where ? shuffled(pool) : pool) : stripPicks.length ? stripRow : shuffled(all)) : pinned.length ? pinned : [...autoCards].sort((a: any, b: any) => b.count - a.count)).slice(0, !compact && onMobiles && !pinned.length && autoCards.length === 5 ? 4 : max);
-const used = new Set(picks.map((c: any) => c.photo).filter(Boolean));
-for (const c of picks) {
-  if (c.photo) continue;
-  const u = c.m.map((l: any) => collectionPhotoUrl(l.image_url)).find((x: string) => x && !/placehold/i.test(x) && !used.has(x));
-  if (u) { c.photo = u; used.add(u); }
+const ranked = compact ? (pool.length ? (ctxLabel && pool[0]?.where ? shuffled(pool) : pool) : stripPicks.length ? stripRow : shuffled(all)) : pinned.length ? pinned : [...autoCards].sort((a: any, b: any) => b.count - a.count);
+const want4 = !compact && onMobiles && !pinned.length && autoCards.length === 5 ? 4 : max;
+// empty-cards-v1: every card has a photo. One that has none left of its own is skipped; a card you picked yourself reuses one instead.
+const chosen = new Set([...pinned, ...stripPicks]);
+const used = new Set(ranked.slice(0, want4).map((c: any) => c.photo).filter(Boolean));
+const picks: any[] = [];
+for (const c of ranked) {
+  if (picks.length >= want4) break;
+  if (!c.photo) {
+    const own = c.m.map((l: any) => collectionPhotoUrl(l.image_url)).filter((x: string) => x && !/placehold/i.test(x));
+    c.photo = own.find((x: string) => !used.has(x)) || (chosen.has(c) ? own[0] : "") || "";
+    if (!c.photo) continue;
+    used.add(c.photo);
+  }
+  picks.push(c);
 }
 const cols = compact ? 4 : Math.min(4, picks.length); // collections-cols-v1: the strip keeps 4 slots so 2 or 3 cards stay card-sized instead of stretching
 const titleId = compact ? "col-preview-more-title" : "col-preview-title";
@@ -150,7 +160,7 @@ const showHere = !compact || (seg.length >= 2 && seg[0] === cityKey && seg[seg.l
           <span class="col-preview__count">{collectionCount(c.m)}</span>
           <span class="col-preview__over">
             <strong>{c.title}</strong>
-            {(c.where || c.from > 0) && <small>{[c.where, c.from > 0 ? "From " + collectionMoney(c.from) : ""].filter(Boolean).join(" \u00b7 ")}</small>}
+            {c.from > 0 && <small>From {collectionMoney(c.from)}</small>}
           </span>
         </a>
       ))}

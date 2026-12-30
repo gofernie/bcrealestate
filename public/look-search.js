@@ -85,12 +85,12 @@
   .ls-x{border:0;background:#ece6da;color:#333;width:30px;height:30px;border-radius:50%;font-size:18px;line-height:1;cursor:pointer;flex:none}
   .ls-desc{margin:8px 0 10px;color:#4a453e}
   .ls-chip{display:inline-block;padding:4px 10px;border-radius:999px;background:color-mix(in srgb,var(--accent,#2f5d50) 14%,#fff);
-    color:var(--accent,#2f5d50);font-size:12px;font-weight:600;margin-bottom:12px}
+    color: var(--accent-text, var(--accent,#2f5d50));font-size:12px;font-weight:600;margin-bottom:12px}
   .ls-q{border-top:1px solid #e6dfd2;padding:10px 0}
   .ls-qt{font-weight:600;margin-bottom:7px}
   .ls-links{display:flex;flex-wrap:wrap;gap:6px}
   .ls-links a{padding:6px 11px;border-radius:999px;border:1px solid #d8d0c1;color:#1f1f1f;text-decoration:none;font-size:13px;background:#fff}
-  .ls-links a:hover{border-color:var(--accent,#2f5d50);color:var(--accent,#2f5d50)}
+  .ls-links a:hover{border-color:var(--accent,#2f5d50);color: var(--accent-text, var(--accent,#2f5d50))}
   .ls-conf{font-weight:500;font-size:12px;color:#857d70;margin-left:6px}.ls-links a.ls-guess{background:#1f1f1f;color:#fff;border-color:#1f1f1f}.ls-note{margin:12px 0 0;font-size:12px;color:#857d70}.ls-thumb{width:72px;height:72px;border-radius:10px;flex:none;background-repeat:no-repeat;background-color:#ece6da;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}.ls-head-main{display:flex;gap:12px;align-items:flex-start;min-width:0}.ls-shop{margin:12px 0 0;padding:12px 0 0;border-top:1px solid #e6dfd2}.ls-shop-t{font-size:14px;color:#4a453e;margin:0 0 8px}.ls-leaf{width:19px;height:16px;margin-left:6px;vertical-align:-3px;fill:#d52b1e;opacity:.85}.ls-shop-t a{color:#1f1f1f;font-weight:600;text-decoration:underline;text-underline-offset:3px}.ls-alts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;color:#857d70}.ls-alts a{padding:5px 10px;border-radius:999px;border:1px solid #d8d0c1;color:#1f1f1f;text-decoration:none;background:#fff}.ls-alts a:hover{border-color:#1f1f1f}
   .ls-load{display:flex;align-items:center;gap:10px;color:#4a453e}
   .ls-spin{width:18px;height:18px;border-radius:50%;border:2px solid #d8d0c1;border-top-color:var(--accent,#2f5d50);animation:lsspin .8s linear infinite}
@@ -578,7 +578,7 @@
     const bar = document.createElement('div');
     bar.className = 'ls-style-chip';
     bar.style.cssText = 'display:flex;justify-content:flex-start;margin:12px 0';
-    bar.innerHTML = '<span style="display:inline-flex;align-items:center;gap:10px;padding:7px 8px 7px 14px;border-radius:999px;background:color-mix(in srgb,var(--accent,#2f5d50) 14%,#fff);color:var(--accent,#2f5d50);font:500 14px/1 \'DM Sans\',system-ui,sans-serif"><strong></strong><button type="button" aria-label="Clear filter" style="border:0;background:var(--accent,#2f5d50);color:#fff;width:22px;height:22px;border-radius:50%;cursor:pointer;font-size:15px;line-height:1">&times;</button></span>';
+    bar.innerHTML = '<span style="display:inline-flex;align-items:center;gap:10px;padding:7px 8px 7px 14px;border-radius:999px;background:color-mix(in srgb,var(--accent,#2f5d50) 14%,#fff);color: var(--accent-text, var(--accent,#2f5d50));font:500 14px/1 \'DM Sans\',system-ui,sans-serif"><strong></strong><button type="button" aria-label="Clear filter" style="border:0;background:var(--accent,#2f5d50);color: var(--on-accent, #fff);width:22px;height:22px;border-radius:50%;cursor:pointer;font-size:15px;line-height:1">&times;</button></span>';
     bar.querySelector('strong').textContent = parts.map((p) => p.chip).join(' · ');
     bar.querySelector('button').addEventListener('click', () => {
       active = [];

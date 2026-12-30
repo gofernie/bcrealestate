@@ -23,7 +23,7 @@
     const ic = document.createElement("div"); ic.innerHTML = svg;
     const ref = document.querySelector("#watch-home-card svg") && document.querySelector("#watch-home-card svg").parentElement;
     if (ref) { /* lead-inline-fast-v1 */ const k = document.documentElement.getAttribute("data-theme") || "x"; const o = ICON[k] || (ICON[k] = grab(ref, ["background-color", "color", "width", "height", "border-radius", "display", "align-items", "justify-content"])); put(ic, o); }
-    else { ic.style.cssText = "display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;background:var(--accent,#2f4a66);color:#fff;"; }
+    else { ic.style.cssText = "display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;background:var(--accent,#2f4a66);color: var(--on-accent, #fff);"; }
     ic.style.setProperty("flex", "0 0 auto", "important"); /* card-icons-white */ ic.style.setProperty("color", "#fff", "important"); ic.querySelectorAll("svg, svg *").forEach((n) => { n.style.setProperty("stroke", "#fff", "important"); n.style.setProperty("color", "#fff", "important"); });
     const txt = document.createElement("div"); txt.style.cssText = "min-width:0;";
     t.before(head); head.append(ic, txt); txt.append(t); if (s) { txt.append(s); s.style.setProperty("margin-bottom", "0", "important"); }
