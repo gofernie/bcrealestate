@@ -6,6 +6,7 @@ import { refreshParks, parkForListing } from "./parks";
 import { addressText, looksLikeLand, notReallyMobile } from "./listingKind";
 import { countable, FRACTION, inBoundary } from "./areaCardFacts";
 import { areaWords } from "./areaWords"; // area-words-v1
+import { saanichFilter } from "./saanichSplit";
 import { currentFocus, focusAllowsType, focusWords } from "./siteFocus";
 
 const slugify = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -58,6 +59,17 @@ const MUSTS: [string, string, string][] = [["s", "has_suite", "Suite"], ["o", "o
 // must-fit-v1: what makes sense to ask for each type, best first. A condo is always one level and has no suite or shop.
 const MUST_FOR: Record<string, string> = { "": "sodelw", house: "sodelwhf", condo: "uodefa", townhouse: "odelfh", mobile: "whfode", land: "ode" };
 const OWN = "ude"; // worked out below from the MLS boxes, not columns of their own
+
+/** The finder's home type and must-have letters for a listing, by the same rules as the site's search. Null for a listing that isn't really that type. */
+function typeAndFlags(l: any): { t: string; flags: string; land: boolean } | null {
+  l.underground = /underground/i.test(String(l.parking || "")); // the MLS Parking box, never the ad (parkingField.ts)
+  const water = /^(true|yes|y|1)$/i.test(String(l.waterfront ?? "")) ? String(l.waterfront_type || "").toLowerCase() : ""; // waterfront-must-v1: the MLS Waterfront box only, never the view or the ad
+  l.oceanfront = water === "oceanfront"; l.lakefront = water === "lakefront";
+  const nt = String(l.normalized_type || "").toLowerCase(), land = looksLikeLand(nt, l.property_type, l.address, l.description);
+  const t = nt === "house" ? (land ? "land" : "house") : nt === "townhome" ? "townhouse" : land && nt !== "condo" && nt !== "townhouse" && nt !== "mobile" ? "land" : nt;
+  if (t === "mobile" && notReallyMobile(l.mls_number, l.address)) return null;
+  return { t, land, flags: MUSTS.filter((m) => l[m[1]] === true).map((m) => m[0]).join("") };
+}
 
 async function areasFinder(db: any, city: string, site: any) {
   const w = areaWords(site, city);
@@ -129,6 +141,48 @@ async function areasFinder(db: any, city: string, site: any) {
       ...(musts.length ? [{ k: "must", ui: "checks", label: "Anything you must have?", by: mustFor, opts: musts.map((m) => [m[0], m[2]]) }] : []),
     ],
   };
+}
+
+// finder-next-town-v1: homes in the closest towns this site also covers, asked for only when nothing in town fits the answers.
+// Straight-line distance, so the Gulf Islands are left out both ways: the water in between isn't "next door".
+const NEAR_KM = 35, ISLES = ["gulf-islands"];
+export async function nearbyHomes(city: string, domain: string) {
+  const none = { towns: [], homes: [] };
+  if (ISLES.includes(city) || city === "greater-victoria" || currentFocus()?.areas.length) return none;
+  const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  const keys = (c: string) => c.startsWith("saanich-") ? ["saanich", c, c.replace("-", " ")] : c === "nanaimo" ? ["nanaimo", "lantzville"] : c === "comox" ? ["comox", "courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"] : [c, c.replace(/-/g, " ")];
+  const mine = keys(city), inTown = await saanichFilter(city, db);
+  const [{ data: rows }, { data: own }] = await Promise.all([
+    db.from("sites").select("city, primary_city, secondary_markets").in("domain", [domain, "www." + domain]),
+    db.from("listing_rows").select("lat, lng").eq("status", "A").in("normalized_city", mine).not("lat", "is", null).limit(1000),
+  ]);
+  const served = new Set<string>();
+  for (const s of (rows || []) as any[]) for (const c of [s.city, s.primary_city, ...(Array.isArray(s.secondary_markets) ? s.secondary_markets.map((m: any) => (typeof m === "string" ? m : m?.city)) : [])]) if (c) served.add(slugify(c));
+  const mid = (v: number[]) => v.sort((x, y) => x - y)[Math.floor(v.length / 2)];
+  const spots = ((own || []) as any[]).filter((l) => Number(l.lat) && Number(l.lng) && inTown(l));
+  served.delete(city); if (!served.size || !spots.length) return none;
+  const lat0 = mid(spots.map((l) => Number(l.lat))), lng0 = mid(spots.map((l) => Number(l.lng))), dLat = NEAR_KM / 111.2, dLng = dLat / Math.cos((lat0 * Math.PI) / 180);
+  const kmTo = (l: any) => Math.hypot((Number(l.lat) - lat0) * 111.2, (Number(l.lng) - lng0) * 111.2 * Math.cos((lat0 * Math.PI) / 180));
+  const all: any[] = [];
+  for (let from = 0; from < 5000; from += 1000) {
+    const { data, error } = await db.from("listing_rows").select(`id, normalized_city, ${BASE}, property_type, description, ${MUSTS.filter((m) => !OWN.includes(m[0])).map((m) => m[1]).join(", ")}, waterfront, waterfront_type, parking:raw->details->>parkingFeatures`)
+      .eq("status", "A").gt("price", 0).gte("lat", lat0 - dLat).lte("lat", lat0 + dLat).gte("lng", lng0 - dLng).lte("lng", lng0 + dLng).order("id").range(from, from + 999);
+    if (error) throw error;
+    all.push(...(data || [])); if ((data || []).length < 1000) break;
+  }
+  const east = await saanichFilter("saanich-east", db), west = await saanichFilter("saanich-west", db);
+  const townOf = new Map<string, string>(); for (const c of served) if (!c.startsWith("saanich")) for (const k of keys(c)) if (!townOf.has(k) || slugify(k) === c) townOf.set(k, c);
+  const by = new Map<string, any[]>();
+  for (const l of countable(all)) {
+    const nc = String(l.normalized_city || "").toLowerCase();
+    if (mine.includes(nc) && !(nc === "saanich" && !inTown(l))) continue;
+    const town = nc === "saanich" ? (east(l) ? "saanich-east" : west(l) ? "saanich-west" : "") : townOf.get(nc) || "";
+    if (!town || town === city || ISLES.includes(town) || !served.has(town) || !l.mls_number) continue;
+    if (Number(l.price) < 500000 && FRACTION.test(String(l.description || ""))) continue;
+    const r = typeAndFlags(l); if (r) by.has(town) ? by.get(town)!.push([l, r]) : by.set(town, [[l, r]]);
+  }
+  const towns = [...by].map(([s, v]) => ({ s, n: title(s), km: Math.round(mid(v.map(([l]) => kmTo(l)))), v })).filter((t) => t.km <= NEAR_KM).sort((a, b) => a.km - b.km).slice(0, 8);
+  return { towns: towns.map(({ s, n, km }) => ({ s, n, km })), homes: towns.flatMap((t, i) => t.v.map(([l, r]) => [i, Number(l.price), Number(l.beds) || 0, r.t, r.flags])) };
 }
 
 export async function finderData(kind: "parks" | "areas", city: string, site: any = null) {

@@ -35,11 +35,32 @@
   function label() { var f = find(); go.textContent = sum(f) ? "Show " + sum(f) : C.kind === "parks" ? (f.all ? "No homes for sale now. See " + many(f.all, C.one, C.many) : "No parks fit") : "Nothing fits today. Get an email instead"; loosen(f); }
 
   // finder-loosen-v1: when nothing fits, show which single answer is in the way and how many homes come back without it
+  // finder-next-town-v1: the closest towns with homes that fit every answer (except part of town, which is about this one)
+  var around = null, aroundWait = null, asked = 0;
+  function nextTowns(a) {
+    var my = ++asked;
+    if (!around) {
+      aroundWait = aroundWait || fetch("/api/finder?near=1&city=" + encodeURIComponent(cityKey) + (siteQs ? "&siteDomain=" + encodeURIComponent(siteQs) : "")).then(function (r) { return r.json(); }).then(function (o) { around = o.ok ? o : { towns: [], homes: [] }; }).catch(function () { aroundWait = null; });
+      aroundWait.then(function () { if (around && my === asked && !homesIn(find())) nextTowns(find().a); }); return;
+    }
+    var old = near.querySelector(".pf-next"); if (old) old.remove();
+    var n = around.towns.map(function () { return 0; });
+    around.homes.forEach(function (h) { if (homeFits([0, h[1], "", "", "", h[2], 0, "", h[3], h[4]], a)) n[h[0]]++; });
+    var list = around.towns.map(function (t, i) { return { t: t, n: n[i] }; }).filter(function (x) { return x.n; }).slice(0, 3); if (!list.length) return;
+    var box = el("div", "pf-next"); box.append(el("b", "", "Close by, with everything you picked:"));
+    list.forEach(function (x) {
+      var u = new URL("/" + x.t.s + "/", location.origin), l = el("a"); u.searchParams.set("finder", "1"); if (siteQs) u.searchParams.set("siteDomain", siteQs);
+      ["type", "beds", "budget"].forEach(function (k) { if (a[k]) u.searchParams.set("f_" + k, a[k]); }); if (a.must.length) u.searchParams.set("f_must", a.must.join(""));
+      l.href = u.href; l.append(el("span", "", x.t.n), el("small", "", many(x.n, KIND[a.type] || "home"))); box.append(l);
+    });
+    near.append(box); near.hidden = false;
+  }
   var near = null;
   function anyOf(k) { d.querySelector('[name="' + k + '"]').checked = true; } // the first choice is always "Any"
+  function placeNear() { if (near) form.hidden ? d.querySelector(".pf-results .pf-alert").before(near) : go.before(near); } // the same suggestions sit under "Nothing fits today" too
   function loosen(f) {
     if (!near) { near = el("div", "pf-near"); near.setAttribute("role", "status"); go.before(near); }
-    near.textContent = ""; near.hidden = true; if (C.kind === "parks" || homesIn(f)) return;
+    near.textContent = ""; near.hidden = true; asked++; if (C.kind === "parks" || homesIn(f)) return;
     var a = f.a, tries = [];
     if (+a.beds) tries.push(["Any number of bedrooms", { beds: "" }, function () { anyOf("beds"); }]);
     if (+a.budget) tries.push(["Any price", { budget: "" }, function () { field("budget").value = ""; }]);
@@ -51,9 +72,11 @@
     });
     if (a.type) tries.push(["Any kind of home", { type: "" }, function () { anyOf("type"); budgets(); }]);
     tries = tries.map(function (t) { var g = find(t[1]); return { text: t[0], n: homesIn(g), kind: kind(g), go: t[2] }; }).filter(function (t) { return t.n; }).slice(0, 4);
+    nextTowns(a);
     if (!tries.length) return;
     near.append(el("b", "", "Change one answer and these come up:"));
-    tries.forEach(function (t) { var b = el("button", ""); b.type = "button"; b.append(el("span", "", t.text), el("small", "", many(t.n, t.kind))); b.addEventListener("click", function () { t.go(); refresh(); go.focus(); }); near.append(b); });
+    tries.forEach(function (t) { var b = el("button", ""); b.type = "button"; b.append(el("span", "", t.text), el("small", "", many(t.n, t.kind))); b.addEventListener("click", function () { var shown = form.hidden; t.go(); refresh(); if (shown) form.requestSubmit(); else go.focus(); }); near.append(b); });
+    var nx = near.querySelector(".pf-next"); if (nx) near.append(nx); // town suggestions always come last
     near.hidden = false;
   }
 
@@ -221,7 +244,7 @@
   form.addEventListener("submit", function (e) {
     e.preventDefault(); if (!C) return; closeAll(); remember(); var f = last = find();
     h.textContent = C.kind === "parks" && !f.all ? "No parks fit all of that" : sum(f) || (C.kind === "parks" ? "No homes for sale now" : "Nothing fits today");
-    showGroups(); alertFor(f); form.hidden = true; res.hidden = false; d.classList.add("is-wide"); d.scrollTop = 0; h.focus(); drawMap(f); // again now that the map has a size
+    showGroups(); alertFor(f); form.hidden = true; res.hidden = false; d.classList.add("is-wide"); d.scrollTop = 0; h.focus(); placeNear(); drawMap(f); // again now that the map has a size
   });
 
   // ---- map and full screen
@@ -348,7 +371,7 @@
   });
 
   // ---- open and close
-  function toForm() { res.hidden = true; form.hidden = false; d.classList.remove("is-wide"); setFull(false); }
+  function toForm() { res.hidden = true; form.hidden = false; placeNear(); d.classList.remove("is-wide"); setFull(false); }
   $(".pf-back").addEventListener("click", toForm);
   d.querySelectorAll("[data-pf-close]").forEach(function (b) { b.addEventListener("click", function () { d.close(); }); });
   d.addEventListener("click", function (e) { if (e.target === d) d.close(); });
