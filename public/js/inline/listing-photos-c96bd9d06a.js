@@ -111,10 +111,16 @@
         for (var k = 0; k < photos.length; k++) { if (norm(photos[k]) === current) { at = k; break; } }
         i = at > -1 ? at : 0;
         show();
-        preload(photos[(i + 1) % photos.length]);
+        warm();
       });
       return ready;
     }
+    /* hover-preload-v1: get the next photo and its white-border check done before the arrow is clicked, so it shows at once */
+    function warm() {
+      var u = photos[(i + 1) % photos.length];
+      if (photos.length > 1 && u !== photos[0]) { preload(u); trim(u); }
+    }
+    ensure.warm = warm;
     /* keep the photo box the same size whatever shape the next photo is */
     function lock() {
       if (locked) return;
@@ -216,7 +222,7 @@
     var ensure = attach(wrap, img, id, local);
     var t = null;
     var leave = null;
-    el.addEventListener("mouseenter", function () { clearTimeout(leave); t = setTimeout(ensure, 250); });
+    el.addEventListener("mouseenter", function () { clearTimeout(leave); ensure.warm(); t = setTimeout(ensure, 120); });
     el.addEventListener("mouseleave", function () { clearTimeout(t); leave = setTimeout(function () { if (wrap.__lpReset) wrap.__lpReset(); }, 2500); });
     if (offscreen) offscreen.observe(wrap);
   }

@@ -335,10 +335,14 @@
     return loading = fetch("/api/finder?city=" + encodeURIComponent(cityKey) + (siteQs ? "&siteDomain=" + encodeURIComponent(siteQs) : "")).then(function (r) { return r.json(); }).then(function (o) { if (!o.ok) throw 0; C = o; build(); refresh(); go.disabled = false; })
       .catch(function () { loading = null; go.textContent = "Couldn't load the homes. Close this and try again."; throw 0; });
   }
-  window.openHomeFinder = function (fromLink) {
+  window.openHomeFinder = function (fromLink, start) {
     toForm(); if (!C) { go.disabled = true; go.textContent = "Loading today's homes..."; } if (!d.open) d.showModal();
     return load().then(function () {
-      closeAll(); clear(); if (!fromLink) return; var qs = new URLSearchParams(location.search); // links in alert emails open the results
+      closeAll(); clear();
+      if (!fromLink) { // a button on an area, type or collection page starts with that already picked (data-f-where, data-f-type...)
+        if (start) fillIn(function (k) { return start["f" + k.charAt(0).toUpperCase() + k.slice(1)]; }); return;
+      }
+      var qs = new URLSearchParams(location.search); // links in alert emails open the results
       var any = fillIn(function (k) { return qs.get("f_" + k); });
       if (any) { refresh(); form.requestSubmit(); }
     }).catch(function () {});
