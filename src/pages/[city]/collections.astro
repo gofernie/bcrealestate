@@ -1,5 +1,6 @@
 ---
 import { currentFocus } from "../../lib/siteFocus";
+import { areaWords } from "../../lib/areaWords";
 import { notReallyMobile } from "../../lib/listingKind";
 import { collectionCount, wrongForMobile } from "../../lib/collections";
 import { keep55, refreshParks } from "../../lib/parkRule";
@@ -124,6 +125,15 @@ const GROUPS: Group[] = mobileOnly ? MOBILE_GROUPS : [
   { id: "types", title: "By home type", blurb: "Every house, condo, townhome and more.", test: () => true },
 ];
 
+// collections-by-area-v1: a site with its own word for areas (the Gulf Islands) gets a card for each one, and a section for each one with collections of its own
+const words = areaWords(siteRow, city);
+const { data: areaRows } = words.own ? await supabase.from("area_boundaries").select("area_slug, area_name, intro_copy, polygon_geojson").in("city", [...new Set([city, city.replace(/-/g, " ")])]) : { data: [] };
+const areaList = (areaRows || []).filter((a: any) => a.area_slug && a.area_name).map((a: any) => {
+  const rings = polygonRings(a.polygon_geojson), slug = norm(a.area_slug);
+  return { slug, name: String(a.area_name).trim(), intro: a.intro_copy, m: inventory.filter((l) => norm(l.normalized_area || l.area) === slug || (rings.length > 0 && insidePolygon(l, rings))) };
+}).sort((x: any, y: any) => y.m.length - x.m.length || x.name.localeCompare(y.name));
+const areaOf = (p: any) => areaList.find((a: any) => a.slug === norm(p.area));
+
 const cityPrefix = new RegExp(`^${cityLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(?!&|and\\b)`, "i");
 const cleanTitle = (p: any) => {
   const raw = String(p.card_title || p.nav_label || String(p.hero_heading || "").split("|")[0] || p.seo_heading || titleCase(p.slug)).replace(/\s+/g, " ").trim();
@@ -153,7 +163,7 @@ const collections = (rows || [])
       median: median(prices),
       blurb: String(p.card_blurb || p.meta_description || p.intro_copy || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(),
       sort: num(p.sort_order) || 999,
-      group: GROUPS.find((g) => g.test(p, sig))!.id,
+      group: areaOf(p) ? "in-" + areaOf(p)!.slug : GROUPS.find((g) => g.test(p, sig))!.id,
       photo: ((u: string) => (wrongForMobile(p, u) ? "" : u))(fixUrl(p.card_image_url || p.hero_image_url)),
     };
   })
@@ -167,11 +177,24 @@ for (const c of collections) {
   if (pick) { c.photo = pick; usedPhotos.add(pick); }
 }
 
+const areaCards = areaList.filter((a: any) => a.m.length).map((a: any) => {
+  const prices = a.m.map((l: any) => num(l.price)).filter(Boolean);
+  const looks = (l: any) => (typeIs(l, "land") ? 0 : 4) + (l.waterfront_type === "oceanfront" ? 2 : 0) + (l.view_type ? 1 : 0); // a home by the water sells an island better than a bare lot
+  const photo = [...a.m].sort((x: any, y: any) => looks(y) - looks(x)).map((l: any) => fixUrl(l.image_url)).find((u: string) => u && !/placehold/i.test(u) && !usedPhotos.has(u)) || "";
+  if (photo) usedPhotos.add(photo);
+  return { title: a.name, href: `/${city}/${a.slug}`, m: a.m, count: a.m.length, from: prices.length ? Math.min(...prices) : 0, median: median(prices), blurb: String(a.intro || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(), photo };
+});
+
 const live = collections.filter((c: any) => c.count > 0);
 const empty = collections.filter((c: any) => c.count === 0);
 const featured = [...live].filter((c: any) => c.group !== "types").sort((a: any, b: any) => a.sort - b.sort || b.count - a.count).slice(0, 3);
 const featuredSet = new Set(featured);
-const groups = GROUPS.map((g) => ({ ...g, items: live.filter((c: any) => c.group === g.id && !featuredSet.has(c)) })).filter((g) => g.items.length);
+const trimmed = (c: any, name: string) => { const t = c.title.toLowerCase().startsWith(name.toLowerCase() + " ") ? c.title.slice(name.length + 1) : c.title; return { ...c, title: t.charAt(0).toUpperCase() + t.slice(1) }; }; // the section already names the island
+const groups: any[] = [
+  ...(areaCards.length > 1 ? [{ id: "by-area", title: `By ${words.one}`, blurb: `Every ${words.one} with homes for sale today.`, items: areaCards }] : []),
+  ...areaList.map((a: any) => ({ id: "in-" + a.slug, title: a.name, blurb: "", href: `/${city}/${a.slug}`, items: live.filter((c: any) => c.group === "in-" + a.slug && !featuredSet.has(c)).map((c: any) => trimmed(c, a.name)) })),
+  ...GROUPS.map((g) => ({ ...g, items: live.filter((c: any) => c.group === g.id && !featuredSet.has(c)) })),
+].filter((g) => g.items.length);
 const totalActive = mobileOnly ? inventory.filter((l: any) => typeIs(l, "mobile")).length : inventory.length;
 const short = (t: string, n = 120) => (t.length > n ? `${t.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : t);
 
@@ -243,7 +266,7 @@ Astro.response.headers.set("Cache-Control", "public, max-age=60, stale-while-rev
       <section class="col-sec" id={g.id}>
         <header class="col-sec__head">
           <h2>{g.title}</h2>
-          <p>{g.blurb}</p>
+          {g.href ? <p><a href={g.href} style="color: var(--accent-text, var(--accent, #2f6f73)); font-weight: 700; text-decoration: none;">All {g.title} homes →</a></p> : <p>{g.blurb}</p>}
         </header>
         <div class="col-grid">
           {g.items.map((c: any) => (

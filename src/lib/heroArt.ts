@@ -1,5 +1,6 @@
 import { palette, styledScene, risoInks } from "./heroStyles"; // banner-style-v1, fernie-styles-v1
 import { injectLandmarks, pickLandmarks } from "./landmarks"; // landmarks-v1
+import { isIslandPlace, islandBanner } from "./islandScenes"; // island-scenes-v1
 // hero-art-v1: wide flat illustration for type/area page banners, in the Local News card style (soft monotone sky, sun, hills, ink-outlined buildings).
 // Pure string SVG. Kind picks the scene; the hue drifts per kind so pages feel related but distinct.
 const hsl = (h: number, s: number, l: number) => {
@@ -343,6 +344,7 @@ export function bannerArt(site: any, kind: string, seed: number, tone: { hue: nu
 function bannerArtBase(site: any, kind: string, seed: number, tone: { hue: number; sat: number; exact?: string }, place = "", slug = "") {
   const style = String(site?.banner_style || "").toLowerCase();
   const accent = String(site?.accent_color || "");
+  if (isIslandPlace(place, slug)) return { ...islandBanner(style, kind, seed, accent, slug), ink: heroArtInk(kind, tone.hue, tone.sat, seed, tone.exact) }; // island-scenes-v1
   if (style && style !== "midcentury") {
     // fernie-styles-v1: Fernie keeps its skyline (ski hill + Three Sisters) and each neighbourhood keeps its own homes in every style
     const fernie = /^fernie$/i.test(String(place || "").trim()) && FERNIE_STYLES.has(style);

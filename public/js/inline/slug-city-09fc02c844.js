@@ -37,13 +37,13 @@
     head.className = "type-area-multi__head";
 
     const title = document.createElement("strong");
-    title.textContent = "Choose one or more areas";
+    title.textContent = "Choose one or more " + (window.__AREA ? window.__AREA.many : "areas");
 
     const clear = document.createElement("button");
     clear.type = "button";
     clear.className = "type-area-multi__option type-area-multi__all";
     const clearLabel = document.createElement("span");
-    clearLabel.textContent = "All neighbourhoods";
+    clearLabel.textContent = "All " + (window.__AREA ? window.__AREA.many : "neighbourhoods");
     const clearCheck = document.createElement("span");
     clearCheck.className = "type-area-multi__check";
     clear.append(clearLabel, clearCheck);
@@ -119,10 +119,10 @@
 
       value.textContent =
         selected.length === 0
-          ? "All Neighbourhoods"
+          ? "All " + (window.__AREA ? window.__AREA.Many : "Neighbourhoods")
           : selected.length === 1
             ? selected[0].textContent
-            : `${selected.length} areas`;
+            : `${selected.length} ${window.__AREA ? window.__AREA.many : "areas"}`;
 
       wrapper.classList.toggle(
         "is-all-selected",

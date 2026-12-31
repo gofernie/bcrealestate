@@ -1394,10 +1394,10 @@
 
       summary.textContent =
         selected.length === 0
-          ? "All Neighbourhoods"
+          ? "All " + (window.__AREA ? window.__AREA.Many : "Neighbourhoods")
           : selected.length === 1
           ? labelText(selected[0])
-          : `${selected.length} neighbourhoods`;
+          : `${selected.length} ${window.__AREA ? window.__AREA.many : "neighbourhoods"}`;
     }
 
     trigger.addEventListener("click", () => {

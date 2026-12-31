@@ -150,6 +150,8 @@ export async function pageSearchMatches(
   if (pf.singleLevel) t("single_level");
   if (pf.updatedKitchen) t("has_updated_kitchen");
   if (pf.oceanView) t("ocean_view");
+  const water = (Array.isArray(pf.waterfront) ? pf.waterfront : []).filter((w: any) => ["oceanfront", "lakefront", "riverfront"].includes(w)); // waterfront-must-v1: any of these
+  if (water.length) { t("waterfront"); conds.push(`waterfront_type=in.(${water.join(",")})`); }
   if (pf.undergroundParking) conds.push(`${encodeURIComponent("raw->details->>parkingFeatures")}=ilike.*underground*`); // parking-field-v1
   if (Number(pf.minKitchens) > 1) conds.push(`kitchen_count=gte.${Number(pf.minKitchens)}`);
   if (Number(pf.minParking) > 0) conds.push(`parking_spaces=gte.${Number(pf.minParking)}`);

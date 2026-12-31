@@ -18,7 +18,8 @@
     if (a.pet && (g.pet === "none" || (a.pet !== "cat" && g.noDogs))) return false;
     return !a.where || a.where.split(",").indexOf(g.ar) > -1;
   }
-  function homeFits(x, a) { return (!+a.budget || x[1] <= +a.budget) && (!a.type || x[8] === a.type) && (!+a.beds || x[5] >= +a.beds) && a.must.every(function (m) { return x[9].indexOf(m) > -1; }); }
+  var WATER = { d: "ocean", e: "lake" }; // oceanfront and lakefront together mean either one
+  function homeFits(x, a) { return (!+a.budget || x[1] <= +a.budget) && (!a.type || x[8] === a.type) && (!+a.beds || x[5] >= +a.beds) && a.must.every(function (m) { return x[9].indexOf(m) > -1 || (WATER[m] && a.must.some(function (o) { return WATER[o] && x[9].indexOf(o) > -1; })); }); }
   function find(over) {
     var a = answers(over), by = C.groups.map(function (g) { return groupFits(g, a) ? { g: g, homes: [] } : null; });
     C.homes.forEach(function (x) { if (by[x[0]] && homeFits(x, a)) by[x[0]].homes.push(x); });
@@ -29,7 +30,8 @@
   function homesIn(f) { return f.now.reduce(function (t, x) { return t + x.homes.length; }, 0); }
   // kind-labels-v1: counts are named after the type picked ("87 condos"), or "homes" for any type
   function kind(f) { return KIND[(f ? f.a : answers()).type] || "home"; }
-  function sum(f) { var n = homesIn(f); return n ? many(n, kind(f)) + " in " + many(f.now.length, C.one, C.many) : ""; }
+  function ON() { return C.one === "island" ? " on " : " in "; }
+  function sum(f) { var n = homesIn(f); return n ? many(n, kind(f)) + ON() + many(f.now.length, C.one, C.many) : ""; }
   function label() { var f = find(); go.textContent = sum(f) ? "Show " + sum(f) : C.kind === "parks" ? (f.all ? "No homes for sale now. See " + many(f.all, C.one, C.many) : "No parks fit") : "Nothing fits today. Get an email instead"; }
 
   // ---- budget steps come from today's asking prices for the kind of home picked: each opens up roughly another sixth of them
@@ -174,7 +176,7 @@
   function showHomes(xs) {
     var homes = []; xs.forEach(function (x) { x.homes.forEach(function (o) { homes.push([x.g, o]); }); }); homes.sort(function (a, b) { return a[1][1] - b[1][1]; });
     view = homes.map(function (k) { return k[1][3]; }); limit = 24; list.textContent = ""; all.hidden = false; all.classList.add("is-back"); all.textContent = "\u2190 Back to the " + C.many;
-    list.append(el("h3", "", xs.length === last.now.length ? (homes.length === 1 ? "1 " + kind(last) : "All " + many(homes.length, kind(last)) + ", lowest price first") : many(homes.length, kind(last)) + " in " + xs.map(function (x) { return x.g.n; }).join(" and ")));
+    list.append(el("h3", "", xs.length === last.now.length ? (homes.length === 1 ? "1 " + kind(last) : "All " + many(homes.length, kind(last)) + ", lowest price first") : many(homes.length, kind(last)) + ON() + xs.map(function (x) { return x.g.n; }).join(" and ")));
     if (!C.rowLinks && xs.length === 1 && xs[0].g.href) { var about = el("a", "pf-about", "About " + xs[0].g.n + " \u2192"); about.href = xs[0].g.href; list.append(about); }
     var g = el("div", "pf-homes"), more = el("button", "pf-more"); more.type = "button"; list.append(g, more);
     function draw() {
@@ -300,13 +302,13 @@
       name = (fit.length === 1 ? fit[0].n : (a.age === "yes" ? "55+ parks" : a.age === "no" ? "Parks without a 55+ rule" : "Mobile home parks") + (pet ? " that take " + pet : "") + (a.where ? ", " + places(a.where) : "")) + cap;
       what = "a new home is listed" + cap + " in " + (fit.length === 1 ? fit[0].n : "any of these " + fit.length + " parks"); c.parks = fit.map(function (g) { return g.s; });
     } else {
-      var kinds = { house: "Houses", condo: "Condos", townhouse: "Townhomes", mobile: "Mobile homes", land: "Lots and land" }, must = a.must.map(function (m) { return { s: "a suite", o: "an ocean view", l: "everything on one level", w: "a shop", h: "a heat pump", a: "air conditioning", f: "a fireplace", u: "underground parking" }[m]; });
-      name = (kinds[a.type] || C.noun.replace(/^./, function (x) { return x.toUpperCase(); })) + (+a.beds ? " with " + a.beds + "+ bedrooms" : "") + (must.length ? (+a.beds ? " and " : " with ") + must.join(" and ") : "") + " in " + (a.where ? places(a.where) : C.place) + cap;
+      var kinds = { house: "Houses", condo: "Condos", townhouse: "Townhomes", mobile: "Mobile homes", land: "Lots and land" }, water = a.must.filter(function (m) { return WATER[m]; }).map(function (m) { return WATER[m]; }), must = a.must.filter(function (m) { return !WATER[m]; }).concat(water.length ? ["water"] : []).map(function (m) { return m === "water" ? water.join(" or ") + " frontage" : { s: "a suite", o: "an ocean view", l: "everything on one level", w: "a shop", h: "a heat pump", a: "air conditioning", f: "a fireplace", u: "underground parking" }[m]; });
+      name = (kinds[a.type] || C.noun.replace(/^./, function (x) { return x.toUpperCase(); })) + (+a.beds ? " with " + a.beds + "+ bedrooms" : "") + (must.length ? (+a.beds ? " and " : " with ") + must.join(" and ") : "") + (a.where ? ON() : " in ") + (a.where ? places(a.where) : C.place) + cap;
       what = "a new one is listed that fits: " + name.charAt(0).toLowerCase() + name.slice(1);
       if (+a.beds) c.beds = a.beds; if (a.where) { // drawn areas go by name; the rest by the names the MLS files their homes under
         c.area = []; a.where.split(",").forEach(function (s) { var g = C.groups.find(function (x) { return x.ar === s; }) || {}, more = g.al || []; if (g.href || !more.length) c.area.push(s.replace(/-/g, " ")); c.area = c.area.concat(more); });
       }
-      var ft = {}; a.must.forEach(function (m) { ft[{ s: "suite", o: "oceanView", l: "singleLevel", w: "shop", h: "heatPump", a: "ac", f: "fireplace", u: "undergroundParking" }[m]] = true; }); if (a.must.length) c.features = ft;
+      var ft = {}; if (water.length) ft.waterfront = water.map(function (w) { return w + "front"; }); a.must.forEach(function (m) { if (!WATER[m]) ft[{ s: "suite", o: "oceanView", l: "singleLevel", w: "shop", h: "heatPump", a: "ac", f: "fireplace", u: "undergroundParking" }[m]] = true; }); if (a.must.length) c.features = ft;
     }
     var u = new URL(parks ? "/mobile-home-parks-in-nanaimo" : homeUrl, location.origin); u.searchParams.set("finder", "1"); if (siteQs) u.searchParams.set("siteDomain", siteQs);
     C.questions.forEach(function (q) { var v = q.k === "must" ? a.must.join("") : a[q.k]; if (v) u.searchParams.set("f_" + q.k, v); }); c.url = u.href; watch = { name: name, criteria: c };

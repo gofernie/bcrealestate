@@ -5,6 +5,7 @@ import { mobileHomeParks } from "../data/mobileHomeParks";
 import { refreshParks, parkForListing } from "./parks";
 import { addressText, looksLikeLand, notReallyMobile } from "./listingKind";
 import { countable, FRACTION, inBoundary } from "./areaCardFacts";
+import { areaWords } from "./areaWords"; // area-words-v1
 import { currentFocus, focusAllowsType, focusWords } from "./siteFocus";
 
 const slugify = (v: any) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -53,17 +54,19 @@ const BOARD = /^(pq|cr|cv|pa|sk|co|du|isl|na)\s+/; // the board's own code in fr
 const areaName = (raw: string) => /^(unknown|other|none|n\/?a)$/i.test(raw) ? "" : title(raw.replace(BOARD, "").replace(/\(?town of\)?$/, "").replace(/\bvill\b/, "village").replace(/\bpnt\b/, "point").replace(/\brd\b/, "road")).replace(/'S\b/g, "'s");
 const TYPES: [string, string][] = [["house", "House"], ["condo", "Condo"], ["townhouse", "Townhome"], ["mobile", "Mobile home"], ["land", "Lot or land"]];
 // each must-have is a column the saved-search emails can check too (pageSearch.ts "features")
-const MUSTS: [string, string, string][] = [["s", "has_suite", "Suite"], ["o", "ocean_view", "Ocean view"], ["l", "single_level", "One level"], ["w", "has_shop", "Shop"], ["h", "has_heat_pump", "Heat pump"], ["a", "has_ac", "Air conditioning"], ["f", "has_fireplace", "Fireplace"], ["u", "underground", "Underground parking"]];
+const MUSTS: [string, string, string][] = [["s", "has_suite", "Suite"], ["o", "ocean_view", "Ocean view"], ["d", "oceanfront", "Oceanfront"], ["e", "lakefront", "Lakefront"], ["l", "single_level", "One level"], ["w", "has_shop", "Shop"], ["h", "has_heat_pump", "Heat pump"], ["a", "has_ac", "Air conditioning"], ["f", "has_fireplace", "Fireplace"], ["u", "underground", "Underground parking"]];
 // must-fit-v1: what makes sense to ask for each type, best first. A condo is always one level and has no suite or shop.
-const MUST_FOR: Record<string, string> = { "": "solw", house: "solwhf", condo: "uofa", townhouse: "olfh", mobile: "whfo", land: "o" };
+const MUST_FOR: Record<string, string> = { "": "sodelw", house: "sodelwhf", condo: "uodefa", townhouse: "odelfh", mobile: "whfode", land: "ode" };
+const OWN = "ude"; // worked out below from the MLS boxes, not columns of their own
 
-async function areasFinder(db: any, city: string) {
+async function areasFinder(db: any, city: string, site: any) {
+  const w = areaWords(site, city);
   const f = currentFocus(), cityTitle = title(city), place = focusWords(cityTitle).place;
   const keys = [...new Set(["saanich-east", "saanich-west"].includes(city) ? [city, city.replace(/-/g, " "), "saanich"]
     : city === "comox" ? ["comox", "courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"]
     : city === "nanaimo" ? ["nanaimo", "lantzville"] : [city, city.replace(/-/g, " ")])]; // same towns as the listings
   const [rows, bounds] = await Promise.all([
-    db.from("listing_rows").select(`${BASE}, normalized_area, property_type, description, ${MUSTS.filter((m) => m[0] !== "u").map((m) => m[1]).join(", ")}, parking:raw->details->>parkingFeatures`).eq("status", "A").in("normalized_city", keys).limit(2000),
+    db.from("listing_rows").select(`${BASE}, normalized_area, property_type, description, ${MUSTS.filter((m) => !OWN.includes(m[0])).map((m) => m[1]).join(", ")}, waterfront, waterfront_type, parking:raw->details->>parkingFeatures`).eq("status", "A").in("normalized_city", keys).limit(2000),
     db.from("area_boundaries").select("area_slug, area_name, polygon_geojson").in("city", [city, city.replace(/-/g, " ")]),
   ]);
   if (rows.error) throw rows.error;
@@ -73,6 +76,8 @@ async function areasFinder(db: any, city: string) {
   const homes: any[] = [], found: any[] = [];
   for (const l of countable((rows.data || []) as any[])) {
     l.underground = /underground/i.test(String(l.parking || "")); // the MLS Parking box, never the ad (parkingField.ts)
+    const water = /^(true|yes|y|1)$/i.test(String(l.waterfront ?? "")) ? String(l.waterfront_type || "").toLowerCase() : ""; // waterfront-must-v1: the MLS Waterfront box only, never the view or the ad
+    l.oceanfront = water === "oceanfront"; l.lakefront = water === "lakefront";
     if (!l.mls_number || !(Number(l.price) > 0)) continue;
     if (Number(l.price) < 500000 && FRACTION.test(String(l.description || ""))) continue; // a share of a home isn't a home at that price
     // the same type and area rules as the site's search, so an email alert finds the same homes
@@ -108,24 +113,25 @@ async function areasFinder(db: any, city: string) {
   // a must-have is only worth asking when some homes have it and some don't
   const mustFor = Object.fromEntries(Object.entries(MUST_FOR).map(([type, keys]) => {
     const of = homes.filter((h) => !type || h[8] === type);
-    return [type, [...keys].filter((k) => { if (k === "o" && (f?.waterfront || f?.view)) return false; const n = of.filter((h) => h[9].includes(k)).length; return n >= 3 && n < of.length * 0.9; }).join("")];
+    return [type, [...keys].filter((k) => { if (k === "o" && (f?.waterfront || f?.view)) return false; if (k === "d" || k === "e") return !f?.waterfront && homes.some((h) => h[9].includes(k)); /* waterfront is asked for every type wherever the town has any */ const n = of.filter((h) => h[9].includes(k)).length; return n >= 3 && n < of.length * 0.9; }).join("")];
   }));
   const musts = MUSTS.filter(([k]) => Object.values(mustFor).some((v) => v.includes(k)));
   const named = groups.filter((g) => g.s !== "other").sort((a, b) => a.n.localeCompare(b.n));
+  const isles = named.length > 1 && named.every((g) => / Islands?$/.test(g.n)); // the Gulf Islands: "in 3 islands", not neighbourhoods
   return {
-    kind: "areas", one: "neighbourhood", many: "neighbourhoods", place, noun: focusWords(cityTitle).noun, rowLinks: false, groups, homes,
+    kind: "areas", one: isles ? "island" : w.one, many: isles ? "islands" : w.many, place, noun: focusWords(cityTitle).noun, rowLinks: false, groups, homes,
     note: "", empty: "Nothing for sale fits all of that today. Try taking off one answer, or get an email when one comes up.",
     questions: [
       ...(types.length > 1 ? [{ k: "type", ui: "pills", label: "What kind of home?", opts: [["", "Any"], ...types] }] : []),
       { k: "beds", ui: "pills", label: "How many bedrooms?", opts: [["", "Any"], ["1", "1+"], ["2", "2+"], ["3", "3+"], ["4", "4+"]] },
       { k: "budget", ui: "select", label: "Budget", opts: [["", "Any price"]] },
-      ...(named.length > 1 ? [{ k: "where", ui: "select", multi: true, label: "Part of town", opts: [["", `Anywhere in ${place}`], ...named.map((g) => [g.s, g.n])] }] : []),
+      ...(named.length > 1 ? [{ k: "where", ui: "select", multi: true, label: isles ? "Which island?" : w.own ? `Which ${w.one}?` : "Part of town", opts: [["", isles || w.own ? `Any ${isles ? "island" : w.one}` : `Anywhere in ${place}`], ...named.map((g) => [g.s, g.n])] }] : []),
       ...(musts.length ? [{ k: "must", ui: "checks", label: "Anything you must have?", by: mustFor, opts: musts.map((m) => [m[0], m[2]]) }] : []),
     ],
   };
 }
 
-export async function finderData(kind: "parks" | "areas", city: string) {
+export async function finderData(kind: "parks" | "areas", city: string, site: any = null) {
   const db = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
-  return kind === "parks" ? parksFinder(db) : areasFinder(db, city);
+  return kind === "parks" ? parksFinder(db) : areasFinder(db, city, site);
 }

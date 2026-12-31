@@ -30,8 +30,13 @@ if (!site) {
   const [like] = must(await db.from("sites").select("*").eq("domain", "bc.realestate").eq("city", "columbia-valley")); // same kind of page: one market, several towns
   if (!like) { console.error("Stopped: couldn't find the Columbia Valley page to copy the settings from."); process.exit(1); }
   const { id, created_at, updated_at, ...row } = like;
-  Object.assign(row, { city: "gulf-islands", primary_city: "gulf-islands", site_name: "Gulf Islands Homes", accent_color: "#2f6f73", hero_images_by_city: { "gulf-islands": [] }, featured_listing_mls: null, featured_listing_images: null, hero_image_url: null, hero_images: [] });
+  Object.assign(row, { city: "gulf-islands", primary_city: "gulf-islands", site_name: "Gulf Islands Homes", accent_color: "#2f6f73", hero_images_by_city: { "gulf-islands": [] }, hero_image_url: null, hero_images: [] });
+  delete row.featured_listing_mls; delete row.featured_listing_images; // left out, so the table's own defaults apply
   await save("page bc.realestate/gulf-islands", async () => { const r = await db.from("sites").insert(row).select("id").single(); site = r.data; return r; });
+}
+if (site?.id) {
+  const [now] = must(await db.from("sites").select("featured_listing_mls, hero_image_url").eq("id", site.id));
+  if (!now.featured_listing_mls && !now.hero_image_url) await save("hero photo: a new island home every day", () => db.from("sites").update({ featured_listing_mls: "daily" }).eq("id", site.id));
 }
 const [nanaimo] = must(await db.from("sites").select("id").eq("domain", "bc.realestate").eq("city", "nanaimo"));
 const have = new Set(must(await db.from("area_boundaries").select("city, area_slug").in("city", ["gulf-islands", "nanaimo"])).map((r) => `${r.city}/${r.area_slug}`));

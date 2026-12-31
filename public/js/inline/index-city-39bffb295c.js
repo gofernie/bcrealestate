@@ -2,7 +2,7 @@ function shortAreaLabel__v1(label, forButton) {
   const parts = String(label || "").split(/\s+&\s+/).map((s) => s.trim()).filter(Boolean);
   if (parts.length <= 2) return parts.join(" & ") || String(label || "");
   if (parts.length === 3) return parts[0] + ", " + parts[1] + " & " + parts[2];
-  return forButton ? "these areas" : "these " + parts.length + " areas";
+  return forButton ? "these " + (window.__AREA ? window.__AREA.many : "areas") : "these " + parts.length + " " + (window.__AREA ? window.__AREA.many : "areas");
 }
 function fitBtn__v1(b) {
   if (!b) return;
@@ -742,7 +742,7 @@ const selectedFeatures = String(document.querySelector(".story-blank[data-story-
 
   const cityTitle = titleCase(city || "Nanaimo");
   const mainScope = selectedAreaTitle || `All ${cityTitle}`;
-  const resultsScope = selectedAreaTitle || "All Areas";
+  const resultsScope = selectedAreaTitle || window.__AREA ? "All " + window.__AREA.Many : "All Areas";
 
   const mainListingsTitle =
     document.getElementById("home-listings-title");
