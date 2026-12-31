@@ -11,6 +11,7 @@ import { isAgentSite, namesPortal, portalUrl, portalSiteId } from "../../lib/por
 import { isOwnCopy } from "../../lib/copySimilarity"; // copy-similarity-v1
 import { cardArea } from "../../lib/cardArea";
 import { polygonRings, insidePolygon } from "../../lib/intentCounts";
+import { saanichFilter } from "../../lib/saanichSplit"; // saanich-split-v1
 import { createClient } from "@supabase/supabase-js";
 import { cachedFetch } from "../../lib/cachedFetch";
 import Layout from "../../layouts/Layout.astro";
@@ -1453,7 +1454,8 @@ const { data: navRowsAll = [] } =
 // polygon-nav-v1: dropdown counts follow the page's shapes (and its type list on multi-type pages); area pages unchanged
 const navPolygonRings = page?.area ? [] : polygonRings(page?.polygon_geojson);
 const navPageTypes = String(page?.property_type || "").toLowerCase().split(",").map((t) => t.trim()).filter(Boolean);
-const navRows = (navRowsAll || []).filter((row: any) =>
+const inSaanichHalf = await saanichFilter(city, supabase);
+const navRows = (navRowsAll || []).filter(inSaanichHalf).filter((row: any) =>
   (!navPolygonRings.length || insidePolygon(row, navPolygonRings)) &&
   (navPageTypes.length < 2 || navPageTypes.includes(String(row.normalized_type || "").toLowerCase())) &&
   (!isMobileHomeSite || String(row.normalized_type || "").toLowerCase() === "mobile") /* nav-mobile-counts-v1 */
@@ -1990,7 +1992,7 @@ const priceBandInventoryRows =
           (area) => listingArea === normaliseArea(area)
         );
       })
-    : (await query).data || [];
+    : ((await query).data || []).filter(inSaanichHalf);
 
 const priceUnderMatch =
   String(filterPrice || "").match(
@@ -2214,6 +2216,7 @@ console.log(
 
 if (city === "nanaimo") await refreshParks(); // park-rule-v1: a 55+ page only lists homes in 55+ parks
 if (is55Page(page)) rawListings = (rawListings || []).filter(in55Park);
+rawListings = (rawListings || []).filter(inSaanichHalf);
 let listings = rawListings || [];
 if (page.area && hasPolygonSearch && useHomepageListingPipeline && pageKind === "area" && districtAreas.length === 0) listings = listings.filter((l: any) => Number.isFinite(Number(l.lat)) && Number.isFinite(Number(l.lng)) && pointInPolygon([Number(l.lng), Number(l.lat)], pagePolygonGeojson)); // area-polygon-count-v1
 if (effectivePropertyType === "land") listings = listings.filter(looksLikeLandRow); // land-pages-v1
@@ -2938,7 +2941,7 @@ try {
   /* facts-waterfront-v1: match listing waterfront / view filters */ if (filterWaterfrontType === "any" || filterWaterfrontType === "waterfront") fq = fq.eq("waterfront", true); else if (filterWaterfrontType) fq = fq.eq("waterfront", true).eq("waterfront_type", filterWaterfrontType); if (page?.requires_ocean_view) fq = fq.eq("ocean_view", true); if (filterViewType) fq = fq.ilike("view_type", `%${filterViewType}%`);
   /* suite-filter-v1 facts */ if (page?.requires_suite) fq = fq.eq("has_suite", true);
   const { data: factRows } = await fq.range(0, 4999); /* facts-lot-filter-v1: respect ?minLotSqft= in filter counts */ const factMinLot = Number(filterMinLotSqft || 0); /* facts-lot-filter-v2: include intent page min_lot_sqft */ const factLotOk = (r: any) => !factMinLot || Number(r.lot_size_sqft || 0) >= factMinLot; /* facts-lot-filter-v3: sqft only, matches listing query */
-  /* facts-dedupe-v1 */ filterFacts = (() => { const seen = new Set(); return (factRows || []).filter((r: any) => effectivePropertyType !== "land" || looksLikeLandRow(r)).filter((r: any) => /* polygon-facts-v2 */ !navPolygonRings.length || insidePolygon(r, navPolygonRings)).filter(factLotOk).filter((r: any) => { /* facts-land-check-v2 */ if (!(useHomepageListingPipeline && effectivePropertyType === "house") || String(r.normalized_type || "") !== "house") return true; const ad = String(r.address || ""); const t = (ad + " " + (r.property_type || "") + " " + (r.description || "")).toLowerCase(); return !(/^\s*(lot|lt)\b/i.test(ad) || /\b(vacant land|bare land|building lot|residential lot|development lot|land only|lot for sale)\b/i.test(t) || /\b(vacant|bare|building|residential|serviced)\s+lot\b/i.test(t)); }).filter((r: any) => { const k = String(r.mls_number || "").trim().toUpperCase() || (String(r.address || "").toLowerCase().replace(/[^a-z0-9]/g, "") + "|" + (Number(r.price) || 0)); if (!k || k === "|0") return true; if (seen.has(k)) return false; seen.add(k); return true; }); })().filter((r: any) => effectivePropertyType !== "mobile" || !notReallyMobile(r.mls_number, r.address)).filter((r: any) => !is55Page(page) || in55Park(r)) /* same homes as the page lists */.map((r: any) => [Number(r.price) || 0, Number(r.beds) || 0, Number(r.baths) || 0, String(r.normalized_type || ""), String(r.normalized_area || "").toLowerCase().replace(/-/g, " ").trim()]);
+  /* facts-dedupe-v1 */ filterFacts = (() => { const seen = new Set(); return (factRows || []).filter(inSaanichHalf).filter((r: any) => effectivePropertyType !== "land" || looksLikeLandRow(r)).filter((r: any) => /* polygon-facts-v2 */ !navPolygonRings.length || insidePolygon(r, navPolygonRings)).filter(factLotOk).filter((r: any) => { /* facts-land-check-v2 */ if (!(useHomepageListingPipeline && effectivePropertyType === "house") || String(r.normalized_type || "") !== "house") return true; const ad = String(r.address || ""); const t = (ad + " " + (r.property_type || "") + " " + (r.description || "")).toLowerCase(); return !(/^\s*(lot|lt)\b/i.test(ad) || /\b(vacant land|bare land|building lot|residential lot|development lot|land only|lot for sale)\b/i.test(t) || /\b(vacant|bare|building|residential|serviced)\s+lot\b/i.test(t)); }).filter((r: any) => { const k = String(r.mls_number || "").trim().toUpperCase() || (String(r.address || "").toLowerCase().replace(/[^a-z0-9]/g, "") + "|" + (Number(r.price) || 0)); if (!k || k === "|0") return true; if (seen.has(k)) return false; seen.add(k); return true; }); })().filter((r: any) => effectivePropertyType !== "mobile" || !notReallyMobile(r.mls_number, r.address)).filter((r: any) => !is55Page(page) || in55Park(r)) /* same homes as the page lists */.map((r: any) => [Number(r.price) || 0, Number(r.beds) || 0, Number(r.baths) || 0, String(r.normalized_type || ""), String(r.normalized_area || "").toLowerCase().replace(/-/g, " ").trim()]);
 } catch (e) { filterFacts = []; }/* type-dom-freshness-v1 */
 const typePageDomValues = __statListings
   .map((listing: any) => { const t = new Date(listing.listed_at || "").getTime(); return Number.isFinite(t) ? Math.max(0, Math.round((Date.now() - t) / 86400000)) : null; })
@@ -3904,7 +3907,7 @@ const __socialOg = __ogRaw ? new URL(__ogRaw, Astro.url.origin).href : "";
     : '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
 </script>
 <Layout ogImage={__socialOg}
-  canonical={__portalCanonical || undefined}
+  canonical={__portalCanonical || (isGvIntentRewrite ? new URL(`/greater-victoria/${slug}`, Astro.url.origin).href : undefined) /* gv-canonical-v1 */}
   robots={__thinRobots || undefined}
   title={socialTitle}
   accentColor={accentColor}
@@ -10305,16 +10308,16 @@ grid-template-columns: 30px minmax(0, 1fr);
         <section class:list={["type-hero", { "type-hero--banner": isDedicatedTypePage }]}>
           {isDedicatedTypePage && <div class="type-hero__art" aria-hidden="true" style={`--art-bg:${typeBannerBg}`} set:html={typeBannerSvg + __peekHtml} />}
           <div class="type-hero__copy">
-            <Breadcrumbs city={city} site={site} crumbs={[{ label: String(heroHeading || `${titleCase(city)} ${typePageLabel}`) }]} />
+            <Breadcrumbs city={city} site={site} crumbs={[{ label: String(heroHeading || `${titleCase(String(city).replace(/-/g, " "))} ${typePageLabel}`) }]} />
             <p class="type-hero__eyebrow">
               {String(page?.eyebrow || "").trim() || `${titleCase(String(city).replace(/-/g, " "))} Real Estate`}
             </p>
 
-   <h1>{heroHeading || `${titleCase(city)} ${typePageLabel}`}<span>.</span></h1>
+   <h1>{heroHeading || `${titleCase(String(city).replace(/-/g, " "))} ${typePageLabel}`}<span>.</span></h1>
 
 <p>
   {heroIntro ||
-    `Browse every ${typePageSingular} currently for sale in ${titleCase(city)}. Compare prices, features, locations and new listings as they reach the market.`}
+    `Browse every ${typePageSingular} currently for sale in ${titleCase(String(city).replace(/-/g, " "))}. Compare prices, features, locations and new listings as they reach the market.`}
 </p>
 
             {hasFinder && isDedicatedTypePage && <button type="button" class="hf-cta" data-home-finder {...finderStart}>Find my home</button>}
@@ -10348,7 +10351,7 @@ grid-template-columns: 30px minmax(0, 1fr);
   <div
     id="type-hero-map"
     class="type-map-card__canvas"
-    aria-label={`${titleCase(city)} ${typePageLabel} map preview`}
+    aria-label={`${titleCase(String(city).replace(/-/g, " "))} ${typePageLabel} map preview`}
   ></div>
       </div>
     </section>
@@ -10600,11 +10603,11 @@ grid-template-columns: 30px minmax(0, 1fr);
   style="margin:0;font-family:var(--serif);font-size:clamp(1.2rem,2vw,1.6rem);font-weight:500;letter-spacing:-0.02em;"
 >
   {isDedicatedTypePage
-    ? `${titleCase(city)} ${focusFeature() ? titleCase(focusFeature()) + " " : ""}${dedicatedTypeLabel}`
+    ? `${titleCase(String(city).replace(/-/g, " "))} ${focusFeature() ? titleCase(focusFeature()) + " " : ""}${dedicatedTypeLabel}`
     : pageKind === "intent"
       ? `${listingCount} ${String(page.hero_heading || "").replace(/\|/g, " ").replace(new RegExp(titleCase(String(city || "").split("-").join(" ")), "i"), "").replace(/\s+/g, " ").trim() || "Listings"} for Sale in ${titleCase(String(city || "").split("-").join(" "))}`
       : [
-          titleCase(city),
+          titleCase(String(city).replace(/-/g, " ")),
           page.area ? titleCase(page.area) : "",
           titleCase(focusFeature()),
           normalizedPropertyType
@@ -10980,7 +10983,7 @@ grid-template-columns: 30px minmax(0, 1fr);
     aria-label={`${listings.length} listings found`}
     style="display:block;margin:12px 0 0;font-size:.9rem;font-weight:600;color:#355c64;font-variant-numeric:tabular-nums;"
   >{listings.length} {listings.length === 1 ? "home" : "homes"}</output>
-<script is:inline src="/js/inline/slug-city-09fc02c844.js?v=3"></script>
+<script is:inline src="/js/inline/slug-city-09fc02c844.js?v=4"></script>
 <script is:inline src="/js/inline/slug-city-1f3b6cdcd1.js"></script>
 <script is:inline>/* early-bar-v1 */document.documentElement.classList.add('bar-early');performance.mark('bar-early');</script>
 <script is:inline src="/js/inline/slug-city-e76c5717fc.js"></script>
@@ -11431,7 +11434,7 @@ data-type={String(listing?.normalized_type || listing?.property_type || page.pro
   </a>
 </div>
   <div class="card-city">{cardArea(listing) && <span class="card-area">{cardArea(listing) + " \u00b7 "}</span>}
-    {city.charAt(0).toUpperCase() + city.slice(1)}
+    {titleCase(String(city).replace(/-/g, " "))}
   </div>
   <div class="meta listing-meta">
   <span>{listing.beds || "-"} bd</span>
@@ -11487,7 +11490,7 @@ data-type={String(listing?.normalized_type || listing?.property_type || page.pro
         <article class:list={["area-flow__overview", { "area-flow__overview--compact": false }]} id="area-overview"> {/* overview-compact-v1 */}
           <p class="area-flow__eyebrow">{areaWords(site, city).own ? areaWords(site, city).One : "Area"} overview</p>
           <h2>Living in {titleCase(page.area || city)}</h2>
-          {/* overview-first-para-v1: the guide's first paragraph lives here; the guide below starts from paragraph two */}<p>{String(page.neighbourhood_copy || "").split(/\n\n|\r\n\r\n/).map((x) => x.trim()).filter(Boolean)[0] || page.intro_copy || page.seo_intro || `${titleCase(page.area || city)} is ${areaWords(site, city).a} in ${titleCase(city)} with homes, local services and everyday amenities nearby.`}</p>
+          {/* overview-first-para-v1: the guide's first paragraph lives here; the guide below starts from paragraph two */}<p>{String(page.neighbourhood_copy || "").split(/\n\n|\r\n\r\n/).map((x) => x.trim()).filter(Boolean)[0] || page.intro_copy || page.seo_intro || `${titleCase(page.area || city)} is ${areaWords(site, city).a} in ${titleCase(String(city).replace(/-/g, " "))} with homes, local services and everyday amenities nearby.`}</p>
           <p class="area-flow__links" style="display:flex !important;flex-wrap:wrap !important;gap:8px 0 !important;"><a href="#type-listings" style="margin-right:28px !important;">Back to the {listingCount} listings ↑</a>{(!hybridGuide && showGuideCopy() && String(page.neighbourhood_copy || "").trim()) && <a href="#guide">Read the {titleCase(page.area || city).replace(/^The\s+/i, "")} guide ↓</a>}</p>
 
 <!-- census-in-area-overview -->
@@ -12820,7 +12823,7 @@ function __rawAddr5(v) {
         )
         .filter(Boolean);
       const cityRaw = String(listing.normalized_city || listing.city || dataEl.dataset.city || "nanaimo");
-      const cityLabel = cityRaw.charAt(0).toUpperCase() + cityRaw.slice(1);
+      const cityLabel = cityRaw.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
       /* type-area-card-brokerage-v1 */
       const brokerage = String(
@@ -13359,11 +13362,11 @@ function __rawAddr5(v) {
         <h2 id="intent-top-guide-heading">
           {
             page.waterfront_type === "lakefront"
-              ? `Lakefront living in ${titleCase(city)}`
+              ? `Lakefront living in ${titleCase(String(city).replace(/-/g, " "))}`
               : page.waterfront_type === "oceanfront"
-                ? `Oceanfront living in ${titleCase(city)}`
+                ? `Oceanfront living in ${titleCase(String(city).replace(/-/g, " "))}`
                 : page.waterfront_type === "riverfront"
-                  ? `Riverfront living in ${titleCase(city)}`
+                  ? `Riverfront living in ${titleCase(String(city).replace(/-/g, " "))}`
                   : (String(page?.seo_heading || "").trim() || `About this ${titleCase(String(city || "").split("-").join(" "))} search`)
           }
         </h2>
@@ -13471,7 +13474,7 @@ function __rawAddr5(v) {
 
 {pageKind === "area" && areaLinks.length > 1 && (
   <div style="margin:0 0 28px;">
-    <h3 style="margin-bottom:12px;">Explore other {areaWords(site, city).own ? "" : titleCase(city) + " "}{areaWords(site, city).many}</h3>
+    <h3 style="margin-bottom:12px;">Explore other {areaWords(site, city).own ? "" : titleCase(String(city).replace(/-/g, " ")) + " "}{areaWords(site, city).many}</h3>
     <div style="display:flex;flex-wrap:wrap;gap:8px;">
       {areaLinks
 .filter((a) => a.href !== buildContentHref(slug, "area"))
@@ -13487,7 +13490,7 @@ function __rawAddr5(v) {
 
 {pageKind === "area" && navIntentPages.length > 0 && (
   <div style="margin:0 0 28px;">
-    <h3 style="margin-bottom:12px;">Browse by property type in {titleCase(city)}</h3>
+    <h3 style="margin-bottom:12px;">Browse by property type in {titleCase(String(city).replace(/-/g, " "))}</h3>
     <div style="display:flex;flex-wrap:wrap;gap:8px;">
       {navIntentPages.filter((p: any, i: number, arr: any[]) => arr.findIndex((q: any) => String(q.nav_label || q.hero_heading || q.slug).toLowerCase() === String(p.nav_label || p.hero_heading || p.slug).toLowerCase()) === i).slice(0, 6).map((p: any) => ( /* chip-dedupe-v1 */
         <a href={buildContentHref(p.slug)} style="display:inline-flex;align-items:center;padding:7px 14px;border-radius:6px;border:0.5px solid rgba(0,0,0,0.12);background:#fff;color:var(--ink);font-size:0.84rem;font-weight:650;text-decoration:none;">
@@ -14301,7 +14304,7 @@ function __rawAddr5(v) {
 
   <script is:inline src="/js/inline/slug-city-68c458f7f3-n2.js?v=focus2"></script>
 
-    <script is:inline src="/js/inline/slug-city-8178c0d20f.js?v=5"></script>
+    <script is:inline src="/js/inline/slug-city-8178c0d20f.js?v=6"></script>
 <style is:global>
   /* intent-save-card-v1 */
   .interrupt-card.has-hs { padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; display: flex !important; }

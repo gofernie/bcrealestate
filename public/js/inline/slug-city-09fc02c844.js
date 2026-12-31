@@ -17,7 +17,7 @@
 
     const fieldLabel = document.createElement("span");
     fieldLabel.className = "type-area-multi__label";
-    fieldLabel.textContent = "Area";
+    fieldLabel.textContent = window.__AREA ? window.__AREA.one.charAt(0).toUpperCase() + window.__AREA.one.slice(1) : "Area";
 
     const value = document.createElement("span");
     value.className = "type-area-multi__value";

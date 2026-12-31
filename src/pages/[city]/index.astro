@@ -67,13 +67,13 @@ const supabase = createClient(
 /* home-prefetch-v1: these queries only need the city (or the site domain), so they all start here at once instead of one after another further down. Each is still awaited where it was. */
 const __pf_waterfront: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
   .from("listing_rows")
-  .select("waterfront_type")
+  .select("waterfront_type, lat, lng")
   .eq("status", "A")
   .in("normalized_city", listingCityKeys)
   .eq("waterfront", true)).catch((error: any) => ({ data: null, error })) : null;
 const __pf_view: any = (!isGreaterVictoriaMarket) ? Promise.resolve(supabase
   .from("listing_rows")
-  .select("view_type")
+  .select("view_type, lat, lng")
   .eq("status", "A")
   .in("normalized_city", listingCityKeys)
   .not("view_type", "is", null)).catch((error: any) => ({ data: null, error })) : null;
@@ -194,6 +194,8 @@ function pointInSaanichDistrictBoundary(
   });
 }
 
+// saanich-split-v1: the same split for the page's counts
+const saanichHalf = (res: any) => (isSaanichDistrictMarket && res?.data ? { ...res, data: res.data.filter((r: any) => isSaanichEastListing(r)) } : res);
 const isSaanichEastListing = (listing: any) =>
   pointInSaanichDistrictBoundary(
     Number(listing?.lat),
@@ -206,7 +208,7 @@ const {
   error: waterfrontInventoryError,
 } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings.filter((row: any) => row.waterfront === true), error: null }
-  : await __pf_waterfront;
+  : saanichHalf(await __pf_waterfront);
 
 if (waterfrontInventoryError) {
   console.error(
@@ -266,7 +268,7 @@ const {
   error: viewInventoryError,
 } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings.filter((row: any) => row.view_type), error: null }
-  : await __pf_view;
+  : saanichHalf(await __pf_view);
 
 if (viewInventoryError) {
   console.error(
@@ -1151,7 +1153,7 @@ const { data: intentPageRows } = await intentPagesQuery;
 
 const { data: relatedIntentCardInventory = [] } = isGreaterVictoriaMarket
   ? { data: greaterVictoriaData.listings }
-  : await __pf_relatedInv;
+  : saanichHalf(await __pf_relatedInv);
 
 function shortenIntentTitle(title: string) {
   title = String(title || "").split("|").map((x) => x.trim()).filter(Boolean).join(" "); // pipe-title-v1: "|" is a line-break hint in the hero, never part of a card title
@@ -2425,9 +2427,9 @@ const dailyFeatured = isDaily(featuredListingMls) || noHeroOfItsOwn;
 if (dailyFeatured) {
   let pool: any[] = isGreaterVictoriaMarket ? greaterVictoriaData.listings : [];
   if (!isGreaterVictoriaMarket) {
-    const { data, error } = await supabase.from("listing_rows").select("mls_number, address, price, normalized_type, image_url").eq("status", "A").in("normalized_city", listingCityKeys).limit(1000);
+    const { data, error } = await supabase.from("listing_rows").select("mls_number, address, price, normalized_type, image_url, lat, lng").eq("status", "A").in("normalized_city", listingCityKeys).limit(1000);
     if (error) console.error("daily home", error.message);
-    pool = data || [];
+    pool = saanichHalf({ data }).data || [];
   }
   featuredListingMls = dailyHome(pool, `${siteRow?.id || ""}:${routeCity}`);
 }
@@ -2611,7 +2613,7 @@ const perfFeaturedSrcSet = featuredImage ? perfSrcSet(featuredImage, [480, 800, 
 /* hero-facts-v1 */
 let heroFacts: any[] = []; let heroSlugs: string[] = [];
 try {
-  const { data: hf } = await __pf_heroFacts; /* hero-facts-v2 */
+  const { data: hf } = saanichHalf(await __pf_heroFacts); /* hero-facts-v2 */
   /* hero-facts-v3: same rules as /api/home-listings */
   const heroCity = String(Astro.params.city || "").toLowerCase();
   const { data: hb } = await __pf_heroBounds;
@@ -4313,7 +4315,7 @@ data-liked-tags="[]"
                     <div class="card-body">
                       <div class="price">{price}</div>
                       <div class="address">{address}</div>
-<div class="card-city">{cardArea(listing) && <span class="card-area">{cardArea(listing) + " \u00b7 "}</span>}{(city || "Nanaimo").replace(/\b\w/g, (char) => char.toUpperCase())}</div>
+<div class="card-city">{cardArea(listing) && <span class="card-area">{cardArea(listing) + " \u00b7 "}</span>}{(city || "Nanaimo").replace(/-/g, " ").replace(/\b\w/g, (char) => char.toUpperCase())}</div>
                       <div class="meta">
                         <span>{beds || "-"} bd</span>
                         <span>{baths || "-"} ba</span>

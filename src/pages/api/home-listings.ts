@@ -360,6 +360,7 @@ const getMobileHomePark = (address: unknown) => {
 
   return matchingParks[0]?.park;
 };
+import { saanichFilter } from "../../lib/saanichSplit"; // saanich-split-v1
 export const GET: APIRoute = async ({ request }) => {
   const url = new URL(request.url);
   if (/[?&](age55|otherPark|petsAllowed|parks)=/.test(url.search)) await refreshParks();
@@ -458,7 +459,8 @@ export const GET: APIRoute = async ({ request }) => {
 
   if (styles.length) query = query.in("home_style", styles);
   if (ids.length) query = query.in("mls_number", ids);
-  const { data, error } = await query;
+  const { data: allCityRows, error }: any = await query;
+  const data: any[] | null = id || ids.length ? allCityRows : (allCityRows || []).filter(await saanichFilter(city, supabase)); // looking up named homes is never narrowed
   if (error) {
     console.error("home-listings query failed:", error);
     return new Response(JSON.stringify({ error: error.message, listings: [], markers: [], total: 0 }), {

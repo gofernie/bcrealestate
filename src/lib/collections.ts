@@ -21,12 +21,20 @@ export async function collectionInventory(city: string): Promise<any[]> {
   const mk = focusKey() + c; // site-focus-v1
   const hit = memo.get(mk);
   if (hit && hit.exp > Date.now()) return hit.rows;
-  const keys = Array.from(new Set([c, c.replace(/-/g, " "), ...(c === "nanaimo" ? ["lantzville"] : [])])); // lantzville-in-nanaimo: same as the pages
+  if (c === "greater-victoria") { // gv-inventory-v1: listings are filed under the districts, never under "greater victoria"
+    try {
+      const { loadGreaterVictoriaData } = await import("./greaterVictoria");
+      const rows = (await loadGreaterVictoriaData())?.listings || [];
+      memo.set(mk, { exp: Date.now() + 10 * 60_000, rows });
+      return rows;
+    } catch { return []; }
+  }
+  const keys = Array.from(new Set([c, c.replace(/-/g, " "), ...(c.startsWith("saanich-") ? ["saanich"] : []), ...(c === "nanaimo" ? ["lantzville"] : c === "comox" ? ["courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"] /* comox-towns-v1 */ : [])])); // lantzville-in-nanaimo: same as the pages
   const run = (cols: string) => sb.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").range(0, 9999);
   try {
     let r: any = await run(BASE + ", " + EXTRA);
     if (r.error) r = await run(BASE);
-    const rows = r.data || [];
+    const rows = (r.data || []).filter(await (await import("./saanichSplit")).saanichFilter(c, sb)); // saanich-split-v1
     memo.set(mk, { exp: Date.now() + 10 * 60_000, rows });
     return rows;
   } catch {

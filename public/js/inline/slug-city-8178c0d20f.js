@@ -324,7 +324,7 @@ style="position:absolute;top:16px;right:14px;display:inline-flex;align-items:cen
 >${decisionLabel}</div>
 
   <div class="address">${fmtAddr(listing.address)}</div>
-              <div class="card-city">${refinedCity}, BC</div>
+              <div class="card-city">${(() => { const a = String(listing.normalized_area || listing.area || "").replace(/^(pq|na|isl|gi)\s*-?\s+/i, "").replace(/[-_<>&"]+/g, " ").trim(); return a && !/^unknown$/i.test(a) && a.toLowerCase() !== refinedCity.toLowerCase() ? a.replace(/\b\w/g, (c) => c.toUpperCase()) + " \u00b7 " : ""; })()}${refinedCity}, BC</div>
 
          <div class="meta listing-meta"><span>${listing.beds || "-"} bd</span><span>${listing.baths || "-"} ba</span>${listing.sqft ? `<span>${Number(listing.sqft).toLocaleString()} sq ft</span>` : ""}${formatLotSizeClient(listing) ? `<span>Lot ${formatLotSizeClient(listing)}</span>` : ""}</div>
             </div>
