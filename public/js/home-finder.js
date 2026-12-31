@@ -32,7 +32,30 @@
   function kind(f) { return KIND[(f ? f.a : answers()).type] || "home"; }
   function ON() { return C.one === "island" ? " on " : " in "; }
   function sum(f) { var n = homesIn(f); return n ? many(n, kind(f)) + ON() + many(f.now.length, C.one, C.many) : ""; }
-  function label() { var f = find(); go.textContent = sum(f) ? "Show " + sum(f) : C.kind === "parks" ? (f.all ? "No homes for sale now. See " + many(f.all, C.one, C.many) : "No parks fit") : "Nothing fits today. Get an email instead"; }
+  function label() { var f = find(); go.textContent = sum(f) ? "Show " + sum(f) : C.kind === "parks" ? (f.all ? "No homes for sale now. See " + many(f.all, C.one, C.many) : "No parks fit") : "Nothing fits today. Get an email instead"; loosen(f); }
+
+  // finder-loosen-v1: when nothing fits, show which single answer is in the way and how many homes come back without it
+  var near = null;
+  function anyOf(k) { d.querySelector('[name="' + k + '"]').checked = true; } // the first choice is always "Any"
+  function loosen(f) {
+    if (!near) { near = el("div", "pf-near"); near.setAttribute("role", "status"); go.before(near); }
+    near.textContent = ""; near.hidden = true; if (C.kind === "parks" || homesIn(f)) return;
+    var a = f.a, tries = [];
+    if (+a.beds) tries.push(["Any number of bedrooms", { beds: "" }, function () { anyOf("beds"); }]);
+    if (+a.budget) tries.push(["Any price", { budget: "" }, function () { field("budget").value = ""; }]);
+    if (a.where) tries.push(["Any " + C.one, { where: "" }, function () { [].forEach.call(field("where").options, function (o) { o.selected = false; }); }]);
+    var water = a.must.filter(function (m) { return WATER[m]; }); // oceanfront and lakefront mean either one, so they come off together
+    a.must.filter(function (m) { return !WATER[m]; }).map(function (m) { return [m]; }).concat(water.length ? [water] : []).forEach(function (ms) {
+      var boxes = ms.map(function (m) { return d.querySelector('[name="must"][value="' + m + '"]'); });
+      tries.push(["Without " + boxes.map(function (b) { return b.parentElement.textContent.trim().toLowerCase(); }).join(" or "), { must: a.must.filter(function (m) { return ms.indexOf(m) < 0; }) }, function () { boxes.forEach(function (b) { b.checked = false; }); }]);
+    });
+    if (a.type) tries.push(["Any kind of home", { type: "" }, function () { anyOf("type"); budgets(); }]);
+    tries = tries.map(function (t) { var g = find(t[1]); return { text: t[0], n: homesIn(g), kind: kind(g), go: t[2] }; }).filter(function (t) { return t.n; }).slice(0, 4);
+    if (!tries.length) return;
+    near.append(el("b", "", "Change one answer and these come up:"));
+    tries.forEach(function (t) { var b = el("button", ""); b.type = "button"; b.append(el("span", "", t.text), el("small", "", many(t.n, t.kind))); b.addEventListener("click", function () { t.go(); refresh(); go.focus(); }); near.append(b); });
+    near.hidden = false;
+  }
 
   // ---- budget steps come from today's asking prices for the kind of home picked: each opens up roughly another sixth of them
   function steps(type) {
