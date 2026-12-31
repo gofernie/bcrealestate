@@ -18,7 +18,7 @@
     if (dim === "baths") return f[2] >= +val;
     return true;
   };
-  const nrm = (s) => String(s || "").replace(/\u2713/g, "").toLowerCase().replace(/^(feru|fe|se|sw|pq|na|ob)\s*-\s*/, "").replace(/-(neighbourhood|neighborhood|area)$/, "").replace(/[0-9]+/g, " ").replace(/[^a-z]+/g, " ").trim();
+  const nrm = (s) => String(s || "").replace(/\u2713/g, "").toLowerCase().replace(/^(feru|fe|se|sw|pq|na|ob|sk|co|pa|vi|cr|cv|du|isl|gi)(\s*-\s*|\s+)/, "").replace(/-(neighbourhood|neighborhood|area)$/, "").replace(/[0-9]+/g, " ").replace(/[^a-z]+/g, " ").trim();
   const raw = () => (Array.isArray(window.__filterFacts) ? window.__filterFacts : []);
   const pickedAreas = () => new URLSearchParams(location.search).getAll("area").flatMap((v) => v.split(",")).map(nrm).filter((v) => v && v !== "all" && v !== "all neighbourhoods");
   const currentVals = () => { const c = {}; for (const [dim, cls] of Object.entries(DIMS)) { const s = document.querySelector("select." + cls); c[dim] = s ? s.value : "all"; } return c; };

@@ -2,7 +2,7 @@
 (() => {
   if (window.__homeGroupAreasInit) return;
   window.__homeGroupAreasInit = true;
-  const norm = (v) => String(v || "").toLowerCase().replace(/\u00b7/g, "").replace(/^(feru|fe|se|sw|pq|na|ob)\s*-\s*/i, "").replace(/[-_+]+/g, " ").replace(/\s+/g, " ").trim();
+  const norm = (v) => String(v || "").toLowerCase().replace(/\u00b7/g, "").replace(/^(feru|fe|se|sw|pq|na|ob|sk|co|pa|vi|cr|cv|du|isl|gi)(\s*-\s*|\s+)/i, "").replace(/[-_+]+/g, " ").replace(/\s+/g, " ").trim();
   const tc = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
   const selected = () => {
     const form = document.getElementById("home-filter-form");

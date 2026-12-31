@@ -54,7 +54,7 @@ const toHome = (l: any) => {
     baths: Number(l.baths || l.bathrooms || l.details?.numBathrooms || 0) || null,
     sqft: Number(String(l.sqft || l.square_feet || l.details?.sqft || "").replace(/[^\d.]/g, "")) || null,
     type: titleCase(String(l.normalized_type || l.property_type || "Home")),
-    area: titleCase(String(l.normalized_area || l.area || "").replace(/^(se|sw|ne|nw)\s+/i, "")),
+    area: titleCase(String(l.normalized_area || l.area || "").replace(/^(se|sw|ne|nw|pq|na|sk|co|pa|vi|cr|cv|du|isl|gi)\s+/i, "")),
     year: Number(l.year_built || l.details?.yearBuilt || 0) || null,
     lot: !lotSqft ? "" : lotSqft > 10890 ? `${(lotSqft / 43560).toLocaleString("en-CA", { maximumFractionDigits: 2 })} acres` : `${lotSqft.toLocaleString("en-CA")} sq ft`,
     images: imagesOf(l).slice(0, 10),

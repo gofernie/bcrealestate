@@ -85,7 +85,7 @@ export function buildListingDetails(listing: any, rooms: any[] = []): ListingDet
   const lotSqft = toNum(listing?.lot_size_sqft) || Math.round(toNum(listing?.lot_size_acres) * 43560);
   const lotText = !lotSqft ? "" : lotSqft > 10890 ? `${(lotSqft / 43560).toLocaleString("en-CA", { maximumFractionDigits: 2 })} acres` : `${lotSqft.toLocaleString("en-CA")} sq ft`;
   const sqft = toNum(listing?.sqft);
-  const areaLabel = scalarText(titleCase(String(listing?.normalized_area || "").replace(/^(se|sw|ne|nw)\s+/i, "")));
+  const areaLabel = scalarText(titleCase(String(listing?.normalized_area || "").replace(/^(se|sw|ne|nw|pq|na|sk|co|pa|vi|cr|cv|du|isl|gi)\s+/i, "")));
   const style = scalarText(raw?.details?.style);
 
   // Most-asked first: beds, baths, size, then type and the money facts.
