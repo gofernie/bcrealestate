@@ -28,8 +28,9 @@
     const facts = picked.length ? raw().filter((f) => picked.includes(nrm(f[4]))) : raw();
     const current = currentVals();
     for (const [dim, cls] of Object.entries(DIMS)) {
-      const s = document.querySelector("select." + cls); const dd = s && s.nextElementSibling;
+      const s = document.querySelector("select." + cls); const dd = s && (document.querySelector(".filter-dd--" + dim) || s.nextElementSibling); /* type-count-v1: by name, since the lists get moved and the next one over may be another filter's */
       if (!dd || !dd.classList.contains("filter-dd")) continue;
+      if (dim === "type" && s.hasAttribute("data-type-nav")) continue; // a type page only has its own type loaded, so the others would all say 0
       const base = facts.filter((f) => Object.keys(DIMS).every((d) => d === dim || test(d, current[d], f)));
       dd.querySelectorAll(".filter-dd__option[data-value]").forEach((opt) => {
         const n = base.filter((f) => test(dim, opt.dataset.value, f)).length;

@@ -238,7 +238,7 @@
     });
     g.addEventListener("pointerover", function (e) { var a = e.target.closest(".pf-home"); light(a && a.dataset.home); }); g.addEventListener("pointerleave", function () { light(); });
     g.addEventListener("focusin", function (e) { var a = e.target.closest(".pf-home"); light(a && a.dataset.home); });
-    if (window.ensureHomeListingCards && view.length <= 60) cardsFor(view).catch(function () {}); // get them ready, so a click opens at once
+    if (view.length <= 60) cardsFor(view).catch(function () {}); // get them ready, so a click opens at once
   }
   all.addEventListener("click", function () { if (all.classList.contains("is-back")) showGroups(); else showHomes(last.now); });
   form.addEventListener("submit", function (e) {
@@ -300,8 +300,34 @@
   }
 
   // ---- a home opens in the usual pop-up, and Prev and Next step through only the homes in the list it came from.
-  // On the home page closing it brings these results back; elsewhere the link opens the home page, which picks the same set up again.
-  function cardsFor(ids) { return window.ensureHomeListingCards(ids); }
+  // Its Back button brings these results back. On a page with no listing pop-up of its own, the link opens the home page, which picks the same set up again.
+  // open-here-v1: every page with the pop-up opens a home right there. A hidden holder keeps the cards it reads from; what's on the page stays as it is.
+  function plainCard(l) { // for pages with no listing cards of their own (guides, areas, market intel)
+    var c = el("article", "card original-card"), D = c.dataset, id = String(l.id || l.mls_number || l.mls || ""), ad = l.address, lot = Number(l.lot_size_acres) || 0, lotFt = Number(l.lot_size_sqft) || 0;
+    if (ad && typeof ad === "object") ad = [ad.unitNumber ? "#" + ad.unitNumber : "", ad.streetNumber, ad.streetName, ad.streetSuffix].filter(Boolean).join(" ");
+    var pics = [l.image].concat(Array.isArray(l.images) ? l.images : []).map(function (v) { return typeof v === "string" ? v : (v && (v.highRes || v.mediumRes || v.lowRes || v.url)) || ""; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+    D.itemId = D.cardId = D.listingId = id; D.mls = String(l.mls_number || l.mls || id); D.image = pics[0] || ""; D.images = JSON.stringify(pics); D.floorplans = D.rooms = D.likedTags = "[]";
+    D.price = money(Number(l.rawPrice || l.price) || 0); D.rawPrice = String(l.rawPrice || l.price || 0); D.listedAt = String(l.listedAt || l.listed_at || l.created_at || ""); D.address = String(ad || ""); D.beds = String(l.beds || "-"); D.baths = String(l.baths || "-"); D.sqft = l.sqft ? String(Math.round(Number(l.sqft)) || l.sqft) : "";
+    D.lotSize = lot >= 0.5 ? +lot.toFixed(2) + " acres" : lotFt ? Math.round(lotFt).toLocaleString() + " sq ft" : ""; D.type = String(l.normalized_type || l.type || "Home"); D.lat = l.lat || ""; D.lng = l.lng || ""; D.city = String(l.normalized_city || l.city || cityKey); D.area = String(l.normalized_area || l.area || "").toLowerCase(); D.decision = ""; D.isFavourite = "false";
+    var i = el("img"); i.alt = ""; i.loading = "lazy"; if (pics[0]) i.src = pics[0]; var w = el("div", "card-image-wrap"), b = el("div", "card-body"), bd = el("div", "card-decision-badge"); bd.hidden = true; w.append(i); b.append(el("div", "price", D.price), el("div", "address", D.address), el("div", "meta"));
+    if (l.listing_brokerage || l.brokerage) b.append(el("div", "card-brokerage", "Courtesy of " + (l.listing_brokerage || l.brokerage))); c.append(w, b, bd); return c;
+  }
+  async function ownCards(ids) {
+    var have = {}, box = document.getElementById("home-finder-cards"); if (!box) { box = el("div"); box.id = "home-finder-cards"; box.hidden = true; document.body.append(box); }
+    box.querySelectorAll("[data-listing-id]").forEach(function (c) { have[c.dataset.listingId] = c; });
+    var need = ids.map(String).filter(function (x) { return !have[x]; }), sets = []; for (var i = 0; i < need.length; i += 48) sets.push(need.slice(i, i + 48));
+    await Promise.all(sets.map(async function (set) {
+      var r = await fetch("/api/home-listings?city=" + encodeURIComponent(cityKey) + "&ids=" + encodeURIComponent(set.join("|")) + "&limit=48&markers=0" + (siteQs ? "&siteDomain=" + encodeURIComponent(siteQs) : "")); if (!r.ok) return;
+      ((await r.json()).listings || []).forEach(function (l) { var c = (window.__homepageListingCard || plainCard)(l), x = c && String(c.dataset.listingId || ""); if (x && !have[x]) { have[x] = c; box.append(c); } });
+    }));
+    return ids.map(function (x) { return have[String(x)]; }).filter(Boolean);
+  }
+  function cardsFor(ids) { return (window.ensureHomeListingCards || ownCards)(ids); }
+  // wait-for-window-v1: the finder can be up before the page has finished arriving, so a click waits for the listing window rather than leaving the page.
+  function windowReady() { var t0 = Date.now(); return new Promise(function (ok) { (function look() {
+    if (window.openSheet && document.getElementById("preview-sheet")) ok(true);
+    else if (Date.now() - t0 > 10000 || (document.readyState === "complete" && !document.getElementById("preview-sheet"))) ok(false); else setTimeout(look, 60);
+  })(); }); }
   // open-fast-v1: only the homes near the one on screen are fetched. The rest hold their place with empty tags, so "3 of 577" is right from the start.
   function openHome(ids, id, onClose, copy) {
     ids = ids.map(String); var hold = el("div"), at = Math.max(0, ids.indexOf(String(id))), have = {}, asked = {}; hold.hidden = true; document.body.append(hold);
@@ -313,26 +339,38 @@
         got.forEach(function (c) { var k = ids.indexOf(String(c.dataset.listingId)); if (k < 0 || have[k]) return; have[k] = 1; if (copy) { c = c.cloneNode(true); c.hidden = false; hold.append(c); } cards[k] = c; }); // copy: right after the page loads it redraws its own list, which would drop these cards
       }, function (err) { want.forEach(function (k) { asked[k] = 0; }); throw err; });
     }
-    return near(at).then(function () {
+    return Promise.all([near(at), window.__lhLoadModal && window.__lhLoadModal()]).then(function () {
       if (!have[at]) { hold.remove(); return false; }
-      if (d.open) d.close(); window.__sheetCardsOverride = cards; window.__sheetCardsNow = true; try { window.openSheet(cards[at]); } finally { window.__sheetCardsNow = false; }
-      var sheet = document.getElementById("preview-sheet"), pos = document.getElementById("sheet-position"), was = false; if (!sheet) return true;
+      // one-window-v1: the listing opens underneath, in the same place, and the results step aside once its photo is there. No fades, so only the contents change.
+      var root = document.documentElement, wasOpen = d.open; root.classList.add("pf-swap");
+      window.__sheetCardsOverride = cards; window.__sheetCardsNow = true; try { window.openSheet(cards[at]); } finally { window.__sheetCardsNow = false; }
+      if (wasOpen) root.classList.add("pf-under");
+      return (wasOpen ? photoReady() : Promise.resolve()).then(function () { if (d.open) d.close(); settle(); return watchSheet(); });
+    });
+    function settle() { var ov = document.getElementById("sheet-overlay"), sh = document.getElementById("preview-sheet"); [ov, sh].forEach(function (x) { if (x) getComputedStyle(x).opacity; }); document.documentElement.classList.remove("pf-swap", "pf-under"); }
+    function photoReady() { return new Promise(function (ok) { var t0 = Date.now(); (function look() { var im = document.getElementById("sheet-image"); if ((im && im.complete && im.naturalWidth) || Date.now() - t0 > 500) requestAnimationFrame(function () { requestAnimationFrame(ok); }); else setTimeout(look, 30); })(); }); }
+    function watchSheet() {
+      var sheet = document.getElementById("preview-sheet"), pos = document.getElementById("sheet-position"), was = false, out = false, back = null; if (!sheet) return true;
       var step = new MutationObserver(function () { var n = parseInt(pos.textContent, 10) - 1; if (n >= 0 && (!asked[Math.min(ids.length - 1, n + 12)] || !asked[Math.max(0, n - 5)])) near(n).catch(function () {}); });
       if (pos) step.observe(pos, { childList: true, characterData: true, subtree: true });
-      var ob = new MutationObserver(check); function check() { if (sheet.classList.contains("open")) was = true; else if (was) { ob.disconnect(); step.disconnect(); window.__sheetCardsOverride = null; hold.remove(); if (onClose) onClose(); } }
+      if (onClose && pos) { back = el("button", "pf-return"); back.type = "button"; back.append("\u2190 ", el("span", "pf-return-long", "Back to " + many(ids.length, kind(last))), el("span", "pf-return-short", "Results")); pos.before(back); back.focus({ preventScroll: true }); back.addEventListener("click", function () { var x = document.getElementById("sheet-close-btn"); out = false; if (x) x.click(); out = false; }); }
+      // The X, Escape and the dark area around it leave altogether. The Back button, the browser's or phone's Back, and running out of homes return to the results.
+      function leaving(e) { if (!e.isTrusted) return; if (e.type === "keydown" ? e.key === "Escape" : e.target.closest && e.target.closest("#sheet-close-btn, #sheet-overlay")) out = true; }
+      document.addEventListener("click", leaving, true); document.addEventListener("keydown", leaving, true);
+      var ob = new MutationObserver(check); function check() { if (sheet.classList.contains("open")) was = true; else if (was) { ob.disconnect(); step.disconnect(); window.__sheetCardsOverride = null; hold.remove(); document.removeEventListener("click", leaving, true); document.removeEventListener("keydown", leaving, true); if (back) back.remove(); if (onClose && !out) { document.documentElement.classList.add("pf-swap"); onClose(); settle(); } } }
       ob.observe(sheet, { attributes: true, attributeFilter: ["class"] }); check(); return true;
-    });
+    }
   }
   list.addEventListener("click", function (e) {
     var a = e.target.closest("a[data-home]"); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return; var ids = view.slice(), y = d.scrollTop;
-    if (!window.ensureHomeListingCards || !window.openSheet) { try { sessionStorage.setItem("pf-set", JSON.stringify({ id: a.dataset.home, ids: ids })); } catch (err) {} return; }
+    function leave() { try { sessionStorage.setItem("pf-set", JSON.stringify({ id: a.dataset.home, ids: ids })); } catch (err) {} location.href = a.href; }
     e.preventDefault(); if (a.hasAttribute("aria-busy")) return; a.setAttribute("aria-busy", "true");
-    openHome(ids, a.dataset.home, function () { if (!d.open) { d.showModal(); d.scrollTop = y; } }).then(function (ok) { if (!ok) location.href = a.href; }).catch(function () { location.href = a.href; }).then(function () { a.removeAttribute("aria-busy"); });
+    windowReady().then(function (up) { return up && openHome(ids, a.dataset.home, function () { if (!d.open) { d.showModal(); d.scrollTop = y; } }); }).then(function (ok) { if (!ok) leave(); }).catch(leave).then(function () { a.removeAttribute("aria-busy"); });
   });
   window.resumeHomeFinder = function () {
     try {
       var kept = JSON.parse(sessionStorage.getItem("pf-set") || "null"); if (!kept || new URLSearchParams(location.search).get("listing_id") !== kept.id) return;
-      sessionStorage.removeItem("pf-set"); var tries = 0; (function wait() { if (window.ensureHomeListingCards && window.openSheet) openHome(kept.ids, kept.id, null, true); else if (++tries < 80) setTimeout(wait, 100); })();
+      sessionStorage.removeItem("pf-set"); var tries = 0; (function wait() { if (window.openSheet && document.getElementById("preview-sheet")) openHome(kept.ids, kept.id, null, true); else if (++tries < 80) setTimeout(wait, 100); })();
     } catch (err) {}
   };
 

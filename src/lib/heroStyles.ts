@@ -105,7 +105,7 @@ export function lineScene(kind: string, seed: number, accent: string, place = ""
   const birds = Array.from({ length: 6 }, (_, k) => { const x = -1400 + r() * 2100, y = 40 + r() * 60; return L(`M${x - 6} ${y} q3 -4 6 0 q3 -4 6 0`, 0.9); }).join("");
   const su = sunAt(seed); const sunL = `<circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${mix(P.sun, PAPER, 0.45)}" stroke="${pen}" stroke-width="1"/>`;
   if (bare) fg = ""; // fernie-styles-v1
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="-9000" y="0" width="10200" height="${H}" fill="${PAPER}"/>${sunL}${birds}<!--lmb-->${art}<!--lmf-->${fg}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="-9000" y="0" width="10200" height="${H}" fill="${PAPER}"/>${sunL}${birds}<!--lmb-->${art}<g class="subj"><!--lmf-->${fg}</g></svg>`;
 }
 
 // paperScene: cut-paper layers stacked back to front, each casting a soft shadow, with paper grain over the top.
@@ -176,7 +176,7 @@ export function paperScene(kind: string, seed: number, accent: string, place = "
   if (bare) fg = ""; // fernie-styles-v1
   const clouds = [0, 1, 2, 3, 4].map((k) => { const x = -1700 + k * 520 + r() * 160, y = 44 + r() * 40; return `<path d="M${x} ${y} q14 -22 36 -12 q16 -20 40 -4 q22 -4 24 16 H${x - 6}Z" fill="#fbf8f2"${sh}/>`; }).join("");
   const defs = `<defs><filter id="${sid}s" x="-3100" y="-60" width="4700" height="420" filterUnits="userSpaceOnUse"><feDropShadow dx="0" dy="-1.6" stdDeviation=".7" flood-color="#2b2118" flood-opacity=".34"/></filter><filter id="${sid}g" x="-3000" y="0" width="4500" height="300" filterUnits="userSpaceOnUse"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="${seed % 97}"/><feColorMatrix type="matrix" values="0 0 0 0 .3  0 0 0 0 .25  0 0 0 0 .2  0 0 0 .045 0"/></filter></defs>`;
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${defs}<rect x="-3000" y="0" width="${W + 3300}" height="${H}" fill="${sky}"/>${(() => { const su = sunAt(seed); return `<circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${sun}"${sh}/>`; })()}${clouds}<!--lmb-->${layers}<!--lmf-->${fg}<rect x="-3000" y="0" width="${W + 3300}" height="${H}" filter="url(#${sid}g)" style="mix-blend-mode:multiply"/></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${defs}<rect x="-3000" y="0" width="${W + 3300}" height="${H}" fill="${sky}"/>${(() => { const su = sunAt(seed); return `<circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${sun}"${sh}/>`; })()}${clouds}<!--lmb-->${layers}<g class="subj"><!--lmf-->${fg}</g><rect x="-3000" y="0" width="${W + 3300}" height="${H}" filter="url(#${sid}g)" style="mix-blend-mode:multiply"/></svg>`;
 }
 
 // isoScene: an isometric little-world strip: diamond ground tiles with a thick front edge, buildings as 3D blocks.
@@ -201,7 +201,7 @@ export function isoScene(kind: string, seed: number, accent: string, place = "",
   // a gentle lighter band and an iso path running across, so the plane reads as a landscape
   ground += `<path d="M-3000 ${topY + 30} L1500 ${topY + 8} L1500 ${topY + 30} L-3000 ${topY + 52}Z" fill="${shade(grass, 0.14)}" opacity=".6"/>`;
   if (isWater) ground += `<path d="M-3000 ${frontY - 30} L-300 ${frontY - 34} C100 ${frontY - 40} 300 ${frontY - 62} 620 ${frontY - 58} C760 ${frontY - 56} 820 ${frontY - 30} 900 ${frontY} L-3000 ${frontY}Z" fill="${P.water[1]}"/>` + [0, 1, 2].map((i) => `<path d="M${-100 + i * 180} ${frontY - 18 + i * 4} h${70 + i * 20}" stroke="#ffffff" stroke-width="1.5" opacity=".6" stroke-linecap="round"/>`).join("");
-  else { const lp = pt(-0.5, 6.5); ground += `<ellipse cx="${lp[0]}" cy="${lp[1]}" rx="74" ry="20" fill="${P.water[1]}"/><ellipse cx="${lp[0] - 12}" cy="${lp[1] - 4}" rx="34" ry="6" fill="#ffffff" opacity=".25"/>`; }
+  else { const lp = pt(-0.5, 6.5); ground += `<g class="subj"><ellipse cx="${lp[0]}" cy="${lp[1]}" rx="74" ry="20" fill="${P.water[1]}"/><ellipse cx="${lp[0] - 12}" cy="${lp[1] - 4}" rx="34" ry="6" fill="#ffffff" opacity=".25"/></g>`; }
   const edge = `<rect x="-3000" y="${frontY}" width="${W + 3300}" height="${TH}" fill="${shade(isWater ? P.water[2] : P.ridges[4], -0.05)}"/>`;
   // trees: trunk block + two-faced pyramid crown
   const tree = (a: number, b: number, s = 1) => { const g0 = pt(a + 0.5, b + 0.5), c = pt(a + 0.5, b + 0.5, 30 * s), R = 15 * s; return `<ellipse cx="${(g0[0] + 10 * s).toFixed(1)}" cy="${(g0[1] + 2).toFixed(1)}" rx="${(R * 1.1).toFixed(1)}" ry="${(R * 0.4).toFixed(1)}" fill="#1b1712" opacity=".12"/>` + box(a + 0.44, b + 0.44, 0.12, 0.12, 16 * s, "#7a5a40") + `<circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="${R.toFixed(1)}" fill="${shade(P.tree2, -0.05)}"/><path d="M${(c[0] - R).toFixed(1)} ${c[1].toFixed(1)} A${R} ${R} 0 0 0 ${(c[0] + R).toFixed(1)} ${c[1].toFixed(1)} A${R} ${R * 0.6} 0 0 1 ${(c[0] - R).toFixed(1)} ${c[1].toFixed(1)}Z" fill="${shade(P.tree, -0.05)}" opacity=".55"/><circle cx="${(c[0] - R * 0.35).toFixed(1)}" cy="${(c[1] - R * 0.35).toFixed(1)}" r="${(R * 0.28).toFixed(1)}" fill="#ffffff" opacity=".22"/>`; };
@@ -240,7 +240,7 @@ export function isoScene(kind: string, seed: number, accent: string, place = "",
   const hills = isMountain
     ? `<path d="M-3000 150 L-2600 80 L-2200 140 L-1800 50 L-1400 130 L-1000 70 L-600 140 L-300 150 L60 60 L180 120 L330 30 L470 110 L640 50 L800 120 L960 40 L1120 110 L1500 90 V200 H-3000Z" fill="${P.ridges[0]}"/><path d="M300 52 L330 30 L360 50 L345 46 L330 54Z M610 72 L640 50 L668 70 L640 64Z M930 62 L960 40 L990 62 L960 56Z" fill="#ffffff" opacity=".85"/>`
     : `<path d="M-3000 120 C-2400 100 -1800 135 -1200 115 C-800 100 -500 130 -300 140 C-100 90 100 110 300 100 C500 80 700 120 900 95 C1100 75 1300 110 1500 100 V200 H-3000Z" fill="${P.ridges[0]}"/>`;
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="-3000" y="0" width="${W + 3300}" height="${H}" fill="${P.sky}"/>${(() => { const su = sunAt(seed); return `<circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${P.sun}"/>`; })()}<!--lmb-->${hills}${edge}${ground}<!--lmf-->${objs.map((o) => o[1]).join("")}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="-3000" y="0" width="${W + 3300}" height="${H}" fill="${P.sky}"/>${(() => { const su = sunAt(seed); return `<circle cx="${su.x}" cy="${su.y}" r="${su.r}" fill="${P.sun}"/>`; })()}<!--lmb-->${hills}${edge}${ground}<g class="subj"><!--lmf-->${objs.map((o) => o[1]).join("")}</g></svg>`;
 }
 
 // risoScene: a two-ink risograph print: brand ink + a complementary ink, halftone dots for tone, slightly off-register.
@@ -284,11 +284,11 @@ export function risoScene(kind: string, seed: number, accent: string, place = ""
   inkB = inkB0;
   if (bare) winA = ""; // fernie-styles-v1
   const pine = (x: number, s: number) => `<path d="M${x} ${G - 64 * s} L${x + 20 * s} ${G} H${x - 20 * s}Z" fill="${A1}"/>`;
-  inkA += pine(X - 70, 1.1) + pine(X + 360, 1.2) + pine(X + 392, 0.8) + pine(160 + r() * 200, 0.7) + pine(300 + r() * 200, 0.9) + Array.from({ length: 8 }, () => pine(-2200 + r() * 2300, 0.6 + r() * 0.6)).join("");
+  inkA += `<g class="subj">${pine(X - 70, 1.1) + pine(X + 360, 1.2) + pine(X + 392, 0.8)}</g>` + pine(160 + r() * 200, 0.7) + pine(300 + r() * 200, 0.9) + Array.from({ length: 8 }, () => pine(-2200 + r() * 2300, 0.6 + r() * 0.6)).join("");
   if (isWater) homes += `<path d="M${X - 260} ${G + 22} h50 l-8 10 h-34z M${X - 236} ${G + 20} V${G - 22} L${X - 210} ${G + 16}Z" fill="${B1}"/>`;
   if (isWater) inkB += Array.from({ length: 9 }, (_, i) => `<rect x="${(-1600 + r() * 2500).toFixed(0)}" y="${G + 12 + (i % 5) * 11}" width="${(60 + r() * 140).toFixed(0)}" height="2.5" fill="${B1}"/>`).join("");
   // print: each ink multiplies onto the paper; ink B is nudged off-register
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${defs}<rect x="-3000" y="0" width="${W + 3300}" height="${H}" fill="${paper}"/><g filter="url(#${id}r)" style="mix-blend-mode:multiply" opacity=".92"><!--lmb-->${inkA}</g><g filter="url(#${id}r)" transform="translate(2.5 -1.5)" style="mix-blend-mode:multiply" opacity=".88">${inkB}</g><g class="riso-front" filter="url(#${id}r)">${homes.replace(/fill="[^"]*"/g, `fill="${paper}"`)}<g transform="translate(1.2 -.8)">${homes}</g>${winA}<!--lmf--></g><rect x="-3000" y="0" width="${W + 3300}" height="${H}" filter="url(#${id}g)" style="mix-blend-mode:multiply"/></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${defs}<rect x="-3000" y="0" width="${W + 3300}" height="${H}" fill="${paper}"/><g filter="url(#${id}r)" style="mix-blend-mode:multiply" opacity=".92"><!--lmb-->${inkA}</g><g filter="url(#${id}r)" transform="translate(2.5 -1.5)" style="mix-blend-mode:multiply" opacity=".88">${inkB}</g><g class="riso-front" filter="url(#${id}r)"><g class="subj">${homes.replace(/fill="[^"]*"/g, `fill="${paper}"`)}<g transform="translate(1.2 -.8)">${homes}</g>${winA}<!--lmf--></g></g><rect x="-3000" y="0" width="${W + 3300}" height="${H}" filter="url(#${id}g)" style="mix-blend-mode:multiply"/></svg>`;
 }
 
 

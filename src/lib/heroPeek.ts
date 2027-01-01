@@ -139,7 +139,11 @@ const CSS = `<style>
 .hero-peek span:not(:has(a.hp-go)) img{cursor:zoom-in}
 .hp-box{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:4vh 4vw;background:rgba(10,12,14,.88);opacity:0;transition:opacity .2s}
 .hp-box.on{opacity:1}
-.hp-box figure{margin:0;position:relative;max-width:92vw;max-height:88vh}
+.hp-box figure{margin:0;position:relative;max-width:92vw;max-height:88vh;opacity:0;transition:opacity .18s}
+.hp-box figure.on{opacity:1}
+.hp-box::before{content:"";position:fixed;top:50%;left:50%;width:34px;height:34px;margin:-17px 0 0 -17px;box-sizing:border-box;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;opacity:0}
+.hp-box.is-slow::before{opacity:1;animation:hp-spin .8s linear infinite}
+@keyframes hp-spin{to{transform:rotate(360deg)}}
 .hp-box img{display:block;max-width:92vw;max-height:84vh;width:auto;height:auto;border-radius:4px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .hp-box figcaption{margin-top:8px;font:500 12px/1.3 system-ui,sans-serif;color:rgba(255,255,255,.75)}
 .hp-box figcaption a{color:#fff}
@@ -179,9 +183,13 @@ if(document.readyState==="complete")setTimeout(idle,2500);else addEventListener(
 /* hero-peek-lightbox-v1: the expand button (or a click on a photo with no link) opens the photo large */
 function big(raw){if(/^https:\\/\\/images\\.unsplash\\.com\\//.test(raw))return raw.replace(/&w=\\d+&h=\\d+/,"&w=2000");var cdn=/^https:\\/\\/cdn\\.repliers\\.io\\//.test(raw);
 if(!local&&(cdn||/\\.supabase\\.co\\//.test(raw)))return "/.netlify/images?url="+encodeURIComponent(raw)+"&w=2000&fm=webp&q=82";if(cdn)return raw+(raw.indexOf("?")>-1?"&":"?")+"class=large";return raw;}
+var bigs={};function fetchBig(im){var raw=im.getAttribute("data-src")||im.src;if(!bigs[raw]){bigs[raw]=new Image();bigs[raw].src=big(raw);}return bigs[raw];}
+peek.addEventListener("pointerover",function(e){var z=e.target.closest&&e.target.closest(".hp-zoom");if(z){var i=z.closest("span").querySelector("img");if(i)fetchBig(i);}}); // start the large photo as the mouse reaches the button
 function zoom(t){var im=t.querySelector("img");if(!im)return;var box=document.createElement("div");box.className="hp-box";box.setAttribute("role","dialog");box.setAttribute("aria-modal","true");box.setAttribute("aria-label","Photo");
 var cr=t.querySelector("small"),go=t.querySelector("a.hp-go");box.innerHTML='<button class="hp-x" type="button" aria-label="Close">&times;</button><figure><img alt=""/><figcaption></figcaption></figure>';
-var bi=box.querySelector("img");bi.src=im.currentSrc||im.src;var hi=new Image();hi.onload=function(){bi.src=hi.src;};hi.src=big(im.getAttribute("data-src")||im.src);
+/* one-zoom-v1: the photo appears once, at its full size. It used to show the small strip photo first and then jump to the large one. */
+var bi=box.querySelector("img"),fig=box.querySelector("figure"),hi=fetchBig(im);function show(u){bi.src=u;(bi.decode?bi.decode():Promise.resolve()).catch(function(){}).then(function(){clearTimeout(slow);box.classList.remove("is-slow");fig.classList.add("on");});}
+var slow=setTimeout(function(){box.classList.add("is-slow");},350);if(hi.complete&&hi.naturalWidth)show(hi.src);else{hi.addEventListener("load",function(){show(hi.src);},{once:true});hi.addEventListener("error",function(){show(im.currentSrc||im.src);},{once:true});if(hi.complete&&!hi.naturalWidth&&hi.src)show(im.currentSrc||im.src);}
 var cap=box.querySelector("figcaption");if(cr)cap.innerHTML=cr.innerHTML;if(go){var l=document.createElement("a");l.href=go.href;l.textContent=(cr?"  \\u00b7  ":"")+(go.getAttribute("aria-label")||"View listing")+" \\u2192";l.style.marginLeft="6px";cap.appendChild(l);}
 function close(){box.classList.remove("on");document.removeEventListener("keydown",key);setTimeout(function(){box.remove();},200);}
 function key(e){if(e.key==="Escape")close();}

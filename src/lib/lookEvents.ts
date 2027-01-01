@@ -46,7 +46,8 @@ export async function lookStats(since: string, local: boolean) {
     .sort((a, b) => b.searches - a.searches || b.clicks - a.clicks).slice(0, 15);
   const recent = R.filter((r) => r.event === "searched" || r.event === "clicked").slice(0, 40);
   const missing = /look_events/.test(problem) && /(find|exist|schema)/i.test(problem);
-  return { all, sites, devices, items, recent, problem, missing, capped };
+  const first = R.reduce((t: string, r: any) => (!t || String(r.created_at) < t ? String(r.created_at) : t), ""); // look-since-v1
+  return { all, sites, devices, items, recent, problem, missing, capped, first };
 }
 
 // Lives here, not in the page: the Astro compiler reads two divisions on one line as a regex and the build fails.

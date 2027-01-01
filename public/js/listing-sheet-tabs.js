@@ -60,6 +60,25 @@
   .st-pin { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 2px; border-radius: 3px; background: #fff; color: #152536; font: 700 11.5px/1.15 system-ui, sans-serif; box-shadow: 0 1px 5px rgba(0,0,0,.28); white-space: nowrap; }
   .st-pin i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 3px; background: var(--pin); }
   .st-pin b { max-width: 150px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+  #sheet-tabs .st-walk-top { display: flex; align-items: center; justify-content: space-between; gap: 14px 20px; padding: 16px 18px; border: 1px solid #e3e7e4; border-radius: 6px; background: #f6f5f0; }
+  #sheet-tabs .st-walk-top h4 { margin: 0; color: #152536; font-size: 1.12rem; font-weight: 800; line-height: 1.3; }
+  #sheet-tabs .st-walk-top p { margin: 4px 0 0; color: #4a5864; font-size: .9rem; }
+  #sheet-tabs .st-walk-top button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; padding: 11px 15px; border: 1.5px solid #17201d; border-radius: 3px; background: #17201d; color: #fff; font: inherit; font-size: .9rem; font-weight: 800; cursor: pointer; }
+  #sheet-tabs .st-walk-top button:hover { background: #33413c; }
+  #sheet-tabs .st-walk h5 { margin: 22px 0 2px; color: #65717c; font-size: .84rem; font-weight: 700; }
+  #sheet-tabs .st-walk ul { margin: 0; padding: 0; list-style: none; }
+  #sheet-tabs .st-walk li { display: flex; align-items: center; gap: 13px; margin: 0; padding: 11px 0; border-bottom: 1px solid #e9edea; }
+  #sheet-tabs .st-walk li > i { flex: 0 0 38px; display: grid; place-items: center; height: 38px; border-radius: 4px; background: color-mix(in srgb, var(--pin) 13%, #fff); }
+  #sheet-tabs .st-walk li > i svg { width: 19px; height: 19px; stroke: var(--pin); stroke-width: 2; }
+  #sheet-tabs .st-walk li > div { flex: 1; min-width: 0; }
+  #sheet-tabs .st-walk li strong { display: block; color: #152536; font-size: .97rem; font-weight: 700; line-height: 1.3; }
+  #sheet-tabs .st-walk li span { display: block; margin-top: 2px; color: #5b6872; font-size: .85rem; line-height: 1.4; }
+  #sheet-tabs .st-walk li em { font-style: normal; }
+  #sheet-tabs .st-walk li em::before { content: " · "; }
+  #sheet-tabs .st-walk li em b { font-weight: 400; white-space: nowrap; }
+  #sheet-tabs .st-walk li > p { flex: 0 0 auto; margin: 0; text-align: right; white-space: nowrap; }
+  #sheet-tabs .st-walk-note { margin: 12px 0 0; color: #65717c; font-size: .82rem; }
+  @media (max-width: 640px) { #sheet-tabs .st-walk-top { display: block; } #sheet-tabs .st-walk-top button { justify-content: center; width: 100%; margin-top: 12px; } }
   #sheet-tabs .st-nearcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
   /* nearby-calm-v1: Nearby card art as quiet decoration: thin slate lines, muted colours */
   #sheet-tabs .st-nearcards .st-ill svg { filter: saturate(.42) brightness(1.05); }
@@ -531,6 +550,8 @@
     childcare: ["#a0558c", PI('<circle cx="12" cy="7" r="3"/><path d="M6 21c0-4 3-7 6-7s6 3 6 7"/>')],
     marina: ["#2f6f9e", PI('<path d="M12 3v14M7 8h10M5 13a7 7 0 0014 0"/>')],
   };
+  // What the summary line calls each kind of place, most useful first.
+  const WALK_WORDS = [["grocery", "groceries"], ["school", "a school"], ["park", "a park"], ["transit", "a bus stop"], ["cafe", "a cafe"], ["restaurant", "restaurants"], ["beach", "a beach"], ["trail", "a trail"], ["medical", "a pharmacy or clinic"], ["recreation", "recreation"]];
   let nearbyRequest = null, nearbyLayer = null;
   window.__onSheetMapReady = (map, point) => {
     const req = nearbyRequest; nearbyRequest = null;
@@ -580,19 +601,29 @@
     const box = block.querySelector("#st-nearby"); if (!box) return;
     const draw = (cats) => {
       const el = block.querySelector("#st-nearby"); if (!el) return;
-      el.className = "st-nearcards";
-      /* nearby-on-map-v1: a "Show on map" button above the cards */
-      const mapBtn = cats.length && d.lat && d.lng ? `<div class="st-nearmap"><button type="button" data-nearmap>${MAP_ICON}Show these on the map</button></div>` : "";
-      el.innerHTML = mapBtn + (cats.length ? cats.map(([cat, items], ci) => {
-        const first = items[0];
-        return `<article class="st-nc">
-          <div class="st-ill">${illustration(cat, ci, d, hashOf(key))}</div>
-          <div class="st-nc-body">
-            <h4>${esc(catLabel(cat))}</h4>
-            <p class="st-nc-top"><strong>${esc(first.name)}</strong><span>${esc(travel(+first.distKm || 0))}</span></p>
-            ${items.slice(1, 3).map((x) => `<p><span>${esc(x.name)}</span><span>${esc(dist(+x.distKm || 0))}</span></p>`).join("")}
-          </div></article>`;
-      }).join("") : '<p class="st-muted">No nearby places on file yet.</p>');
+      /* nearby-by-walk-v1: one line per kind of place, grouped by how far the walk is, with a plain summary on top */
+      el.className = "st-walk";
+      if (!cats.length) { el.innerHTML = '<p class="st-muted">No nearby places on file yet.</p>'; return; }
+      const km = (x) => +x.distKm || 0, mins = (k) => Math.max(1, Math.round(k * 1.3 * 12)), walkable = (k, m) => k <= 1.5 && mins(k) <= m;
+      const stop = (n) => String(n).replace(/\s*\((?:[NSEW]{1,2}B?)\)\s*$/i, "");
+      const rows = cats.map(([cat, items]) => ({ cat: norm(cat), items, k: km(items[0]) })).sort((x, y) => x.k - y.k);
+      const near = (m) => WALK_WORDS.filter(([c]) => rows.some((r) => r.cat === c && walkable(r.k, m))).slice(0, 3).map(([, w]) => w);
+      const within = near(10).length > 2 ? 10 : 15, words = near(within), n = rows.filter((r) => walkable(r.k, 15)).length;
+      const list = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0];
+      const head = list ? `${list[0].toUpperCase()}${list.slice(1)} within a ${within} minute walk` : "Most things are a short drive from here";
+      const sub = n === rows.length && n > 1 ? "Everything below is within a 15 minute walk." : n ? `${n} of the ${rows.length} kinds of places below ${n === 1 ? "is" : "are"} within a 15 minute walk.` : `The closest is ${esc(stop(rows[0].items[0].name))}, ${esc(travel(rows[0].k))}.`;
+      const row = ({ cat, items, k }) => {
+        const [color, glyph] = PIN_STYLE[cat] || ["#4a5864", PI('<circle cx="12" cy="12" r="3"/>')];
+        const name = cat === "transit" ? stop(items[0].name) : items[0].name;
+        const seen = new Set([name.toLowerCase()]);
+        const more = cat === "transit" ? [] : items.slice(1).filter((x) => !seen.has(x.name.toLowerCase()) && seen.add(x.name.toLowerCase())).slice(0, 2);
+        const [d1, t1] = travel(k).split(" · ");
+        return `<li><i style="--pin:${color}">${glyph}</i><div><strong>${esc(name)}</strong><span>${esc(cat === "transit" ? "Bus stop" : catLabel(cat))}${more.length ? `<em>Also ${more.map((x) => `${esc(x.name)} <b>${esc(dist(km(x)))}</b>`).join(", ")}</em>` : ""}</span></div><p><strong>${esc(t1)}</strong><span>${esc(d1)}</span></p></li>`;
+      };
+      const groups = [["5 minute walk or less", (r) => walkable(r.k, 5)], ["6 to 15 minute walk", (r) => walkable(r.k, 15) && !walkable(r.k, 5)], ["Further out", (r) => !walkable(r.k, 15)]];
+      el.innerHTML = `<div class="st-walk-top"><div><h4>${esc(head)}</h4><p>${sub}</p></div>${d.lat && d.lng ? `<button type="button" data-nearmap>${MAP_ICON}See them on the map</button>` : ""}</div>`
+        + groups.map(([t, f]) => [t, rows.filter(f)]).filter(([, r]) => r.length).map(([t, r]) => `<section><h5>${t}</h5><ul>${r.map(row).join("")}</ul></section>`).join("")
+        + '<p class="st-walk-note">Times are estimates based on distance.</p>';
       el.querySelector("[data-nearmap]")?.addEventListener("click", () => showNearbyOnMap(key, cats));
     };
     if (nearbyCache.has(key)) return draw(nearbyCache.get(key));
@@ -734,8 +765,9 @@
   #sheet-cta p { margin: 0 0 16px; color: #4a5864; font-size: .93rem; line-height: 1.5; }
   #sheet-cta .sc-main { display: flex; flex-wrap: wrap; gap: 10px; }
   #sheet-cta .sc-main button { display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 3px; font: inherit; font-weight: 800; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
-  #sheet-cta .sc-primary { border: 0; background: var(--accent, #2f6f73); color: var(--on-accent, #fff); box-shadow: 0 6px 16px color-mix(in srgb, var(--accent, #2f6f73) 30%, transparent); }
-  #sheet-cta .sc-secondary { border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 45%, #fff); background: #fff; color: var(--accent-text, var(--accent, #2f6f73)); }
+  #sheet-cta .sc-primary { border: 1.5px solid #17201d; background: #17201d; color: #fff; box-shadow: 0 6px 16px rgba(23, 32, 29, .22); }
+  #sheet-cta .sc-primary:hover { background: #33413c; }
+  #sheet-cta .sc-secondary { border: 1.5px solid #17201d; background: #fff; color: #17201d; }
   #sheet-cta .sc-main button:hover { transform: translateY(-1px); }
   #sheet-cta .sc-art svg { display: block; width: 100%; height: 100%; min-height: 170px; }
   #sheet-cta .sc-art { position: relative; min-height: 170px; }
@@ -944,8 +976,8 @@
   #sheet-love-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; width: calc(100% - 32px); box-sizing: border-box; max-width: 560px; margin: 12px auto 4px; /* love-cta-pad-v1 */ padding: 10px 14px;
     border: 1.5px solid #f3c3d0; border-radius: 6px; background: #fdf1f4; color: #152536; font-size: .9rem; font-weight: 700; animation: st-pop .25s ease; }
   #sheet-love-cta button, #sheet-sticky-cta button, #sheet-photo-end button[data-end=book], #sheet-photo-end button[data-end=ask] {
-    display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; border: 0; border-radius: 3px; background: var(--accent, #2f6f73); color: var(--on-accent, #fff); font: inherit; font-size: .88rem; font-weight: 800; cursor: pointer; }
-  #sheet-love-cta button.ghost, #sheet-sticky-cta button.ghost, #sheet-photo-end button.ghost { background: #fff; color: var(--accent-text, var(--accent, #2f6f73)); border: 1.5px solid color-mix(in srgb, var(--accent, #2f6f73) 40%, #fff); }
+    display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; border: 1.5px solid #17201d; border-radius: 3px; background: #17201d; color: #fff; font: inherit; font-size: .88rem; font-weight: 800; cursor: pointer; }
+  #sheet-love-cta button.ghost, #sheet-sticky-cta button.ghost, #sheet-photo-end button.ghost { background: #fff; color: #17201d; border: 1.5px solid #17201d; }
   @keyframes st-pop { from { opacity: 0; transform: translateY(-4px); } }
   #sheet-tabs .st-ask { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 18px; padding: 12px 14px; border: 1px dashed color-mix(in srgb, var(--accent, #2f6f73) 35%, #d7ddd9);
     border-radius: 3px; background: color-mix(in srgb, var(--accent, #2f6f73) 3%, #fff); color: #4a5864; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; }

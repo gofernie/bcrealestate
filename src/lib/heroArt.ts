@@ -167,15 +167,15 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
         tree(520, G + 2, 1.3) + tree(1110, G + 2, 1.1) + tree(1160, G + 2, 1.4);
       break;
     case "acreage":
-      fg = `<path d="M480 ${G - 10} C640 ${G - 40} 820 ${G - 30} 1200 ${G - 50} V${G} H480Z" fill="${land.mid}"/>` +
+      fg = `<path d="M480 ${G - 10} C640 ${G - 40} 820 ${G - 30} 1200 ${G - 50} H2200 V${G} H480Z" fill="${land.mid}"/>` +
         Array.from({ length: 7 }, (_, i) => `<path d="M${520 + i * 90} ${G - 6} q40 -16 80 -26" stroke="${land.deep}" stroke-width="3" fill="none" opacity=".6"/>`).join("") +
         `<rect x="880" y="${G - 120}" width="120" height="90" fill="${deep}" stroke="${ink}" stroke-width="2.5"/><path d="M866 ${G - 120} L940 ${G - 172} L1014 ${G - 120}Z" fill="${ink}"/><path d="M920 ${G - 30} V${G - 78} H960 V${G - 30}" fill="${bg}" stroke="${ink}" stroke-width="2"/><path d="M920 ${G - 78} L960 ${G - 30} M960 ${G - 78} L920 ${G - 30}" stroke="${ink}" stroke-width="2"/>` +
         `<rect x="1030" y="${G - 150}" width="30" height="120" rx="14" fill="${pale}" stroke="${ink}" stroke-width="2.5"/>` + tree(560, G - 8, 1.2) + tree(620, G - 12, .9) + tree(1150, G - 30, 1.3);
       break;
     case "waterfront":
-      fg = `<rect x="-9000" y="${G - 20}" width="${W + 9000}" height="${H - G + 20}" fill="${pal ? pal.water[1] : land.mid}"/>` +
-        [0, 1, 2].map((r) => `<path d="M-8800 ${G + r * 16} q30 -8 60 0${" t60 0".repeat(166)}" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
-        `<path d="M520 ${G - 20} C620 ${G - 70} 820 ${G - 80} 1200 ${G - 70} V${G - 20}Z" fill="${ink}"/>` + house(700, G - 56, 110, deep) + house(860, G - 64, 130, pale) + tree(660, G - 50, 1) + tree(1040, G - 64, 1.2) +
+      fg = `<rect x="-9000" y="${G - 20}" width="${W + 10000}" height="${H - G + 20}" fill="${pal ? pal.water[1] : land.mid}"/>` +
+        [0, 1, 2].map((r) => `<path d="M-8800 ${G + r * 16} q30 -8 60 0${" t60 0".repeat(184)}" stroke="${bg}" stroke-width="2" fill="none" opacity=".55"/>`).join("") +
+        `<path d="M520 ${G - 20} C620 ${G - 70} 820 ${G - 80} 1200 ${G - 70} H2200 V${G - 20}Z" fill="${ink}"/>` + house(700, G - 56, 110, deep) + house(860, G - 64, 130, pale) + tree(660, G - 50, 1) + tree(1040, G - 64, 1.2) +
         `<path d="M600 ${G + 22} h90 l-12 14 h-66z" fill="${bg}" stroke="${ink}" stroke-width="2"/><line x1="640" y1="${G + 22}" x2="640" y2="${G - 20}" stroke="${ink}" stroke-width="2.5"/><path d="M642 ${G - 16} L680 ${G + 16} H642Z" fill="${pale}" stroke="${ink}" stroke-width="1.5"/>`;
       break;
     case "guides": // signpost among trees, mountain behind
@@ -212,7 +212,7 @@ export function heroArt(kind: string, seed = 0, hue?: number, sat = 1, place = "
   // fernie-area-scenes-v1: a scene of its own for each Fernie neighbourhood (downtown keeps the heritage block above)
   if (isFernie && kind === "condo" && !areaSlug) { const own = fernieAreaScene("condos", G, ink, tree); if (own) fg = own; }
   if (isFernie && areaSlug) { const own = fernieAreaScene(String(areaSlug).toLowerCase(), G, ink, tree); if (own) fg = own; if (own || /^downtown$/i.test(String(areaSlug))) kind = "area"; }
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}<!--lmb-->${far}${hills}${midTrees}${ground}<!--lmf--><g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice" overflow="visible" style="overflow:visible" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${sky}<!--lmb-->${far}${hills}${midTrees}${ground}<g class="subj"><!--lmf--><g transform="translate(${kind === "waterfront" ? "40 -38" : kind === "acreage" ? "20 0" : "150 0"})">${fg}</g></g></svg>`;
 }
 
 // fernie-styles-v1: downtown's heritage block (brick, stone, the courthouse-style gable), shared by every banner style
@@ -305,19 +305,19 @@ export function fernieAreaScene(slug: string, G: number, ink: string, tree: (x: 
       return tree(480, G + 2, 1.4) + tree(520, G + 2, 1.1) + trail + sign + home + tree(700, G + 2, 1.3) + tree(940, G + 2, 1.5) + tree(990, G + 2, 1.2) + tree(1040, G + 2, 1.6);
     }
     case "montane": { // new mountain-modern homes with shed roofs, stepping up the slope
-      const slope = `<path d="M460 ${G} C640 ${G - 10} 820 ${G - 50} 1080 ${G - 80} V${G} Z" fill="${ink}"/>`;
+      const slope = `<path d="M460 ${G} C640 ${G - 10} 820 ${G - 50} 1080 ${G - 80} C1180 ${G - 92} 1290 ${G - 22} 1400 ${G} Z" fill="${ink}"/>`;
       const shed = (x: number, y: number, w: number, h: number, c: string) => `<path d="M${x} ${y} V${y - h} L${x + w} ${y - h - 24} V${y}Z" fill="${c}" ${st}/>` + win(x + 12, y - h + 8, w * 0.45, 30) + `<rect x="${x + w * 0.62}" y="${y - h - 4}" width="${w * 0.26}" height="${h + 4}" fill="${WOOD}" ${sw}/>`;
       return slope + shed(520, G - 4, 120, 80, CHAR) + shed(690, G - 22, 120, 84, SAND) + shed(860, G - 44, 120, 84, BLUEGREY) + tree(1010, G - 62, 1.1) + tree(1050, G - 70, 1.3) + tree(470, G + 2, 1);
     }
     case "ridgemont": { // hillside homes with garages, looking out across the valley
-      const rise = `<path d="M460 ${G} C560 ${G - 30} 700 ${G - 44} 1080 ${G - 40} V${G} Z" fill="${ink}"/>`;
+      const rise = `<path d="M460 ${G} C560 ${G - 30} 700 ${G - 44} 1080 ${G - 40} C1180 ${G - 38} 1260 ${G - 10} 1340 ${G} Z" fill="${ink}"/>`;
       const home = (x: number, y: number, c: string) => `<rect x="${x}" y="${y - 80}" width="130" height="80" fill="${c}" ${st}/><path d="M${x - 10} ${y - 80} L${x + 65} ${y - 124} L${x + 140} ${y - 80}Z" fill="${SLATE}" ${st}/>` +
         win(x + 14, y - 66, 34, 28) + win(x + 82, y - 66, 34, 28) + door(x + 56, y, 20, 38) + `<rect x="${x - 6}" y="${y - 34}" width="142" height="5" fill="${WOOD}"/>` +
         `<rect x="${x + 130}" y="${y - 50}" width="70" height="50" fill="${c}" ${st}/>` + garage(x + 138, 54, y);
       return rise + home(500, G - 30, SAGE) + home(740, G - 42, SAND) + tree(960, G - 40, 1.2) + tree(1010, G - 40, 1) + tree(475, G - 4, 1.1);
     }
     case "parkland-terraces": { // larger family homes with big garages on stepped, terraced lots
-      const terrace = `<path d="M460 ${G} V${G - 16} H700 V${G - 34} H1080 V${G}Z" fill="${ink}"/>`;
+      const terrace = `<path d="M460 ${G} V${G - 16} H700 V${G - 34} H2200 V${G}Z" fill="${ink}"/>`;
       const big = (x: number, y: number, c: string) => `<rect x="${x}" y="${y - 90}" width="150" height="90" fill="${c}" ${st}/><path d="M${x - 10} ${y - 90} L${x + 75} ${y - 140} L${x + 160} ${y - 90}Z" fill="${SLATE}" ${st}/>` +
         win(x + 14, y - 76, 28, 26) + win(x + 108, y - 76, 28, 26) + door(x + 62, y, 22, 40) +
         `<rect x="${x + 150}" y="${y - 56}" width="100" height="56" fill="${c}" ${st}/><path d="M${x + 150} ${y - 56} L${x + 200} ${y - 76} L${x + 254} ${y - 56}Z" fill="${SLATE}" ${st}/>` + garage(x + 160, 36, y) + garage(x + 204, 36, y);
