@@ -6,6 +6,9 @@ import AdminSidebar from "../../components/AdminSidebar.astro";
 import { createClient } from "@supabase/supabase-js";
 import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
 import { purgeCityCache } from "../../lib/cachePurge";
+import { cardListing, collectionSized, collectionMoney } from "../../lib/collections";
+import { addressText } from "../../lib/listingKind";
+import { parseFocus, runWithFocus } from "../../lib/siteFocus";
 import { AREA_COPY_QUESTIONS } from "../../lib/areaCopyQuestions";
 import { copyOverlap, isOwnCopy } from "../../lib/copySimilarity";
 export const prerender = false;
@@ -167,6 +170,14 @@ if (site && tab === "types") {
 }
 let typePage: any = null;
 if (site && tab === "types" && typeId) { const { data: __one } = await supabase.from("intent_pages").select("*").eq("id", typeId).eq("site_id", site.id).maybeSingle(); typePage = __one || null; }
+// card-preview-v1: with no photo of its own, show the listing photo the card is using
+let autoPhoto: any = null;
+if (typePage && !typePage.card_image_url && !typePage.hero_image_url) {
+  try {
+    const { data: fs } = await supabase.from("sites").select("*").eq("id", site!.id).maybeSingle();
+    autoPhoto = await runWithFocus(parseFocus((fs as any)?.focus), () => cardListing(typePage, cityKey, site!.id));
+  } catch (e) { console.error("[card-preview]", e); }
+}
 const typeRow = typePage ? typeRows.find((t: any) => t.id === typePage.id) : null;
 const typeLabel = typeRow?.label || "Homes";
 const setupText = isSetupText(typePage, typeLabel, cityLabel);
@@ -374,11 +385,13 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
             <input type="hidden" name="_action" value="save_photo" /><input type="hidden" name="site" value={site.id} /><input type="hidden" name="type_id" value={typePage.id} />
             <input type="hidden" name="photo" value={typePage.card_image_url || typePage.hero_image_url || ""} />
             <p style="margin:0 0 6px;"><strong>Photo for {cityLabel} {typeLabel}</strong></p>
-            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Shows on this page's card on your home page, and when the page is shared. Without one, the card uses a photo from a current listing. It saves on its own, so save any writing below first.</p>
+            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Shows on this page's card on your home page, and when the page is shared. Without one, the card uses a photo from a current listing and changes when that home sells. It saves on its own, so save any writing below first.</p>
             <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">
               {typePage.card_image_url || typePage.hero_image_url
                 ? <img src={typePage.card_image_url || typePage.hero_image_url} alt="Current photo" style="width:210px;aspect-ratio:3/2;object-fit:cover;border-radius:8px;background:#ece8e0;" />
-                : <span class="hint" style="display:flex;align-items:center;justify-content:center;width:210px;aspect-ratio:3/2;border:1.5px dashed #d9d6cf;border-radius:8px;">No photo yet</span>}
+                : autoPhoto
+                ? <figure style="margin:0;width:210px;"><img src={collectionSized(autoPhoto.photo, 420, 280)} alt="Listing photo in use now" style="display:block;width:210px;aspect-ratio:3/2;object-fit:cover;border-radius:8px;background:#ece8e0;" /><figcaption class="hint" style="margin-top:6px;font-size:.82rem;line-height:1.4;"><strong>Automatic listing photo</strong><br />{[addressText(autoPhoto.address).split(",")[0], Number(autoPhoto.price) ? collectionMoney(Number(autoPhoto.price)) : ""].filter(Boolean).join(" · ")}</figcaption></figure>
+                : <span class="hint" style="display:flex;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;padding:14px;width:210px;aspect-ratio:3/2;border:1.5px dashed #d9d6cf;border-radius:8px;">A real listing photo will show here when one is for sale</span>}
               <div>
                 <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" data-file hidden />
                 <button type="button" class="btn" data-upload>Upload a photo</button>

@@ -30,7 +30,7 @@ export async function collectionInventory(city: string): Promise<any[]> {
     } catch { return []; }
   }
   const keys = Array.from(new Set([c, c.replace(/-/g, " "), ...(c.startsWith("saanich-") ? ["saanich"] : []), ...(c === "nanaimo" ? ["lantzville"] : c === "comox" ? ["courtenay", "cumberland", "black creek", "merville", "union bay", "fanny bay", "royston", "denman island"] /* comox-towns-v1 */ : [])])); // lantzville-in-nanaimo: same as the pages
-  const run = (cols: string) => sb.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").range(0, 9999);
+  const run = (cols: string) => sb.from("listing_rows").select(cols).in("normalized_city", keys).eq("status", "A").neq("property_type", "Lease").order("mls_number", { ascending: false }).range(0, 9999); // newest first and always the same order, so admin can show the photo a card will use
   try {
     let r: any = await run(BASE + ", " + EXTRA);
     if (r.error) r = await run(BASE);
@@ -149,6 +149,25 @@ export function collectionTitle(p: any, cityLabel: string): string {
 export const wrongForMobile = (p: any, url: string) => String(p?.property_type || "").toLowerCase() === "mobile" && url.includes("/fce06a30-9101-40ee-012b-7a8c90fefb00/");
 
 export const collectionPhotoUrl = (u: unknown) => { const v = String(u || "").trim(); if (!v) return ""; if (/^https?:\/\//.test(v)) return v; return "https://cdn.repliers.io/" + v.replace(/^\/+/, ""); };
+
+/** card-preview-v1: the listing whose photo a page's home page card uses when the page has no photo of its own.
+    Same steps as CollectionsPreview: cards in home page order, and no two share a photo. */
+export async function cardListing(page: any, city: string, siteId: string): Promise<any | null> {
+  const inventory = await collectionInventory(city), photoOf = (l: any) => { const u = collectionPhotoUrl(l.image_url); return /placehold/i.test(u) ? "" : u; };
+  const cards = (await collectionPages(city, siteId)).map((p) => { const own = collectionPhotoUrl(p.card_image_url || p.hero_image_url); return { p, m: collectionMatches(p, inventory), photo: wrongForMobile(p, own) ? "" : own, rank: Number(p.featured_rank) || 0 }; }).filter((c) => c.m.length);
+  const pinned = cards.filter((c) => c.rank > 0).sort((a, b) => a.rank - b.rank);
+  const row = pinned.length ? pinned : [...cards].sort((a, b) => b.m.length - a.m.length);
+  const used = new Set(row.slice(0, 8).map((c) => c.photo).filter(Boolean));
+  for (const c of row.slice(0, 8)) {
+    if (c.photo) continue;
+    const l = c.m.find((x) => photoOf(x) && !used.has(photoOf(x))) || (pinned.length ? c.m.find(photoOf) : null);
+    if (!l) continue;
+    if (c.p.id === page.id) return { ...l, photo: photoOf(l) };
+    used.add(photoOf(l));
+  }
+  const l = collectionMatches(page, inventory).find(photoOf); // not on the home page now: the first one it would use
+  return l ? { ...l, photo: photoOf(l) } : null;
+}
 
 /** A photo URL sized through Netlify's image CDN (only for hosts netlify.toml allows; not on the dev server). */
 export const collectionSized = (u: string, w: number, h: number) =>
