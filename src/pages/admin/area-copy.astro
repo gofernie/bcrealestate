@@ -51,6 +51,7 @@ const isSetupText = (r: any, label: string, city: string) => !!String(r?.seo_lon
 const clean = (v: any) => { const s = String(v ?? "").replace(/\r\n/g, "\n").trim(); return s ? s : null; };
 
 let msg = String(Astro.url.searchParams.get("msg") || "");
+const msgInBox = Astro.url.searchParams.get("box") === "photo", msgOk = /^(Saved|Photo saved|Photo removed)/.test(msg); // photo-saved-note-v1: the photo box says it saved, where you are looking
 let siteId = String(Astro.url.searchParams.get("site") || "");
 let areaSlug = String(Astro.url.searchParams.get("area") || "");
 let typeId = String(Astro.url.searchParams.get("type") || "");
@@ -72,7 +73,7 @@ if (Astro.request.method === "POST") {
       msg = error ? "Save failed: " + error.message : photo ? "Photo saved. It shows on this page's card in about a minute." : "Photo removed. The card uses a listing photo again.";
       if (!error) await purgeCityCache(supabase, String(tp.city || ""), siteId);
     }
-    return Astro.redirect(`/admin/area-copy?site=${encodeURIComponent(siteId)}&tab=types&type=${encodeURIComponent(tid)}&msg=${encodeURIComponent(msg)}`);
+    return Astro.redirect(`/admin/area-copy?site=${encodeURIComponent(siteId)}${areaSlug ? `&area=${encodeURIComponent(areaSlug)}` : `&tab=types&type=${encodeURIComponent(tid)}`}&msg=${encodeURIComponent(msg)}&box=photo#page-photo`);
   }
   if (action === "save_card_mode") { // card-choice-v1: newest listing, a different one each day, or one picked home
     const tid = String(fd.get("type_id") || ""), mode = String(fd.get("mode") || ""), mls = String(fd.get("mls") || "").replace(/[^A-Za-z0-9-]/g, "").slice(0, 30);
@@ -87,7 +88,7 @@ if (Astro.request.method === "POST") {
       msg = error ? "Save failed: " + error.message : mode === "daily" ? "Saved. The card shows a different listing each day." : mode === "pick" ? "Saved. The card shows that home until it sells." : "Saved. The card shows the newest listing.";
       if (!error) await purgeCityCache(supabase, String(tp.city || ""), siteId);
     }
-    return Astro.redirect(`/admin/area-copy?site=${encodeURIComponent(siteId)}&tab=types&type=${encodeURIComponent(tid)}&msg=${encodeURIComponent(msg)}`);
+    return Astro.redirect(`/admin/area-copy?site=${encodeURIComponent(siteId)}${areaSlug ? `&area=${encodeURIComponent(areaSlug)}` : `&tab=types&type=${encodeURIComponent(tid)}`}&msg=${encodeURIComponent(msg)}&box=photo#page-photo`);
   }
   if (action === "save_type") { // copy-hub-types-v1
     const tid = String(fd.get("type_id") || "");
@@ -152,7 +153,7 @@ const { data: ownRow } = boundary && site ? await supabase.from("site_area_pages
 // writing-split-v1: text from the old Home page searches screen fills the boxes when this page has no version yet
 const own: any = ownRow && ownRow.is_published !== false ? ownRow : null;
 const parked = !!ownRow && !own; // area-copy-restore-v1: switched off, can be restored
-const { data: card } = boundary && site ? await supabase.from("intent_pages").select("intro_copy,seo_long,featured_rank,setup_answers").eq("site_id", site.id).eq("slug", `${boundary.area_slug}-homes`).maybeSingle() : { data: null };
+const { data: card } = boundary && site ? await supabase.from("intent_pages").select("*").eq("site_id", site.id).eq("slug", `${boundary.area_slug}-homes`).maybeSingle() : { data: null };
 const cardMine = !!card && (card.featured_rank != null || !!card.setup_answers);
 const cardParas = String(card?.seo_long || "").split(/\r?\n\s*\r?\n/).map((x: string) => x.trim()).filter(Boolean);
 const carried: any = !own && cardMine && (card?.intro_copy || card?.seo_long) ? { intro_copy: card?.intro_copy || "", neighbourhood_copy: cardParas[0] || "", seo_long: cardParas.slice(1).join("\n\n") } : null;
@@ -185,16 +186,18 @@ if (site && tab === "types") {
 }
 let typePage: any = null;
 if (site && tab === "types" && typeId) { const { data: __one } = await supabase.from("intent_pages").select("*").eq("id", typeId).eq("site_id", site.id).maybeSingle(); typePage = __one || null; }
+// area-photo-v1: areas have a home page card too, so they get the same photo box
+const photoPage: any = tab === "types" ? typePage : boundary && card?.id ? card : null;
 // card-preview-v1: with no photo of its own, show the listing photo the card is using
 let autoPhoto: any = null, cardMode = "newest", soldPick = false, cardPicks: any[] = [];
 const cardLabel = (l: any) => [addressText(l.address).split(",")[0], Number(l.price) ? collectionMoney(Number(l.price)) : ""].filter(Boolean).join(" · ");
-if (typePage && !typePage.card_image_url && !typePage.hero_image_url) {
+if (photoPage && !photoPage.card_image_url && !photoPage.hero_image_url) {
   try {
     const { data: fs } = await supabase.from("sites").select("*").eq("id", site!.id).maybeSingle();
     await runWithFocus(parseFocus((fs as any)?.focus), async () => {
-      autoPhoto = await cardListing(typePage, cityKey, site!.id);
-      const choice = (await cardChoices(site!.id)).get(String(typePage.id));
-      cardPicks = collectionMatches(typePage, await collectionInventory(cityKey)).filter((l: any) => l.mls_number && listingPhoto(l)).slice(0, 80).map((l: any) => ({ mls: String(l.mls_number), photo: collectionSized(listingPhoto(l), 420, 280), label: cardLabel(l) }));
+      autoPhoto = await cardListing(photoPage, cityKey, site!.id);
+      const choice = (await cardChoices(site!.id)).get(String(photoPage.id));
+      cardPicks = collectionMatches(photoPage, await collectionInventory(cityKey)).filter((l: any) => l.mls_number && listingPhoto(l)).slice(0, 400).map((l: any) => ({ mls: String(l.mls_number), photo: collectionSized(listingPhoto(l), 420, 280), big: collectionSized(listingPhoto(l), 1200, 800), label: cardLabel(l) }));
       soldPick = choice?.mode === "pick" && String(autoPhoto?.mls_number) !== choice.mls;
       cardMode = choice && !soldPick ? choice.mode : "newest";
     });
@@ -317,7 +320,7 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
       <main class="main">
         <h1>Write your pages</h1>
         <p class="sub">Write your area and home type pages in your own words. Area fields left blank use the shared bc.realestate copy. Pages in your own words count as original content for Google; the rest point Google to bc.realestate.</p>
-        {msg && <div class="msg">{msg}</div>}
+        {msg && !(photoPage && msgInBox) && <div class="msg">{msg}</div>}
 
         <form method="GET" class="card pick">
           <div style="flex:1;min-width:260px;">
@@ -402,15 +405,16 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
           </div>
         )}
 
-        {site && tab === "types" && typePage && (
-          <form method="POST" class="card" id="page-photo" data-site={site.id} data-city={cityKey} data-query={`${cityLabel} BC`}>{/* page-photo-v1 */}
-            <input type="hidden" name="_action" value="save_photo" /><input type="hidden" name="site" value={site.id} /><input type="hidden" name="type_id" value={typePage.id} />
-            <input type="hidden" name="photo" value={typePage.card_image_url || typePage.hero_image_url || ""} />
-            <p style="margin:0 0 6px;"><strong>Photo for {cityLabel} {typeLabel}</strong></p>
-            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">Shows on this page's card on your home page, and when the page is shared. Without one, the card uses a photo from a current listing. It saves on its own, so save any writing below first.</p>
+        {site && photoPage && (
+          <form method="POST" class="card" id="page-photo" style="scroll-margin-top:24px;" data-site={site.id} data-city={cityKey} data-query={`${cityLabel} BC`}>{/* page-photo-v1 */}
+            <input type="hidden" name="_action" value="save_photo" /><input type="hidden" name="site" value={site.id} /><input type="hidden" name="type_id" value={photoPage.id} />{tab !== "types" && <input type="hidden" name="area" value={boundary!.area_slug} />}
+            <input type="hidden" name="photo" value={photoPage.card_image_url || photoPage.hero_image_url || ""} />
+            <p style="margin:0 0 6px;"><strong>{tab === "types" ? `Photo for ${cityLabel} ${typeLabel}` : `Home page card photo for ${boundary!.area_name}`}</strong></p>
+            <p class="hint" style="margin:0 0 14px;font-size:.88rem;">{tab === "types" ? "Shows on this page's card on your home page, and when the page is shared." : "Shows on this area's card on your home page and anywhere else the card appears."} Without one, the card uses a photo from a current listing. Your choice saves right away, so save any writing below first.</p>
+            {msg && msgInBox && <p data-saved role={msgOk ? "status" : "alert"} style={`display:flex;gap:10px;align-items:baseline;margin:0 0 16px;padding:12px 14px;border-radius:10px;font-weight:600;font-size:.95rem;${msgOk ? "background:#e3f3ea;color:#14532d;" : "background:#fdecea;color:#8f1d14;"}`}><span aria-hidden="true">{msgOk ? "✓" : "!"}</span><span>{msg}{msgOk && !/minute/.test(msg) ? " It shows on your site in about a minute." : ""}</span></p>}
             <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">
-              {typePage.card_image_url || typePage.hero_image_url
-                ? <img src={typePage.card_image_url || typePage.hero_image_url} alt="Current photo" style="width:210px;aspect-ratio:3/2;object-fit:cover;border-radius:8px;background:#ece8e0;" />
+              {photoPage.card_image_url || photoPage.hero_image_url
+                ? <img src={photoPage.card_image_url || photoPage.hero_image_url} alt="Current photo" style="width:210px;aspect-ratio:3/2;object-fit:cover;border-radius:8px;background:#ece8e0;" />
                 : autoPhoto
                 ? <figure style="margin:0;width:210px;"><img data-card-img src={collectionSized(autoPhoto.photo, 420, 280)} alt="Listing photo in use now" style="display:block;width:210px;aspect-ratio:3/2;object-fit:cover;border-radius:8px;background:#ece8e0;" /><figcaption class="hint" style="margin-top:6px;font-size:.82rem;line-height:1.4;"><strong data-card-tag>{cardMode === "pick" ? "Listing you picked" : cardMode === "daily" ? "Today's listing" : "Newest listing"}</strong><br /><span data-card-label>{cardLabel(autoPhoto)}</span></figcaption></figure>
                 : <span class="hint" style="display:flex;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;padding:14px;width:210px;aspect-ratio:3/2;border:1.5px dashed #d9d6cf;border-radius:8px;">A real listing photo will show here when one is for sale</span>}
@@ -418,7 +422,7 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
                 <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" data-file hidden />
                 <button type="button" class="btn" data-upload>Upload a photo</button>
                 <button type="button" class="btn ghost" data-find>Find one on Unsplash</button>
-                {(typePage.card_image_url || typePage.hero_image_url) && <button type="button" class="btn danger" data-remove>Remove</button>}
+                {(photoPage.card_image_url || photoPage.hero_image_url) && <button type="button" class="btn danger" data-remove>Remove</button>}
                 {autoPhoto && cardPicks.length > 0 && (
                   <fieldset data-card-mode data-picks={JSON.stringify(cardPicks)} data-now={String(autoPhoto.mls_number || "")} style="margin:16px 0 0;padding:0;border:0;min-width:0;">{/* card-choice-v1 */}
                     <legend style="padding:0;margin:0 0 6px;font-weight:600;font-size:.92rem;">Or use a listing photo</legend>
@@ -427,27 +431,48 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
                     ))}
                     {soldPick && <p class="hint" style="margin:4px 0 0;">The home you picked is no longer for sale, so the card went back to the newest listing.</p>}
                     <input type="hidden" name="mls" value="" />
-                    <div data-pick-row hidden style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
-                      <button type="button" class="btn ghost" data-prev aria-label="Previous listing">&larr;</button><button type="button" class="btn ghost" data-try>Try another</button><button type="button" class="btn" data-use-pick>Use this photo</button><span class="hint" data-nth></span>
-                    </div>
+                    <div data-pick-row hidden style="margin-top:8px;"><button type="button" class="btn ghost" data-try>{cardPicks.length === 1 ? "See the listing" : `See all ${cardPicks.length} photos`}</button></div>
                   </fieldset>
                 )}
                 <p class="hint" data-status aria-live="polite" style="margin:10px 0 0;min-height:1.2em;"></p>
-                <a href={`/admin/hero-photos?site=${encodeURIComponent(site.id)}&key=${encodeURIComponent("type:" + String(typePage.slug).replace(new RegExp("^" + cityKey + "-"), ""))}`} style="color:#2f6f73;font-weight:600;font-size:.86rem;">Add more photos to the page's banner</a>
+                <a href={`/admin/hero-photos?site=${encodeURIComponent(site.id)}&key=${encodeURIComponent(tab === "types" ? "type:" + String(photoPage.slug).replace(new RegExp("^" + cityKey + "-"), "") : "area:" + boundary!.area_slug)}`} style="color:#2f6f73;font-weight:600;font-size:.86rem;">Add more photos to the page's banner</a>
               </div>
             </div>
+            {autoPhoto && cardPicks.length > 0 && (
+              <dialog class="pk" data-pk aria-label="Pick a listing photo">{/* pick-grid-v1: every current listing; click one for a bigger look, then use it */}
+                <div class="pk-head"><button type="button" class="btn ghost" data-pk-back hidden>&larr; All photos</button><strong data-pk-title></strong><button type="button" class="pk-x" data-pk-close aria-label="Close">&times;</button></div>
+                <div class="pk-grid" data-pk-grid></div>
+                <div class="pk-one" data-pk-one hidden>
+                  <div class="pk-stage"><img data-pk-img alt="" /><button type="button" class="pk-nav" data-pk-prev aria-label="Previous listing">&#8249;</button><button type="button" class="pk-nav" data-pk-next aria-label="Next listing">&#8250;</button></div>
+                  <div class="pk-foot"><span data-pk-label></span><button type="button" class="btn" data-use-pick>Use this photo</button></div>
+                </div>
+              </dialog>
+            )}
+            <style is:inline>
+              .pk { width: min(1040px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px); padding: 0; border: 0; border-radius: 14px; background: #fff; color: #1f2a27; overflow: auto; } .pk::backdrop { background: rgba(15, 20, 25, .6); }
+              .pk-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px; padding: 14px 18px; background: #fff; border-bottom: 1px solid #eee9e0; } .pk-head strong { flex: 1; font-size: 1.05rem; }
+              .pk-x { width: 44px; height: 44px; margin: -6px -8px -6px 0; border: 0; background: none; font-size: 28px; line-height: 1; color: #3f4d48; cursor: pointer; }
+              .pk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px 14px; align-items: start; padding: 18px; } .pk-grid[hidden], .pk-one[hidden], .pk [hidden] { display: none; }
+              .pk-grid button { display: block; padding: 0; border: 0; background: none; font: inherit; font-size: .86rem; line-height: 1.35; text-align: left; color: #3f4d48; cursor: pointer; } .pk-grid img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; margin: 0 0 6px; border-radius: 8px; background: #ece8e0; }
+              .pk-grid button:is(:hover, :focus-visible) img, .pk-grid button[aria-current] img { outline: 3px solid #2f6f73; outline-offset: 2px; } .pk-grid button:focus-visible { outline: 0; } .pk-grid b { display: block; color: #2f6f73; }
+              .pk-one { max-width: 760px; margin: 0 auto; padding: 18px; } .pk-stage { position: relative; } .pk-stage img { display: block; width: 100%; aspect-ratio: 3 / 2; max-height: calc(100dvh - 230px); object-fit: cover; border-radius: 8px; background: #ece8e0; }
+              .pk-nav { position: absolute; top: 50%; left: 10px; width: 44px; height: 44px; margin-top: -22px; padding: 0 0 4px; border: 0; border-radius: 3px; background: rgba(8, 12, 16, .6); color: #fff; font-size: 28px; line-height: 1; cursor: pointer; } .pk-nav[data-pk-next] { left: auto; right: 10px; }
+              .pk-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 14px; font-weight: 600; }
+              @media (max-width: 560px) { .pk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; padding: 14px; } .pk-head { gap: 8px; padding: 12px 14px; } .pk-one { padding: 14px; } }
+            </style>
             <div data-search hidden style="margin-top:16px;">
               <div style="display:flex;gap:8px;"><input type="text" data-q aria-label="Search Unsplash" /><button type="button" class="btn ghost" data-go>Search</button></div>
               <div data-grid style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px;"></div>
             </div>
           </form>
         )}
-        {site && tab === "types" && typePage && (
+        {site && photoPage && (
           <script is:inline>
             (function () {
               var f = document.getElementById("page-photo"); if (!f) return;
               var $ = function (s) { return f.querySelector(s); }, st = $("[data-status]"), file = $("[data-file]");
               function say(m, bad) { st.textContent = m; st.style.color = bad ? "#b42318" : ""; }
+              if ($("[data-saved]")) { try { var u = new URL(location.href); u.searchParams.delete("msg"); u.searchParams.delete("box"); history.replaceState(null, "", u.pathname + u.search); } catch (e) {} } // a refresh shouldn't say "Saved" again
               function use(url) { f.elements.photo.value = url; say("Saving\u2026"); f.submit(); }
               $("[data-upload]").onclick = function () { file.click(); };
               file.onchange = async function () {
@@ -472,18 +497,31 @@ const PTYPE: Record<string, string> = { homes: "house", condos: "condo", townhom
                 } catch (e) { say(e.message, true); $("[data-upload]").disabled = false; file.value = ""; }
               };
               var rm = $("[data-remove]"); if (rm) rm.onclick = function () { if (confirm("Remove this photo? The card will use a listing photo instead.")) use(""); };
-              // card-choice-v1: Newest and Daily save at once. "One I pick" lets you look through the homes first; nothing changes until "Use this photo".
+              // card-choice-v1: Newest and Daily save at once. "One I pick" opens the grid; nothing changes until "Use this photo".
               var cm = $("[data-card-mode]");
               if (cm) (function () {
-                var picks = JSON.parse(cm.dataset.picks), at = Math.max(0, picks.findIndex(function (p) { return p.mls === cm.dataset.now; })), row = $("[data-pick-row]");
-                function save(mls) { f.elements._action.value = "save_card_mode"; f.elements.mls.value = mls || ""; say("Saving\u2026"); f.submit(); }
-                function show() { var p = picks[at]; $("[data-card-img]").src = p.photo; $("[data-card-label]").textContent = p.label; $("[data-card-tag]").textContent = p.mls === cm.dataset.now ? "On the card now" : "Not saved yet"; $("[data-nth]").textContent = (at + 1) + " of " + picks.length; }
-                function rowOn(on) { row.hidden = !on; row.style.display = on ? "flex" : "none"; if (on) $("[data-nth]").textContent = (at + 1) + " of " + picks.length; }
-                function step(n) { at = (at + n + picks.length) % picks.length; show(); }
-                $("[data-try]").onclick = function () { step(1); }; $("[data-prev]").onclick = function () { step(-1); };
+                var picks = JSON.parse(cm.dataset.picks), at = 0, dlg = $("[data-pk]"), g = $("[data-pk-grid]"), one = $("[data-pk-one]"), back = $("[data-pk-back]"), title = $("[data-pk-title]"), row = $("[data-pick-row]"), saved = (cm.querySelector('[name="mode"]:checked') || {}).value;
+                function save(mls) { f.elements._action.value = "save_card_mode"; f.elements.mls.value = mls || ""; say("Saving\u2026"); if (dlg.open) dlg.close("saved"); f.submit(); }
+                function build() {
+                  if (g.childElementCount) return;
+                  picks.forEach(function (p, i) {
+                    var b = document.createElement("button"), im = document.createElement("img"); b.type = "button"; im.loading = "lazy"; im.alt = ""; im.src = p.photo; b.append(im, p.label);
+                    if (p.mls === cm.dataset.now) { var n = document.createElement("b"); n.textContent = "On the card now"; b.append(n); b.setAttribute("aria-current", "true"); }
+                    b.onclick = function () { look(i); }; g.appendChild(b);
+                  });
+                }
+                function all() { one.hidden = true; back.hidden = true; g.hidden = false; title.textContent = picks.length === 1 ? "1 current listing" : picks.length + " current listings, newest first"; var b = g.children[at]; if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: "center" }); } }
+                function look(i) { at = (i + picks.length) % picks.length; var p = picks[at]; g.hidden = true; one.hidden = false; back.hidden = false; $("[data-pk-img]").src = p.big; $("[data-pk-label]").textContent = p.label; title.textContent = (at + 1) + " of " + picks.length; dlg.scrollTop = 0; $("[data-pk-prev]").hidden = $("[data-pk-next]").hidden = picks.length < 2; }
+                function open() { build(); dlg.returnValue = ""; at = Math.max(0, picks.findIndex(function (p) { return p.mls === cm.dataset.now; })); dlg.showModal(); all(); dlg.scrollTop = 0; }
+                function rowOn() { row.hidden = !cm.querySelector('[value="pick"]').checked; }
+                back.onclick = all; $("[data-pk-close]").onclick = function () { dlg.close(); }; $("[data-try]").onclick = open;
+                $("[data-pk-prev]").onclick = function () { look(at - 1); }; $("[data-pk-next]").onclick = function () { look(at + 1); };
                 $("[data-use-pick]").onclick = function () { save(picks[at].mls); };
-                cm.querySelectorAll('[name="mode"]').forEach(function (r) { r.onchange = function () { if (r.value === "pick") rowOn(true); else { rowOn(false); save(); } }; });
-                rowOn(cm.querySelector('[value="pick"]').checked);
+                dlg.onclick = function (e) { if (e.target === dlg) dlg.close(); };
+                dlg.onkeydown = function (e) { if (one.hidden) return; if (e.key === "ArrowLeft") look(at - 1); else if (e.key === "ArrowRight") look(at + 1); };
+                dlg.onclose = function () { if (dlg.returnValue !== "saved") { var r = cm.querySelector('[value="' + saved + '"]'); if (r) r.checked = true; rowOn(); } }; // closed without choosing: put the setting back
+                cm.querySelectorAll('[name="mode"]').forEach(function (r) { r.onchange = function () { rowOn(); if (r.value === "pick") open(); else save(); }; });
+                rowOn();
               })();
               var q = $("[data-q]"), grid = $("[data-grid]"); q.value = f.dataset.query;
               async function search() {

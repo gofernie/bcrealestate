@@ -11,7 +11,7 @@ import { purgeCityCache } from "../../lib/cachePurge";
 import { ensureHomeCard, isCardToken } from "../../lib/homeCards";
 import { SETUP_TYPES } from "../../lib/siteSetup";
 import { areaTwins } from "../../lib/areaTwins";
-import { collectionMoney, collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl } from "../../lib/collections";
+import { collectionMoney, collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl, cardChoices, chosenListing, listingPhoto } from "../../lib/collections";
 export const prerender = false;
 const HOME_MAX = 12; // home-spares-v1: 8 cards show; the rest are spares that move up when a card has no homes for sale
 
@@ -84,9 +84,12 @@ const noColumn = !!pageRows?.length && !("strip_rank" in pageRows[0]);
 // thumbnails: the collection's own card photo, else its first listing photo (what the strip itself would show)
 const inv = site && (pageRows || []).length ? await collectionInventory(cityKey) : [];
 const used = new Set<string>();
+const choices = await cardChoices(site?.id); // card-choice-v1
 const photoOf = (p: any) => {
   const own = collectionPhotoUrl(p.card_image_url || p.hero_image_url);
   if (own) return own;
+  const chosen = p.id ? listingPhoto(chosenListing(choices.get(String(p.id)), collectionMatches(p, inv))) : "";
+  if (chosen) return chosen;
   const u = collectionMatches(p, inv).map((l: any) => collectionPhotoUrl(l.image_url)).find((x: string) => x && !/placehold/i.test(x) && !used.has(x)) || "";
   if (u) used.add(u);
   return u;
@@ -145,6 +148,9 @@ const editHref = (p: any) => {
   if (isType(p)) return `${base}&tab=types&type=${encodeURIComponent(p.id)}#draft-card`;
   return `/admin/intent-pages/${p.id}/edit`;
 };
+const photoHref = (p: any) => (areaOf(p) || isType(p) ? editHref(p).replace("#draft-card", "") + "#page-photo" : editHref(p) + "#hero_image_url"); // area-photo-v1
+// own-card-v1: picking an area, home type or collection here edits the cards at the bottom of its page, so offer its own card's photo too
+const ownCard: any = isDefault ? null : all.find((c: any) => c.slug === `${pageKey}-homes` && areaOf(c)) || all.find((c: any) => c.slug === pageKey) || null;
 const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: any) => c.hrank > 0).length) : k === "default" ? all.filter((c: any) => c.rank > 0).length : (overrides.get(k) || []).length);
 ---
 <html lang="en">
@@ -219,6 +225,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       .chips a.own { border-color: #9cc3c0; background: #f1f7f6; }
       .chips a.on { background: #1f2a26; color: #fff; border-color: #1f2a26; } .chips a.on b { color: #9fd3cf; }
       .editing { margin: 0 0 16px; color: #5b6660; } .editing b { color: #1f2a26; }
+      .own-card { display: flex; gap: 14px; align-items: center; margin: 0 0 16px; padding: 12px 14px; border: 1px solid #cfe3df; border-radius: 12px; background: #f3f8f7; font-size: .92rem; line-height: 1.5; color: #5b6660; } .own-card img { flex: none; width: 84px; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; } .own-card b { color: #1f2a26; } .own-card a { color: #2f6f73; font-weight: 600; }
       .btn.ghost { background: #fff; color: #2f6f73; border: 1.5px solid #2f6f73; }
       .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
     </style>
@@ -306,6 +313,9 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
             <input type="hidden" name="site" value={site.id} />
             <input type="hidden" name="page" value={pageKey} />
             <p class="editing">Editing: <b>{pageItem.label}</b>{!isDefault && (overrides.has(pageKey) ? <span> · has its own cards</span> : <span> · {matchedPage ? "showing cards that match this page until you save picks here" : "using the cards for every page until you save picks here"}</span>)}</p>
+            {ownCard && (
+              <p class="own-card">{ownCard.photo ? <img src={ownCard.photo} alt="" /> : null}<span><b>Looking for the photo on the {pageItem.label} card?</b><br />The cards below go at the bottom of the {pageItem.label} page. <a href={photoHref(ownCard)}>Change the {pageItem.label} card photo</a></span></p>
+            )}
             <input type="hidden" name="order" value={picked.map((p: any) => p.id).join(",")} />
             <div class="demo" data-fallback={JSON.stringify(demoFallback)} data-matched={matchedPage ? "1" : undefined}>
               <div class="demo-bar"><i></i><i></i><i></i><span>Live preview · {isHome ? "your home page" : isDefault ? "bottom of your other pages" : `bottom of ${pageItem.label}`}</span><em data-demo-state>Not saved yet</em></div>
@@ -321,7 +331,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
                 <p class="hint">{isHome ? "The numbered cards show, in rows of 4: 1–4 is the top row, 5–8 the second. Drag here or in the preview, or use ↑ ↓." : "Top to bottom is left to right. Drag to reorder, or use ↑ ↓."}</p>
                 <ul class:list={["list", { empty: !picked.length }]} data-list="in">
                   {picked.map((p: any) => (
-                    <li class="row" data-id={p.id} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
+                    <li class="row" data-id={p.id} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a>{!p.fresh && <Fragment> · <a href={photoHref(p)}>Change photo</a></Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
                   ))}
                 </ul>
               </div>
@@ -330,7 +340,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
                 <p class="hint">{isHome ? "Areas, home types and your own collections. Drag one across, or use Add." : "Drag the ones you want across, or use Add."}</p>
                 <ul class="list" data-list="out">
                   {rest.map((p: any) => (
-                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>{p.fresh && p.note ? p.note : <Fragment>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a></Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
+                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>{p.fresh && p.note ? p.note : <Fragment>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a>{!p.fresh && <Fragment> · <a href={photoHref(p)}>Change photo</a></Fragment>}</Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
                   ))}
                 </ul>
               </div>
