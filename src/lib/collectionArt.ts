@@ -38,6 +38,16 @@ const SCENES: Record<string, Scene> = {
   condo: { c: MORN, draw: (c) => cloud(110, 62) + r(0, 156, 88, 130, "#a9b7b4") + r(486, 140, 120, 146, "#b3beb6") + r(0, 256, 600, 144, "#b9b4a8") + r(0, 300, 600, 4, "#a39d8f") + r(130, 66, 206, 196, "#7b3f33") + r(122, 58, 222, 10, "#22312d") + [0, 1, 2].map((y) => [0, 1, 2].map((x) => win(148 + x * 62, 84 + y * 44, 46, 28, (x + y) % 3 !== 1)).join("")).join("") + r(130, 214, 206, 48, "#22312d") + r(142, 224, 76, 38, "#f3cd8c") + r(230, 224, 40, 38, "#3c6a5c") + r(282, 224, 44, 38, "#f3cd8c") + p("M136 214h88l6 14h-100z", "#e9e3d5") + p("M150 214h14l-1 14h-16zM178 214h14l1 14h-15zM206 214h14l4 14h-16z", "#b5533a") + r(336, 104, 132, 158, "#d9cdb4") + r(330, 98, 144, 8, "#50443b") + [0, 1, 2].map((y) => win(352, 118 + y * 46, 38, 28) + win(414, 118 + y * 46, 38, 28, y !== 1) + r(346, 148 + y * 46, 112, 4, "#50443b")).join("") + leafy(516, 276, .95) + person(270, 290, "#d08a35") + person(430, 292, "#31617a") },
   town: { c: DAY, draw: (c) => cloud(440, 52) + back(c) + land(c) + [["#b5533a", "#4d3a33"], ["#e9dcc3", "#4d5f66"], ["#5f8277", "#33423f"], ["#d9a760", "#50443b"]].map(([w, f], i) => gable(88 + i * 108, BASE, 104, 120, w, f, 42) + win(104 + i * 108, 160, 30, 30) + win(146 + i * 108, 160, 30, 30) + win(104 + i * 108, 212, 34, 30) + door(150 + i * 108, BASE, ["#22312d", "#b5533a", "#f0e6d4", "#31617a"][i])).join("") + r(0, 300, 600, 30, "#b9b4a8") },
   ocean: { c: DUSK, draw: (c) => sun(430, 134) + p("M0 182L110 142 230 172 350 128 600 176V220H0Z", c.hill) + r(0, 196, 600, 160, "#8fa9b3") + p("M360 210h150v5H360zM330 228h200v5H330zM390 246h130v5H390z", "#fbe3bd") + p("M330 262l60-4-8 16h-44zM360 256v-54l34 50z", "#fbf7ee") + p("M0 250C120 224 240 250 330 290 420 324 520 330 600 322V400H0Z", "#b59a78") + p("M0 318C140 306 300 336 420 348L600 352V400H0Z", "#8d7658") + gable(64, 258, 150, 76, "#f0e6d4", "#31617a", 46) + win(82, 196, 36, 32) + win(160, 196, 36, 32) + door(126, 258, "#b5533a") + fir(36, 268, 1.1) + fir(244, 276, .9, "#3f6450") },
+  lake: { c: DAY, draw: (c) => cloud(430, 62) + p("M0 196L70 120 130 158 220 78 300 150 372 104 470 168 540 126 600 170V240H0Z", "#8fa6b4") + p("M220 78l-28 32 16-4 12 14 14-16 18 8zM372 104l-22 20 14-2 10 10 12-12 14 4z", "#f4f6f4") + p("M0 200C120 176 250 196 380 186 470 180 540 190 600 182V250H0Z", c.hill2)
+    + r(0, 226, 600, 180, "#6ea3ad") + p("M150 226h150l-58 40h-30zM330 226h100l-38 28h-24z", "#8fbcc2") + r(70, 262, 120, 3, "#a9cdd0") + r(250, 284, 150, 3, "#a9cdd0") + r(40, 306, 90, 3, "#a9cdd0")
+    + [12, 48, 84].map((x, i) => fir(x, 238 + i * 2, .9 + (i % 2) * .25, i % 2 ? "#456b4d" : "#33543d")).join("") + p("M380 262C450 236 530 236 600 240V400H330Q350 300 380 262Z", c.ground) + fir(576, 252, 1.35) + fir(404, 262, .9, "#456b4d")
+    + gable(440, 262, 104, 52, "#8a5b43", "#3c4a42", 50) + [222, 234, 246].map((y) => r(440, y, 104, 1.5, "#6d4432")).join("") + win(452, 222, 28, 24) + door(504, 262, "#d9a760") + r(526, 160, 14, 34, "#8c8880")
+    + p("M214 296h190v9H214z", "#8a6a4a") + [226, 276, 326].map((x) => r(x, 305, 6, 22, "#6a4f3a")).join("") + p("M92 300q50 22 112 0-6 22-26 24h-60q-20-2-26-24z", "#b5533a") + p("M128 306h40v3h-40z", "#f0e6d4") },
+  view: { c: DUSK, draw: () => sun(300, 138) + p("M0 196L60 168 130 186 196 160 250 196ZM372 196L430 160 500 184 560 158 600 176V196Z", "#8495a6") + r(0, 192, 600, 120, "#7f9fb0") + p("M252 204h96v4h-96zM232 218h136v4H232zM258 234h84v4h-84zM220 252h160v4H220z", "#fbe3bd")
+    + p("M40 222q40-22 96 0zM440 232q50-26 116 0z", "#4f6b62") + p("M182 232l28-3-4 8h-20zM196 229v-26l16 23z", "#fbf7ee")
+    + p("M0 262C40 246 70 250 104 292H0ZM600 250C556 244 520 256 486 292H600Z", "#3f6450") + fir(34, 292, 1.5) + fir(566, 292, 1.7, "#33543d")
+    + r(0, 318, 600, 90, "#a57c57") + [334, 350, 366, 382].map((y) => r(0, y, 600, 2, "#8a6546")).join("") + r(0, 246, 600, 7, "#50443b") + r(0, 312, 600, 7, "#50443b") + Array.from({ length: 26 }, (_, i) => r(10 + i * 23, 253, 3, 60, "#50443b")).join("") + [0, 198, 396, 592].map((x) => r(x, 240, 9, 80, "#50443b")).join("")
+    + [[170, 1], [430, -1]].map(([x, d]) => `<g transform="translate(${x} 0) scale(${d} 1)">` + p("M0 348l-20-66h12l20 54h46v12z", "#b5533a") + p("M-4 316h56v7H-4z", "#8f3f2b") + r(4, 348, 5, 16, "#7b3324") + r(50, 323, 5, 41, "#7b3324") + `</g>`).join("") + r(276, 330, 48, 5, "#fbf7ee") + r(297, 335, 6, 28, "#d9cdb4") + r(290, 318, 9, 12, "#31617a") + r(304, 318, 9, 12, "#31617a") },
   acreage: { c: DAY, draw: (c) => cloud(150, 60) + cloud(470, 84) + back(c) + land(c) + [0, 1, 2, 3, 4].map((i) => fir(330 + i * 54, 240, .62 + (i % 2) * .16, i % 2 ? "#33543d" : "#456b4d")).join("") + gable(104, BASE, 120, 72, "#e9dcc3", "#4d5f66", 42) + win(118, 202, 32, 28) + door(172, BASE, "#2f6f73") + r(268, 178, 112, 84, "#9c4436") + p("M256 180l20-38h96l20 38z", "#5c2f29") + r(306, 210, 36, 52, "#f0e6d4") + p("M306 210l36 52M342 210l-36 52", "#9c4436").replace('fill="#9c4436"', 'stroke="#9c4436" stroke-width="4"') + [0, 1, 2, 3, 4, 5, 6, 7].map((i) => r(20 + i * 80, 274, 7, 34, "#f4eee0")).join("") + r(0, 280, 600, 5, "#f4eee0") + r(0, 294, 600, 5, "#f4eee0") + p("M452 270q2-22 30-22h26l14-22 9 7-6 12 2 22-5 2v28h-7v-24h-40v24h-7v-24q-12-3-16-3z", "#5f4030") },
   mobile: { c: MORN, draw: (c) => sun(112, 90) + back(c) + fir(520, 262, 1.2) + fir(562, 264, .9, "#456b4d") + land(c) + r(120, 178, 330, 68, "#e9e3d5") + r(110, 168, 350, 12, "#4d5f66") + r(120, 212, 330, 8, "#5f8277") + r(126, 246, 318, 16, "#a39d8f") + win(144, 186, 48, 30) + win(214, 186, 40, 30) + r(276, 192, 28, 54, "#b5533a") + win(330, 186, 48, 30) + win(394, 186, 40, 30) + r(262, 246, 58, 7, "#8a6a4a") + r(268, 254, 46, 7, "#8a6a4a") + p("M256 190h70l10 12h-90z", "#5f8277") + [0, 1, 2, 3].map((i) => e(160 + i * 26, 268, 11, 8, i % 2 ? "#b5533a" : "#4f7a4d")).join("") },
   lot: { c: DAY, draw: (c) => sun(480, 84) + cloud(150, 70) + back(c) + [0, 1, 2, 3, 4, 5, 6, 7].map((i) => fir(40 + i * 76, 246 + (i % 3) * 5, .8 + (i % 3) * .2, i % 2 ? "#33543d" : "#456b4d")).join("") + land(c) + p("M150 286L450 276 520 330 100 340Z", "#9db480") + [[150, 286], [450, 276], [520, 330], [100, 340]].map(([x, y]) => r(x - 3, y - 30, 6, 32, "#fbf7ee") + p(`M${x + 3} ${y - 30}l20 7-20 7z`, "#d0562f")).join("") + person(300, 290, "#d08a35") },
@@ -48,7 +58,9 @@ const SCENES: Record<string, Scene> = {
 export function cardScene(c: { title?: string; p?: any }): string {
   const t = `${c.title || ""} ${String(c.p?.slug || "").replace(/-/g, " ")}`.toLowerCase(), type = String(c.p?.property_type || "").toLowerCase(), from = Number(c.p?.price_min || 0);
   const say = (re: RegExp) => re.test(t);
-  if (say(/ocean|waterfront|beach|seaside|lake|river|marina/)) return "ocean";
+  if (say(/(ocean|water|sea|lake|bay|harbour|inlet) ?views?\b/)) return "view";
+  if (say(/\blakes?\b|lakefront|lakeside|\briver(front|side)?\b/)) return "lake";
+  if (say(/ocean|waterfront|beach|seaside|marina/)) return "ocean";
   if (say(/acreage|farm|horse|rural|hobby|acres/)) return "acreage";
   if (say(/mobile|manufactured/) || type === "mobile") return "mobile";
   if (say(/suite|investment|income|rental|multi|duplex/)) return "suite";
@@ -64,9 +76,15 @@ export function cardScene(c: { title?: string; p?: any }): string {
   return "general";
 }
 
+/** One scene per card, with repeats told apart: the second "general" on a page becomes "general~1", drawn as a mirror image in other light. */
+export function cardScenes(cards: { title?: string; p?: any }[]): string[] {
+  const seen: Record<string, number> = {};
+  return cards.map((c) => { const k = cardScene(c), n = seen[k] || 0; seen[k] = n + 1; return n ? `${k}~${n}` : k; });
+}
 /** The drawing, as an image address. */
-export function cardArt(scene: string): string {
-  const s = SCENES[scene] || SCENES.general, c = s.c;
-  return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c.sky[0]}"/><stop offset=".65" stop-color="${c.sky[1]}"/></linearGradient></defs><rect width="600" height="400" fill="url(#s)"/>${s.draw(c)}</svg>`).replace(/'/g, "%27");
+export function cardArt(key: string): string {
+  const [scene, n] = key.split("~"), v = Number(n) || 0, s = SCENES[scene] || SCENES.general;
+  const light = [DAY, DUSK, MORN, EVE], c = v ? light[(light.indexOf(s.c) + v) % 4] : s.c;
+  return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c.sky[0]}"/><stop offset=".65" stop-color="${c.sky[1]}"/></linearGradient></defs><rect width="600" height="400" fill="url(#s)"/><g transform="matrix(${v % 2 ? "-1 0 0 1 600 0" : "1 0 0 1 0 0"})">${s.draw(c)}</g></svg>`).replace(/'/g, "%27");
 }
 export const CARD_SCENES = Object.keys(SCENES);
