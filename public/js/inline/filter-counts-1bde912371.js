@@ -193,7 +193,7 @@
     if (qa.nextElementSibling !== t) qa.after(t);
     const w = document.getElementById("sheet-cta")?.getBoundingClientRect().width || qa.getBoundingClientRect().width; /* listing-sheet-cta-v1 */
     if (w > 0) { t.style.setProperty("width", w + "px", "important"); t.style.setProperty("max-width", "100%", "important"); }
-    t.style.setProperty("margin", "14px auto 0", "important"); t.style.setProperty("display", "block", "important");
+    /* one-gap-v1: same gap as arrange() in IntentModalController, or the tabs below bounce on every click */ t.style.setProperty("margin", document.getElementById("together-card")?.hidden ? "0" : "14px auto 0", "important"); t.style.setProperty("display", "block", "important");
     const c = document.getElementById("together-card"); if (c) { c.style.setProperty("width", "100%", "important"); c.style.setProperty("box-sizing", "border-box", "important"); c.style.setProperty("margin", "0", "important"); }
     /* watch-place-v1 */
     const host = qa.parentElement; const head = [...host.querySelectorAll("*")].find((e) => !e.children.length && /^watch this home\??$/i.test(e.textContent.trim()));
@@ -202,7 +202,7 @@
       if (wrap.parentElement === host && wrap !== qa && !wrap.contains(qa)) {
         /* together-order-v1 */ if (t.nextElementSibling !== wrap) t.after(wrap);
         if (w > 0) { wrap.style.setProperty("width", w + "px", "important"); wrap.style.setProperty("max-width", "100%", "important"); }
-        wrap.style.setProperty("margin", "14px auto 0", "important"); wrap.style.setProperty("box-sizing", "border-box", "important");
+        wrap.style.setProperty("margin", document.getElementById("watch-home-card")?.hidden ? "0" : "14px auto 0", "important"); wrap.style.setProperty("box-sizing", "border-box", "important");
         [...wrap.children].forEach((ch) => { ch.style.setProperty("max-width", "100%", "important"); });
         const card = wrap.querySelector("form, div"); if (card && wrap.children.length === 1) { card.style.setProperty("width", "100%", "important"); card.style.setProperty("box-sizing", "border-box", "important"); card.style.setProperty("margin", "0", "important"); }
       }

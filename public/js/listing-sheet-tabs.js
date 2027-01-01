@@ -13,6 +13,7 @@
   const css = `
   #preview-sheet.has-sheet-tabs #sheet-rooms, #preview-sheet.has-sheet-tabs #sheet-osm-amenities { display: none !important; }
   #sheet-tabs { margin: 30px 16px 26px; color: #152536; }
+  #sheet-tabs { overflow-anchor: none; }
   #sheet-tabs .st-tabs { display: flex; gap: 2px; border-bottom: 1px solid #e1e5e3; overflow-x: auto; scrollbar-width: none; margin-bottom: 18px; }
   #sheet-tabs .st-tabs::-webkit-scrollbar { display: none; }
   #sheet-tabs .st-tabs button { flex: 0 0 auto; padding: 11px 12px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; color: #65717c; font: inherit; font-size: .95rem; font-weight: 750; cursor: pointer; white-space: nowrap; }
@@ -562,6 +563,19 @@
     document.getElementById("sheet-map-btn")?.click();
   }
 
+  const nearbyWait = new Map();
+  function getNearby(key, d) {
+    if (nearbyCache.has(key)) return Promise.resolve(nearbyCache.get(key));
+    if (!nearbyWait.has(key)) nearbyWait.set(key, fetch(`/api/osm-amenities?city=${encodeURIComponent(d.city || document.body.dataset.city || "")}&lat=${d.lat}&lng=${d.lng}&radius=5`)
+      .then((r) => r.json())
+      .then((j) => { const cats = tidyNearby(j.categories || {}); nearbyCache.set(key, cats); return cats; })
+      .finally(() => nearbyWait.delete(key)));
+    return nearbyWait.get(key);
+  }
+  function scrollerOf(el) {
+    for (let e = el.parentElement; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e;
+    return null;
+  }
   function loadNearby(key, d) {
     const box = block.querySelector("#st-nearby"); if (!box) return;
     const draw = (cats) => {
@@ -582,13 +596,8 @@
       el.querySelector("[data-nearmap]")?.addEventListener("click", () => showNearbyOnMap(key, cats));
     };
     if (nearbyCache.has(key)) return draw(nearbyCache.get(key));
-    fetch(`/api/osm-amenities?city=${encodeURIComponent(d.city || document.body.dataset.city || "")}&lat=${d.lat}&lng=${d.lng}&radius=5`)
-      .then((r) => r.json())
-      .then((j) => {
-        const cats = tidyNearby(j.categories || {});
-        nearbyCache.set(key, cats);
-        if (current === key) draw(cats);
-      })
+    getNearby(key, d)
+      .then((cats) => { if (current === key) draw(cats); })
       .catch(() => { const el = block.querySelector("#st-nearby"); if (el) el.innerHTML = '<p class="st-muted">Couldn\'t load nearby places.</p>'; });
   }
 
@@ -596,6 +605,7 @@
     if (!ensureBlock()) return;
     const tabs = tabsFor(d);
     if (!tabs.length) return off();
+    const sameHome = key === state.key;
     if (key !== state.key) { state.key = key; state.tab = tabs[0][0]; state.roomView = "list"; } /* tabs-reset-v1: each new listing opens on the first tab */
     if (!tabs.some(([id]) => id === state.tab)) state.tab = tabs[0][0];
     // If the listing already has a floor plan, the Rooms question asks about the layout instead of for the plan
@@ -607,10 +617,21 @@
         : state.tab === "rooms"
           ? ["Want the actual floor plan?", "Could you send me the full floor plan for this home?", "Ask for the floor plan"]
           : TAB_ASK[state.tab];
+    // calm-tabs-v1: switching tabs on the same home leaves the tab row where it is and never pulls up what's below it into view
+    const oldTabs = sameHome && block.querySelector(".st-tabs [data-st]") ? block.querySelector(".st-tabs") : null, scroller = oldTabs && scrollerOf(block);
+    const wasTop = oldTabs ? oldTabs.getBoundingClientRect().top : 0, wasFocus = !!(oldTabs && oldTabs.contains(document.activeElement));
+    const hold = oldTabs && scroller ? Math.max(0, Math.round(Math.min(block.getBoundingClientRect().bottom, scroller.getBoundingClientRect().bottom) - block.getBoundingClientRect().top)) : 0;
+    block.style.minHeight = hold ? hold + "px" : "";
     block.innerHTML = `<div class="st-tabs" role="tablist">${tabs.map(([id, label]) =>
       `<button type="button" role="tab" data-st="${id}" aria-selected="${id === state.tab}">${label}</button>`).join("")}</div>
       <div class="st-panel" role="tabpanel">${panel(state.tab, d)}
       ${ask ? `<button type="button" class="st-ask" data-ask="${esc(ask[1])}">${ICONS.chat}<span>${esc(ask[0])} <b>${esc(ask[2])} →</b></span></button>` : ""}</div>`;
+    if (oldTabs && scroller) {
+      const moved = block.querySelector(".st-tabs").getBoundingClientRect().top - wasTop;
+      if (Math.abs(moved) > 1) scroller.scrollTo({ top: scroller.scrollTop + moved, behavior: "instant" });
+      if (wasFocus) block.querySelector(`[data-st="${state.tab}"]`)?.focus({ preventScroll: true });
+    }
+    if (d.lat && d.lng) block.querySelector(".st-tabs").addEventListener("pointerenter", () => getNearby(key, d).catch(() => {}), { once: true }); // ready before Nearby is clicked, so it opens at full height
     block.querySelector(".st-ask")?.addEventListener("click", (e) => {
       const q = e.currentTarget.dataset.ask;
       if (q) return askWith(q);
