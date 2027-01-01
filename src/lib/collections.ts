@@ -150,11 +150,39 @@ export const wrongForMobile = (p: any, url: string) => String(p?.property_type |
 
 export const collectionPhotoUrl = (u: unknown) => { const v = String(u || "").trim(); if (!v) return ""; if (/^https?:\/\//.test(v)) return v; return "https://cdn.repliers.io/" + v.replace(/^\/+/, ""); };
 
+/** card-choice-v1: how a page's card picks its listing photo when it has none of its own. Nothing saved = the newest listing.
+    Kept in hero_photos as page_key "card:<page id>": [{ mode: "daily" }] or [{ mls }]. Read fresh, like the pages themselves. */
+export type CardChoice = { mode: "daily" | "pick"; mls: string };
+export async function cardChoices(siteId?: string | null): Promise<Map<string, CardChoice>> {
+  const out = new Map<string, CardChoice>();
+  if (!siteId) return out;
+  try {
+    const { data } = await sb.from("hero_photos").select("page_key, photos").eq("site_id", siteId).like("page_key", "card:%");
+    for (const r of (data || []) as any[]) {
+      const c = Array.isArray(r.photos) ? r.photos[0] : null;
+      if (c?.mode === "daily") out.set(String(r.page_key).slice(5), { mode: "daily", mls: "" });
+      else if (c?.mls) out.set(String(r.page_key).slice(5), { mode: "pick", mls: String(c.mls) });
+    }
+  } catch (e) { console.error("[card-choice]", e); }
+  return out;
+}
+export const listingPhoto = (l: any) => { const u = collectionPhotoUrl(l?.image_url); return /placehold/i.test(u) ? "" : u; };
+/** The listing chosen for a card: the picked home while it is for sale, or today's turn. Null = use the newest listing. */
+export function chosenListing(choice: CardChoice | undefined, matches: any[]): any | null {
+  if (!choice) return null;
+  const withPhoto = matches.filter(listingPhoto);
+  if (choice.mode === "pick") return withPhoto.find((l) => String(l.mls_number) === choice.mls) || null;
+  if (!withPhoto.length) return null;
+  const day = Math.floor(Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver" }).format(new Date())) / 864e5); // turns over at midnight, BC time
+  return [...withPhoto].sort((a, b) => String(a.mls_number).localeCompare(String(b.mls_number)))[day % withPhoto.length];
+}
+
 /** card-preview-v1: the listing whose photo a page's home page card uses when the page has no photo of its own.
     Same steps as CollectionsPreview: cards in home page order, and no two share a photo. */
 export async function cardListing(page: any, city: string, siteId: string): Promise<any | null> {
-  const inventory = await collectionInventory(city), photoOf = (l: any) => { const u = collectionPhotoUrl(l.image_url); return /placehold/i.test(u) ? "" : u; };
-  const cards = (await collectionPages(city, siteId)).map((p) => { const own = collectionPhotoUrl(p.card_image_url || p.hero_image_url); return { p, m: collectionMatches(p, inventory), photo: wrongForMobile(p, own) ? "" : own, rank: Number(p.featured_rank) || 0 }; }).filter((c) => c.m.length);
+  const inventory = await collectionInventory(city), photoOf = listingPhoto, choices = await cardChoices(siteId);
+  const mine = chosenListing(choices.get(String(page.id)), collectionMatches(page, inventory)); if (mine) return { ...mine, photo: photoOf(mine) };
+  const cards = (await collectionPages(city, siteId)).map((p) => { const own = collectionPhotoUrl(p.card_image_url || p.hero_image_url); const m = collectionMatches(p, inventory); return { p, m, photo: (wrongForMobile(p, own) ? "" : own) || listingPhoto(chosenListing(choices.get(String(p.id)), m)), rank: Number(p.featured_rank) || 0 }; }).filter((c) => c.m.length);
   const pinned = cards.filter((c) => c.rank > 0).sort((a, b) => a.rank - b.rank);
   const row = pinned.length ? pinned : [...cards].sort((a, b) => b.m.length - a.m.length);
   const used = new Set(row.slice(0, 8).map((c) => c.photo).filter(Boolean));
