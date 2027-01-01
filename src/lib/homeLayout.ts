@@ -1,6 +1,6 @@
 // home-order-v1: the home page sections an agent can reorder (sites.home_order), in their standard order.
 export type HomeSection = { key: string; label: string; hint: string };
-/** Social posts and drawn cards are still being built: they show on the dev server only. Change this to true to launch them on every site. */
+/** Social posts are still being built: they show on the dev server only. Change this to true to launch them on every site. */
 export const SOCIAL_READY: boolean = import.meta.env.DEV;
 const ALL_SECTIONS: HomeSection[] = [
   { key: "collections", label: "Find your kind of home", hint: "Photo cards for areas, home types and collections." },
@@ -41,9 +41,8 @@ export function homeOrder(saved: unknown, postsLead = false): string[] {
 
 // card-art-v1: "Find your kind of home" shows drawings unless the agent picks photos. The choice rides along in the same list: "cards=photos" or "cards=drawings".
 export const homeFlags = (saved: unknown): string[] => (Array.isArray(saved) ? saved : []).map(String).filter((k) => /^cards=(photos|drawings)$/.test(k)).slice(0, 1);
-/** No choice made: drawings, except where most cards would get the same one (a mobile-homes site, say). */
+/** No choice made: drawings, except where over a third of the cards would repeat one (a mobile-homes site, or mostly neighbourhoods). */
 export function cardsDrawn(saved: unknown, scenes: string[]): boolean {
-  if (!SOCIAL_READY) return false;
   const pick = homeFlags(saved)[0];
-  return pick ? pick === "cards=drawings" : new Set(scenes).size * 2 >= scenes.length;
+  return pick ? pick === "cards=drawings" : new Set(scenes).size * 3 >= scenes.length * 2;
 }
