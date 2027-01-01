@@ -148,6 +148,22 @@ const typesOf = (a: any) => Object.fromEntries((a.facts?.mix || []).filter((m: a
 
     var shapes = []; try { shapes = JSON.parse(document.querySelector("[data-ad-shapes]").textContent); } catch (e) {}
     if (!shapes.length) { root.querySelector(".ad-map-col").remove(); list.style.gridColumn = "1 / -1"; return; }
+    /* map-hover-v1: pointing at an area on the map brings its card into view on the left. The map itself stays put. */
+    var now = "", wait = 0, held = null, calm = matchMedia("(prefers-reduced-motion: reduce)").matches, wide = matchMedia("(min-width: 901px)");
+    function still(e) { var o = e.originalEvent; return !!(held && o && o.clientX === held[0] && o.clientY === held[1]); } /* the page moved, not the mouse */
+    function leave() { clearTimeout(wait); if (!now) return; rest(now); if (bySlug[now]) bySlug[now].classList.remove("is-on"); now = ""; }
+    function enter(slug, e) {
+      if (slug === now || still(e)) return;
+      leave(); held = null; now = slug; rest(slug, true); var c = bySlug[slug]; if (!c) return; c.classList.add("is-on");
+      if (coarse || !wide.matches || c.hidden) return;
+      var o = e.originalEvent, at = o ? [o.clientX, o.clientY] : null;
+      wait = setTimeout(function () {
+        var top = (parseFloat(getComputedStyle(box).top) || 80), r = c.getBoundingClientRect(); if (r.top >= top - 16 && r.bottom <= innerHeight - 16) return;
+        var col = box.parentNode.getBoundingClientRect(), pad = parseFloat(getComputedStyle(box.parentNode).paddingTop) || 0;
+        var lo = scrollY + col.top + pad - top, hi = scrollY + col.bottom - box.offsetHeight - top; /* between these the map is stuck in place */
+        held = at; scrollTo({ top: Math.max(lo, Math.min(hi, scrollY + r.top - top - Math.max(0, (innerHeight - top - r.height) / 2))), behavior: calm ? "auto" : "smooth" });
+      }, 160);
+    }
     function start() {
       if (!window.L || box._on) return; box._on = true;
       var map = L.map(box, { scrollWheelZoom: false, zoomSnap: 0.25, dragging: !coarse });
@@ -157,7 +173,7 @@ const typesOf = (a: any) => Object.fromEntries((a.facts?.mix || []).filter((m: a
         var g = s.geometry; try { if (typeof g === "string") g = JSON.parse(g); } catch (e) { return; } if (g && g.type === "Feature") g = g.geometry; if (!g || !g.type) return;
         var l = layers[s.slug] = L.geoJSON(g, { style: function () { return look(s.slug); } }), c = bySlug[s.slug];
         l.bindTooltip(function () { var d = document.createElement("div"); d.textContent = s.name + " · " + (c ? text(c) : ""); return d; }, { sticky: true, direction: "top", offset: [0, -8], opacity: 1 });
-        l.on({ mouseover: function () { rest(s.slug, true); if (c) c.classList.add("is-on"); }, mouseout: function () { rest(s.slug); if (c) c.classList.remove("is-on"); }, click: function () { location.assign(c ? c._link.getAttribute("href") : s.href); } });
+        l.on({ mouseover: function (e) { enter(s.slug, e); }, mousemove: function (e) { enter(s.slug, e); }, mouseout: function (e) { if (!still(e)) leave(); }, click: function () { location.assign(c ? c._link.getAttribute("href") : s.href); } });
         group.addLayer(l);
       });
       group.addTo(map); cards.forEach(function (c) { rest(c.dataset.slug); });

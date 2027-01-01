@@ -12,6 +12,8 @@ import { ensureHomeCard, isCardToken } from "../../lib/homeCards";
 import { SETUP_TYPES } from "../../lib/siteSetup";
 import { areaTwins } from "../../lib/areaTwins";
 import { collectionMoney, collectionTitle, collectionInventory, collectionMatches, collectionPhotoUrl, cardChoices, chosenListing, listingPhoto } from "../../lib/collections";
+import { cardArt, cardScene, CARD_SCENES } from "../../lib/collectionArt"; // card-art-v1
+import { cardsDrawn, SOCIAL_READY } from "../../lib/homeLayout";
 export const prerender = false;
 const HOME_MAX = 12; // home-spares-v1: 8 cards show; the rest are spares that move up when a card has no homes for sale
 
@@ -27,7 +29,7 @@ if (Astro.request.method === "POST") {
   const fd = await Astro.request.formData();
   siteId = String(fd.get("site") || "");
   if (allowed && !allowed.includes(siteId)) return Astro.redirect("/admin/collections-strip?msg=" + encodeURIComponent("You can only edit your own site"));
-  const { data: s } = await supabase.from("sites").select("id,city").eq("id", siteId).maybeSingle();
+  const { data: s } = await supabase.from("sites").select("*").eq("id", siteId).maybeSingle();
   if (!s) return Astro.redirect("/admin/collections-strip?msg=" + encodeURIComponent("Pick a site first."));
   pageKey = String(fd.get("page") || "default").toLowerCase().replace(/[^a-z0-9/-]/g, "").slice(0, 160) || "default";
   let order = String(fd.get("order") || "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -61,6 +63,12 @@ if (Astro.request.method === "POST") {
   } else {
     err = (await supabase.from("collection_strips").delete().eq("site_id", s.id).eq("page_key", pageKey)).error;
   }
+  // card-art-v1: photos or drawings, kept with the home page order. Only written when the agent changes it.
+  const style = String(fd.get("cards") || "");
+  if (!err && pageKey === "homepage" && /^(photos|drawings)$/.test(style) && style !== String(fd.get("cards_was") || "") && "home_order" in s) {
+    const list = (Array.isArray((s as any).home_order) ? (s as any).home_order : []).filter((k: any) => !String(k).startsWith("cards="));
+    err = (await supabase.from("sites").update({ home_order: [...list, "cards=" + style] }).eq("id", s.id)).error;
+  }
   if (err) msg = /strip_rank|collection_strips/.test(String(err.message)) ? "One-time setup needed: run the two collection strip migrations in the Supabase SQL editor (see the note above)." : "Save failed: " + err.message;
   else {
     purgeCityCache(supabase, String(s.city || ""), s.id).catch((e: any) => console.error("strip purge failed", e));
@@ -72,7 +80,7 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(`/admin/collections-strip?site=${encodeURIComponent(siteId)}&page=${encodeURIComponent(pageKey)}&msg=${encodeURIComponent(msg)}`, 303);
 }
 
-let sq = supabase.from("sites").select("id,site_name,domain,city").order("site_name");
+let sq = supabase.from("sites").select("*").order("site_name");
 if (allowed) sq = sq.in("id", allowed);
 const { data: sites } = await sq;
 if (!siteId && (sites || []).length === 1) siteId = sites![0].id;
@@ -95,7 +103,7 @@ const photoOf = (p: any) => {
   return u;
 };
 const statOf = (p: any) => { const m = collectionMatches(p, inv), prices = m.map((l: any) => Number(l.price || 0)).filter(Boolean); return { count: m.length, from: prices.length ? "From " + collectionMoney(Math.min(...prices)) : "", none: inv.length > 0 && m.length === 0 }; };
-const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), rank: Number(p.strip_rank) || 0, hrank: Number(p.featured_rank) || 0, photo: photoOf(p), ...statOf(p) }));
+const all = (pageRows || []).map((p: any) => ({ id: p.id, title: collectionTitle(p, cityLabel), slug: String(p.slug || ""), p, rank: Number(p.strip_rank) || 0, hrank: Number(p.featured_rank) || 0, photo: photoOf(p), ...statOf(p) }));
 const { data: stripRows, error: stripErr } = site ? await supabase.from("collection_strips").select("page_key,picks").eq("site_id", site.id) : { data: [], error: null };
 const noTable = !!stripErr && /collection_strips/.test(String(stripErr.message));
 const overrides = new Map<string, string[]>((stripRows || []).map((r: any) => [r.page_key, Array.isArray(r.picks) ? r.picks : []]));
@@ -138,7 +146,8 @@ const areaOf = (p: any) => (areaRows || []).find((a: any) => p.slug === `${a.are
 const isType = (p: any) => SETUP_TYPES.some((t) => t.slug === bare(p.slug));
 const pathOf = (p: any) => areaOf(p)?.area_slug || p.slug;
 // cards-demo-v1: what shows when nothing is picked here: home = biggest first, other pages = the cards for every page
-const demoCard = (c: any) => ({ title: c.title, photo: c.photo, count: c.count, from: c.from });
+const sceneOf = (p: any) => cardScene({ title: p.title, p: p.p || p });
+const demoCard = (c: any) => ({ title: c.title, photo: c.photo, count: c.count, from: c.from, scene: sceneOf(c) });
 const demoFallback = matchedPage ? [] : (isHome || !all.some((c: any) => c.rank > 0) ? [...all].sort((a: any, b: any) => b.count - a.count) : all.filter((c: any) => c.rank > 0 && c.slug !== pageKey).sort((a: any, b: any) => a.rank - b.rank)).filter((c: any) => c.count > 0).slice(0, isHome ? 8 : 4).map(demoCard);
 const editLabel = (p: any) => (areaOf(p) || isType(p) ? "Write this page" : "Edit this page");
 const editHref = (p: any) => {
@@ -151,6 +160,9 @@ const editHref = (p: any) => {
 const photoHref = (p: any) => (areaOf(p) || isType(p) ? editHref(p).replace("#draft-card", "") + "#page-photo" : editHref(p) + "#hero_image_url"); // area-photo-v1
 // own-card-v1: picking an area, home type or collection here edits the cards at the bottom of its page, so offer its own card's photo too
 const ownCard: any = isDefault ? null : all.find((c: any) => c.slug === `${pageKey}-homes` && areaOf(c)) || all.find((c: any) => c.slug === pageKey) || null;
+const shownCards = picked.length ? picked.filter((p: any) => !p.none).slice(0, 8) : demoFallback;
+const drawn = isHome && cardsDrawn((site as any)?.home_order, shownCards.map((c: any) => c.scene || sceneOf(c)));
+const canStyle = SOCIAL_READY && !!site && "home_order" in site;
 const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: any) => c.hrank > 0).length) : k === "default" ? all.filter((c: any) => c.rank > 0).length : (overrides.get(k) || []).length);
 ---
 <html lang="en">
@@ -214,6 +226,11 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
       .demo-card div { position: absolute; inset: auto 0 0; padding: 34px 10px 9px; background: linear-gradient(to top, rgba(0,0,0,.78), rgba(0,0,0,.3) 60%, transparent); }
       .demo-card b { display: block; padding-right: 58px; font: 600 .98rem/1.15 Fraunces, Georgia, serif; } .demo-card small { display: block; margin-top: 3px; font-size: .74rem; font-weight: 600; }
       .demo-card span { position: absolute; right: 8px; bottom: 9px; padding: 3px 7px; border-radius: 3px; background: rgba(255,255,255,.94); color: #14201c; font-size: .68rem; font-weight: 700; }
+      .style-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; border: 0; padding: 0; margin: 0 0 18px; } .style-pick legend { padding: 0; margin: 0 0 8px; font-weight: 700; }
+      .style-pick label { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 12px; border: 1.5px solid #d9d6cf; border-radius: 10px; cursor: pointer; } .style-pick label:has(:checked) { border-color: #2f6f73; background: #f1f7f6; }
+      .style-pick input { accent-color: #2f6f73; flex: none; width: 18px; height: 18px; margin: 0; } .style-pick img { flex: none; width: 84px; height: 56px; object-fit: cover; border-radius: 6px; background: #ece8e0; } .style-pick b { display: block; } .style-pick small { display: block; margin-top: 2px; font-weight: 400; color: #5b6660; line-height: 1.4; }
+      .demo.is-drawn .demo-card { aspect-ratio: auto; display: flex; flex-direction: column; background-color: #fff; background-size: 100% auto; background-position: top; border: 1px solid #e4e1da; color: #14201c; padding-top: 56.25%; } .demo.is-drawn .demo-card div { position: static; flex: 1; padding: 10px 12px 12px; background: #fff; } .demo.is-drawn .demo-card b { padding: 0; } .demo.is-drawn .demo-card small { color: #55605a; } .demo.is-drawn .demo-card span { display: none; } .demo.is-drawn .demo-card.gap { padding: 30px 8px; background: none; color: #7a837e; }
+      @media (max-width: 700px) { .style-pick { grid-template-columns: 1fr; } }
       .demo-note { margin: 10px 0 0; font-size: .84rem; color: #5b6660; } .demo-note:empty { display: none; }
       @media (max-width: 700px) { .demo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
@@ -317,6 +334,15 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
               <p class="own-card">{ownCard.photo ? <img src={ownCard.photo} alt="" /> : null}<span><b>Looking for the photo on the {pageItem.label} card?</b><br />The cards below go at the bottom of the {pageItem.label} page. <a href={photoHref(ownCard)}>Change the {pageItem.label} card photo</a></span></p>
             )}
             <input type="hidden" name="order" value={picked.map((p: any) => p.id).join(",")} />
+            {isHome && canStyle && (
+              <fieldset class="style-pick">
+                <legend>Pictures on the cards</legend>
+                <input type="hidden" name="cards_was" value={drawn ? "drawings" : "photos"} />
+                <label><input type="radio" name="cards" value="drawings" checked={drawn} /><img src={cardArt("garage")} alt="" /><span><b>Drawings</b><small>Picked to match each card. They sit well beside your own posts and photos.</small></span></label>
+                <label><input type="radio" name="cards" value="photos" checked={!drawn} /><img src={(shownCards.find((c: any) => c.photo) as any)?.photo || ""} alt="" /><span><b>Photos</b><small>Your own card photos, or one from a home for sale.</small></span></label>
+              </fieldset>
+            )}
+            {isHome && <script type="application/json" id="card-art" is:inline set:html={JSON.stringify(Object.fromEntries(CARD_SCENES.map((k) => [k, cardArt(k)]))).replace(/</g, "\\u003c")}></script>}
             <div class="demo" data-fallback={JSON.stringify(demoFallback)} data-matched={matchedPage ? "1" : undefined}>
               <div class="demo-bar"><i></i><i></i><i></i><span>Live preview · {isHome ? "your home page" : isDefault ? "bottom of your other pages" : `bottom of ${pageItem.label}`}</span><em data-demo-state>Not saved yet</em></div>
               <div class="demo-body">
@@ -331,7 +357,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
                 <p class="hint">{isHome ? "The numbered cards show, in rows of 4: 1–4 is the top row, 5–8 the second. Drag here or in the preview, or use ↑ ↓." : "Top to bottom is left to right. Drag to reorder, or use ↑ ↓."}</p>
                 <ul class:list={["list", { empty: !picked.length }]} data-list="in">
                   {picked.map((p: any) => (
-                    <li class="row" data-id={p.id} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a>{!p.fresh && <Fragment> · <a href={photoHref(p)}>Change photo</a></Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
+                    <li class="row" data-id={p.id} data-scene={isHome ? sceneOf(p) : undefined} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a>{!p.fresh && <Fragment> · <a href={photoHref(p)}>Change photo</a></Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up>↑</button><button type="button" data-down>↓</button><button type="button" data-toggle>Remove</button></li>
                   ))}
                 </ul>
               </div>
@@ -340,7 +366,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
                 <p class="hint">{isHome ? "Areas, home types and your own collections. Drag one across, or use Add." : "Drag the ones you want across, or use Add."}</p>
                 <ul class="list" data-list="out">
                   {rest.map((p: any) => (
-                    <li class="row" data-id={p.id} data-new={p.fresh ? "1" : undefined} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>{p.fresh && p.note ? p.note : <Fragment>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a>{!p.fresh && <Fragment> · <a href={photoHref(p)}>Change photo</a></Fragment>}</Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
+                    <li class="row" data-id={p.id} data-scene={isHome ? sceneOf(p) : undefined} data-new={p.fresh ? "1" : undefined} data-none={p.none ? "1" : undefined} data-homes={p.count ?? ""} data-from={p.from || ""}><span class="grip" aria-hidden="true" title="Drag to move">⠿</span><span class="n"></span>{p.photo ? <img src={p.photo} alt="" loading="lazy" draggable="false" /> : <span class="ph" />}<span class="t"><b>{p.title}</b>{inv.length > 0 && p.count != null && !(isHome && p.none) && <small class="homes">{p.count === 1 ? "1 home" : `${p.count} homes`}{p.from ? ` · ${p.from}` : ""}</small>}<small>{p.fresh && p.note ? p.note : <Fragment>/{pathOf(p)} · <a href={editHref(p)}>{editLabel(p)}</a>{!p.fresh && <Fragment> · <a href={photoHref(p)}>Change photo</a></Fragment>}</Fragment>}</small>{isHome && p.none && <small class="none">No homes for sale, so this card is hidden for now.</small>}<small class="spare" hidden>Spare: moves up when a card above has nothing for sale.</small></span><button type="button" data-up hidden>↑</button><button type="button" data-down hidden>↓</button><button type="button" data-toggle>Add</button></li>
                   ))}
                 </ul>
               </div>
@@ -361,20 +387,22 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
         var saved = order.value;
         function demo(home, live) {
           var wrap = f.querySelector(".demo"), grid = wrap.querySelector("[data-demo]"), note = wrap.querySelector("[data-demo-note]"), max = home ? 8 : 4;
-          var picks = live.filter(function (r) { return !r.hasAttribute("data-none"); }).map(function (r) { var im = r.querySelector("img"); return { id: r.getAttribute("data-id"), title: r.querySelector(".t b").textContent, photo: im ? im.src : "", count: Number(r.getAttribute("data-homes") || 0), from: r.getAttribute("data-from") }; });
+          var picks = live.filter(function (r) { return !r.hasAttribute("data-none"); }).map(function (r) { var im = r.querySelector("img"); return { id: r.getAttribute("data-id"), title: r.querySelector(".t b").textContent, photo: im ? im.src : "", scene: r.getAttribute("data-scene"), count: Number(r.getAttribute("data-homes") || 0), from: r.getAttribute("data-from") }; });
           var none = !inL.children.length, cards = (none ? JSON.parse(wrap.getAttribute("data-fallback") || "[]") : picks).slice(0, max);
+          var art = home && f.querySelector('[name="cards"][value="drawings"]:checked') ? (demo.art = demo.art || JSON.parse(document.getElementById("card-art").textContent)) : null;
+          wrap.classList.toggle("is-drawn", !!art);
           grid.textContent = "";
           cards.forEach(function (c) {
             var el = document.createElement("div"), d = document.createElement("div"), b = document.createElement("b"), n = document.createElement("span");
-            el.className = "demo-card"; if (c.id) { el.setAttribute("data-id", c.id); el.title = "Drag to move"; if (drag && drag.on && drag.row.getAttribute("data-id") === c.id) el.classList.add("lifted"); } if (c.photo) el.style.backgroundImage = 'url("' + c.photo.replace(/"/g, "%22") + '")';
-            b.textContent = c.title; d.appendChild(b); if (c.from) { var sm = document.createElement("small"); sm.textContent = c.from; d.appendChild(sm); }
+            el.className = "demo-card"; if (c.id) { el.setAttribute("data-id", c.id); el.title = "Drag to move"; if (drag && drag.on && drag.row.getAttribute("data-id") === c.id) el.classList.add("lifted"); } var pic = art ? art[c.scene] || art.general : c.photo; if (pic) el.style.backgroundImage = 'url("' + pic.replace(/"/g, "%22") + '")';
+            b.textContent = c.title; d.appendChild(b); if (c.from) { var sm = document.createElement("small"); sm.textContent = c.from + (art && c.count ? " \u00b7 " + c.count + (c.count === 1 ? " home" : " homes") : ""); d.appendChild(sm); }
             n.textContent = c.count + (c.count === 1 ? " home" : " homes"); el.appendChild(d); if (c.count) el.appendChild(n); grid.appendChild(el);
           });
           if (!none) for (var i = cards.length; i < max; i++) { var g = document.createElement("div"); g.className = "demo-card gap"; g.textContent = home ? "Empty spot" : "Filled automatically"; grid.appendChild(g); }
           note.textContent = none && wrap.hasAttribute("data-matched") ? "Nothing picked here, so this page shows cards that match it. Add cards to choose your own."
             : none ? (home ? "Nothing picked, so your biggest collections show." : "Nothing picked here, so these show instead.")
             : !home && picks.length > max ? "You picked " + picks.length + ". Each page shows 4 of them, so the mix changes from page to page." : "";
-          wrap.classList.toggle("changed", [].map.call(inL.children, function (r) { return r.getAttribute("data-id"); }).join(",") !== saved);
+          wrap.classList.toggle("changed", [].map.call(inL.children, function (r) { return r.getAttribute("data-id"); }).join(",") !== saved || !!(f.elements.cards && f.elements.cards.value !== f.elements.cards_was.value));
         }
         function sync() {
           var rows = [].slice.call(inL.children);
@@ -390,6 +418,7 @@ const pageCount = (k: string) => (k === "homepage" ? Math.min(8, all.filter((c: 
           order.value = rows.map(function (r) { return r.getAttribute("data-id"); }).join(",");
           count.textContent = home ? (rows.length ? shown + " of 8 showing" + (rows.length > shown ? " · " + (rows.length - shown) + " hidden or spare" : "") + (shown < 8 ? " · add " + (8 - shown) + " more to fill the grid" : "") : "None picked: home page shows your biggest collections") : (rows.length ? rows.length + " picked" + (rows.length > 4 ? " (each page shows 4 of them)" : "") : "None picked: automatic mix");
         }
+        f.addEventListener("change", function (e) { if (e.target.name === "cards") { dirty = true; sync(); } }); // card-art-v1
         f.addEventListener("click", function (e) {
           var b = e.target.closest("button[type=button]"); if (!b) return;
           var r = b.closest(".row"); if (!r) return;

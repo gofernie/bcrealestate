@@ -625,7 +625,7 @@ const tabs = [
                   <div class="lt-map" id="lt-map"></div>
                   <p class="lt-muted">{String(address)}, {cityLabel}{areaLabel && ` · ${areaLabel}`}</p>
                   <h3>What's nearby</h3>
-                  <div class="lt-nearby" id="lt-nearby"><p class="lt-muted">Loading what's nearby…</p></div>
+                  <div class="nearby-walk"><div class="st-walk" id="lt-nearby"><p class="lt-muted">Loading what's nearby…</p></div></div>
                 </section>
               )}
 
@@ -867,8 +867,6 @@ const tabs = [
           if (d) { e.preventDefault(); openTab(tabs[(i + d + tabs.length) % tabs.length].dataset.tab, true); }
         });
       });
-      const fromHash = location.hash.slice(1);
-      if (tabs.some((t) => t.dataset.tab === fromHash)) openTab(fromHash);
 
       // Read more
       const more = $("#lt-more");
@@ -892,8 +890,9 @@ const tabs = [
       function initMap() {
         const panel = $("#lt-panel-location"); if (!panel || mapDone) return; mapDone = true;
         const lat = +panel.dataset.lat, lng = +panel.dataset.lng;
+        let map = null;
         const go = () => {
-          const map = L.map("lt-map", { scrollWheelZoom: false }).setView([lat, lng], 15);
+          map = L.map("lt-map", { scrollWheelZoom: false }).setView([lat, lng], 15);
           L.tileLayer(window.__LV_JAWG__ || "https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
           L.marker([lat, lng], { icon: L.divIcon({ className: "", iconSize: [30, 42], iconAnchor: [15, 41], html: '<svg width="30" height="42" viewBox="0 0 30 42" style="filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))"><path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.4 15 41 15 41s14-15.6 14-26.1C29 7.2 22.7 1 15 1z" fill="var(--accent, #2f6f73)" stroke="#fff" stroke-width="2"/><circle cx="15" cy="15" r="5" fill="#fff"/></svg>' }) }).addTo(map);
           setTimeout(() => map.invalidateSize(), 60);
@@ -903,21 +902,23 @@ const tabs = [
           const c = document.createElement("link"); c.rel = "stylesheet"; c.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(c);
           const sc = document.createElement("script"); sc.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; sc.onload = go; document.head.appendChild(sc);
         }
-        const dist = (km) => km < 1 ? Math.round(km * 1000 / 10) * 10 + " m" : km.toFixed(1) + " km";
-        fetch(`/api/osm-amenities?city=${encodeURIComponent(panel.dataset.city)}&lat=${lat}&lng=${lng}&radius=5`)
-          .then((r) => r.json())
-          .then((j) => {
-            const cats = Object.entries(j.categories || {})
-              .map(([cat, items]) => [cat, (items || []).filter((x, i, a) => x && x.name && a.findIndex((y) => y && y.name === x.name) === i)])
-              .filter(([, items]) => items.length)
-              .sort((a, b) => a[1][0].distKm - b[1][0].distKm)
-              .slice(0, 9);
-            $("#lt-nearby").innerHTML = cats.length ? cats.map(([cat, items]) =>
-              `<div class="lt-near"><h4>${esc(cat.replace(/[_-]+/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()))}</h4>` +
-              items.slice(0, 3).map((x) => `<p><span>${esc(x.name)}</span><span>${dist(+x.distKm || 0)}</span></p>`).join("") + `</div>`).join("")
-              : '<p class="lt-muted">No nearby places on file yet.</p>';
+        // nearby-page-v1: same Nearby section as the listing window (public/js/listing-sheet-tabs.js draws both)
+        const box = $("#lt-nearby");
+        const tool = window.__nearbyWalk ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement("script"); s.src = "/js/listing-sheet-tabs.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+        Promise.all([fetch(`/api/osm-amenities?city=${encodeURIComponent(panel.dataset.city)}&lat=${lat}&lng=${lng}&radius=5`).then((r) => r.json()), tool])
+          .then(([j]) => {
+            const cats = window.__nearbyWalk.tidy(j.categories || {});
+            if (!cats.length) { box.innerHTML = '<p class="lt-muted">No nearby places on file yet.</p>'; return; }
+            box.innerHTML = window.__nearbyWalk.html(cats, true);
+            let bounds = null;
+            box.querySelector("[data-nearmap]").addEventListener("click", () => {
+              if (!map) return;
+              bounds = bounds || window.__nearbyWalk.pins(window.L, window.L.layerGroup().addTo(map), cats, { lat, lng });
+              if (bounds) map.fitBounds(bounds, { padding: [44, 44], maxZoom: 15 });
+              $("#lt-map").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+            });
           })
-          .catch(() => { $("#lt-nearby").innerHTML = '<p class="lt-muted">Couldn\'t load nearby places.</p>'; });
+          .catch(() => { box.innerHTML = '<p class="lt-muted">Couldn\'t load nearby places.</p>'; });
       }
 
       // Monthly cost estimate (Canadian mortgages compound semi-annually; CMHC premium under 20% down, homes under $1.5M)
@@ -943,6 +944,10 @@ const tabs = [
           (!taxYr ? " Property tax isn't on file for this listing." : "");
       }
       ["#lt-down", "#lt-rate", "#lt-amort"].forEach((s) => { const el = $(s); if (el) el.addEventListener("input", calc); });
+
+      // Open the tab named in the address. Kept last: the map and cost code above must be ready first.
+      const fromHash = location.hash.slice(1);
+      if (tabs.some((t) => t.dataset.tab === fromHash)) openTab(fromHash);
     })();
   </script>
   <script is:inline>
@@ -1033,10 +1038,6 @@ const tabs = [
   .lt-plans__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
   .lt-plans img { width: 100%; border: 1px solid #e3e7e4; border-radius: 10px; background: #fff; }
   .lt-map { height: 340px; margin-bottom: 8px; border-radius: 14px; background: #edf0ee; overflow: hidden; z-index: 0; }
-  .lt-nearby { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px 26px; }
-  .lt-near h4 { margin: 0 0 6px; font-size: .9rem; }
-  .lt-near p { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 5px 0; border-bottom: 1px solid #eef1ef; font-size: .9rem; }
-  .lt-near p span:last-child { color: #65717c; white-space: nowrap; }
   .lt-calc { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 18px; }
   .lt-calc label { display: grid; gap: 5px; color: #65717c; font-size: .82rem; font-weight: 700; }
   .lt-calc select, .lt-calc input { padding: 9px 10px; border: 1px solid #d7ddd9; border-radius: 10px; background: #fff; color: #152536; font: inherit; font-weight: 700; }

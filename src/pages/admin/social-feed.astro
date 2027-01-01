@@ -1,0 +1,251 @@
+---
+// social-posts-v1: add your own Instagram, Facebook, TikTok, YouTube or LinkedIn posts to your site, and turn good ones into guides.
+import AdminSidebar from "../../components/AdminSidebar.astro";
+import { createClient } from "@supabase/supabase-js";
+import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
+import { PLATFORMS, citySlug, tableMissing, STALE_DAYS, timeAgo } from "../../lib/socialPosts";
+import migration from "../../../supabase/migrations/20261231000000_site_social_posts.sql?raw";
+import migration2 from "../../../supabase/migrations/20270101000000_site_social_accounts.sql?raw"; // social-connect-v1
+import { metaReady } from "../../lib/socialSync";
+export const prerender = false;
+
+const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
+const me = await getAdminUser(Astro.cookies);
+if (!me) return Astro.redirect("/login");
+const acc: any = (Astro.locals as any).adminAccess || null;
+const allowed = acc && !acc.isPlatformAdmin ? acc.siteIds || [] : await allowedSiteIds(supabase, me);
+let siteId = String(Astro.url.searchParams.get("site") || Astro.url.searchParams.get("site_id") || acc?.currentSiteId || "");
+let sq = supabase.from("sites").select("*").order("site_name");
+if (allowed) sq = sq.in("id", allowed);
+const { data: sites } = await sq;
+if (!siteId && (sites || []).length === 1) siteId = sites![0].id;
+const site: any = (sites || []).find((s: any) => s.id === siteId) || null;
+const label = (v: string) => v.replace(/-/g, " ").replace(/^pq\s+/i, "").replace(/\b\w/g, (c) => c.toUpperCase());
+const towns = site ? [...new Set([site.primary_city || site.city, ...(Array.isArray(site.secondary_markets) ? site.secondary_markets.map((m: any) => (typeof m === "string" ? m : m?.city)) : [])].map(citySlug).filter(Boolean))] : [];
+const { data: bounds } = towns.length ? await supabase.from("area_boundaries").select("city,area_slug,area_name").in("city", towns.flatMap((t) => [t, t.replace(/-/g, " ")])) : { data: [] as any[] };
+const places = towns.map((t) => ({ town: t, areas: [...new Map((bounds || []).filter((b: any) => citySlug(b.city) === t && b.area_slug).map((b: any) => [b.area_slug, label(String(b.area_name || b.area_slug))])).entries()].sort((a, b) => a[1].localeCompare(b[1])) }));
+const { data: rows, error } = site ? await supabase.from("site_social_posts").select("*").eq("site_id", site.id).neq("status", "removed").order("posted_on", { ascending: false }).order("created_at", { ascending: false }).limit(200) : { data: [] as any[], error: null };
+const needsSetup = !!error && tableMissing(error);
+// social-connect-v1
+const isChris = acc ? !!acc.realPlatformAdmin : me.isPlatformAdmin;
+const { data: accRows, error: accErr } = site ? await supabase.from("site_social_accounts").select("id,platform,account_id,page_id,name,status,last_sync,last_error").eq("site_id", site.id).order("platform") : { data: [] as any[], error: null };
+const needsSetup2 = !needsSetup && !!accErr && tableMissing(accErr);
+const accounts = (accRows || []).filter((a: any) => a.status === "on"), choices = (accRows || []).filter((a: any) => a.status === "choose");
+const pagesToPick = [...new Set(choices.map((a: any) => a.page_id))].map((id) => ({ id, fb: choices.find((a: any) => a.page_id === id && a.platform === "facebook"), ig: choices.find((a: any) => a.page_id === id && a.platform === "instagram") }));
+const ready = metaReady() && !needsSetup && !needsSetup2;
+const connectHref = site ? `/admin/api/social-connect?site=${encodeURIComponent(site.id)}` : "";
+const note = String(Astro.url.searchParams.get("note") || "").slice(0, 300);
+const syncNow = Astro.url.searchParams.get("sync") === "1";
+const WHY: Record<string, string> = { listing: "Waiting: about one home", personal: "Waiting: looks personal", other: "Waiting for you" };
+const posts = rows || [];
+const guideIds = posts.map((p: any) => p.guide_id).filter(Boolean);
+const { data: gs } = guideIds.length ? await supabase.from("guide_pages").select("id,status").in("id", guideIds) : { data: [] as any[] };
+const guideOf = new Map((gs || []).map((g: any) => [g.id, g.status]));
+const fmt = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const newest = posts.find((p: any) => p.status === "shown" && p.city === towns[0]);
+const stale = !!newest && Date.now() - new Date(newest.posted_on + "T12:00:00Z").getTime() > STALE_DAYS * 864e5;
+const isPortal = /^(www\.)?bc\.realestate$/.test(String(site?.domain || ""));
+const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Vancouver" });
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Your posts · Locus Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style is:inline>
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font-family: "DM Sans", system-ui, sans-serif; color: #1f2a26; background: #f5f4f0; }
+      .main { max-width: 980px; margin: 0 auto; padding: 28px 24px 70px; }
+      h1 { margin: 0 0 4px; } h2 { margin: 30px 0 12px; font-size: 1.2rem; }
+      .sub { color: #55605a; margin: 0 0 20px; max-width: 660px; line-height: 1.55; }
+      .msg { background: #fff4e5; border: 1px solid #f0c98a; padding: 12px 16px; border-radius: 6px; margin: 0 0 18px; line-height: 1.5; } .msg textarea { display: block; width: 100%; height: 120px; margin: 10px 0; font: .8rem/1.4 ui-monospace, Consolas, monospace; }
+      .box { background: #fff; border: 1px solid #e0ddd6; border-radius: 6px; padding: 20px; margin: 0 0 18px; }
+      label, .lab { display: block; font-weight: 600; font-size: .92rem; margin: 0 0 6px; } label small { font-weight: 400; color: #55605a; }
+      input:not([type=checkbox]):not([type=file]), select, textarea { width: 100%; font: inherit; padding: 11px 12px; border: 1px solid #cfccc4; border-radius: 4px; background: #fff; color: inherit; }
+      textarea { min-height: 110px; line-height: 1.5; resize: vertical; }
+      .f { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; } .f-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 16px; } .f > div > * + label { margin-top: 16px; }
+      .drop { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 16px; border: 1.5px dashed #a9b0ab; border-radius: 4px; background: #faf9f6; color: #55605a; font-size: .9rem; line-height: 1.45; text-align: center; cursor: pointer; overflow: hidden; } .drop.is-over { border-color: #2f6f73; background: #eef5f4; } .drop img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+      .drop:focus-within, .btn:focus-visible { outline: 2.5px solid #2f6f73; outline-offset: 2px; }
+      .hint { min-height: 1.4em; margin: 6px 0 0; color: #55605a; font-size: .88rem; } .hint.bad { color: #b42318; }
+      .chk { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-weight: 500; } .chk input { width: 18px; height: 18px; }
+      .end { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+      .btn { border: 1.5px solid #2f6f73; border-radius: 4px; padding: 10px 16px; font: 600 .92rem/1.2 "DM Sans", sans-serif; cursor: pointer; background: #2f6f73; color: #fff; text-decoration: none; } .btn.ghost { background: #fff; color: #2f6f73; } .btn.plain { border-color: transparent; background: none; color: #55605a; padding: 10px 8px; } .btn.plain:hover { color: #1f2a26; text-decoration: underline; } .btn:disabled { opacity: .5; cursor: default; }
+      summary { margin: 0 0 14px; font-weight: 600; color: #2f6f73; cursor: pointer; } .acc { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 0; border-top: 1px solid #e0ddd6; } .acc small { color: #55605a; } .acc .hint { margin: 2px 0 0; }
+      .p { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px; background: #fff; border: 1px solid #e0ddd6; border-radius: 6px; margin: 0 0 10px; } .p.is-off > :not(.p-do) { opacity: .5; }
+      .p-pic { width: 92px; height: 92px; border-radius: 3px; background: #e3e7e3; object-fit: cover; display: block; } .p p { margin: 0 0 6px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .p small { color: #55605a; font-size: .88rem; } .p-do { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: 330px; }
+      @media (max-width: 760px) { .f, .f-row { grid-template-columns: 1fr; } .drop { max-width: 220px; } .p { grid-template-columns: 72px minmax(0, 1fr); } .p-pic { width: 72px; height: 72px; } .p-do { grid-column: 1 / -1; justify-content: flex-start; max-width: none; } }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <AdminSidebar active="pages" siteId={siteId} />
+      <main class="main">
+        <h1>Your posts</h1>
+        <p class="sub">Put your Instagram, Facebook, TikTok, YouTube or LinkedIn posts on your website. The newest show on your home page, and posts about an area also show on that area's page.</p>
+        {note && <div class="msg" role="status">{note}</div>}
+        {(needsSetup || needsSetup2) && !isChris && <div class="msg">This page is being set up. Check back soon.</div>}
+        {(needsSetup || needsSetup2) && isChris && <div class="msg"><strong>One-time setup:</strong> copy this, run it in the Supabase SQL editor, then reload this page.<textarea readonly id="sql" onclick="this.select()">{needsSetup ? migration + "\n" + migration2 : migration2}</textarea><button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('sql').value);this.textContent='Copied'">Copy it</button></div>}
+        {(sites || []).length > 1 && (
+          <form method="GET" class="box">
+            <label for="sf-site">Site</label>
+            <select id="sf-site" name="site" onchange="this.form.submit()">
+              <option value="">Choose a site…</option>
+              {(sites || []).map((s: any) => <option value={s.id} selected={s.id === siteId}>{s.site_name || s.domain} ({s.domain}) · {s.city}</option>)}
+            </select>
+          </form>
+        )}
+        {isPortal && <div class="msg">This is a bc.realestate page. Posts are meant for agents' own sites, so pick one of those unless you really want them here.</div>}
+        {stale && <div class="msg">Your newest post is from {fmt(newest.posted_on)}, so the home page row is hidden for now. Add a newer one and it comes back.</div>}
+        {site && !needsSetup && (
+          <Fragment>
+            {site && !needsSetup2 && (ready || accounts.length > 0 || isChris) && (
+              <div class="box" id="conn" data-site={site.id} data-sync={syncNow ? "1" : undefined}>
+                {pagesToPick.length > 0 ? (
+                  <Fragment>
+                    <h2 style="margin-top:0">Which Page is for this website?</h2>
+                    <div class="end" style="margin-top:0">{pagesToPick.map((p) => <button class="btn ghost" type="button" data-choose={p.id}>{p.fb?.name || "Page"}{p.ig ? ` and ${p.ig.name}` : ""}</button>)}</div>
+                  </Fragment>
+                ) : accounts.length > 0 ? (
+                  <Fragment>
+                    <h2 style="margin-top:0">Connected</h2>
+                    {accounts.map((a: any) => (
+                      <div class="acc" data-acc={a.id}>
+                        <div><strong>{a.name}</strong> <small>{PLATFORMS[a.platform]}</small><p class:list={["hint", { bad: !!a.last_error }]}>{a.last_error ? a.last_error : a.last_sync ? `Checked ${timeAgo(a.last_sync)}` : "Not checked yet"}</p></div>
+                        <div><button class="btn ghost" type="button" data-check>Check now</button> <button class="btn plain" type="button" data-off>Disconnect</button></div>
+                      </div>
+                    ))}
+                    {ready && <p class="hint">New posts come in by themselves through the day. Local and market posts go straight on your site. Ones about a single home, or that look personal, wait below for you. <a href={connectHref}>Connect again or add another</a></p>}
+                  </Fragment>
+                ) : ready ? (
+                  <Fragment>
+                    <h2 style="margin-top:0">Bring your posts in automatically</h2>
+                    <p class="sub" style="margin-bottom:14px">Connect once and your Facebook Page and Instagram posts show up here by themselves. We can only read your posts. We can't post or message anyone.</p>
+                    <a class="btn" href={connectHref}>Connect Facebook and Instagram</a>
+                    <p class="hint" style="margin-top:12px">It has to be a Facebook Page, not a personal profile. Instagram needs a Business or Creator account that's linked to the Page.</p>
+                  </Fragment>
+                ) : (
+                  <Fragment><h2 style="margin-top:0">Automatic posts aren't switched on yet</h2><p class="hint">Only you see this. Add META_APP_ID and META_APP_SECRET to .env and to Netlify, then restart. Agents get the Connect button once both are there.</p></Fragment>
+                )}
+              </div>
+            )}
+            <details open={!accounts.length && !ready && !pagesToPick.length} id="by-hand"><summary>Add a post by hand</summary>
+            <form class="box" id="sf" data-site={site.id} novalidate>
+              <div class="f">
+                <div>
+                  <span class="lab">Photo</span>
+                  <label class="drop" id="drop"><span>Choose the photo, drop it here, or paste a screenshot</span><input type="file" name="photo" accept="image/*" aria-label="Photo from the post" /></label>
+                </div>
+                <div>
+                  <label for="sf-url">Link to the post <small>(optional)</small></label>
+                  <input id="sf-url" name="url" type="url" autocomplete="off" placeholder="https://www.instagram.com/p/..." />
+                  <p class="hint" id="sf-hint" aria-live="polite">TikTok and YouTube links fill in the rest for you.</p>
+                  <label for="sf-cap">What the post says</label>
+                  <textarea id="sf-cap" name="caption" maxlength="2200" placeholder="Paste the words from your post"></textarea>
+                </div>
+              </div>
+              <div class="f-row">
+                <div><label for="sf-net">Posted on</label><select id="sf-net" name="platform">{Object.entries(PLATFORMS).map(([k, v]) => <option value={k}>{v}</option>)}</select></div>
+                <div><label for="sf-place">What area is it about?</label>
+                  <select id="sf-place" name="place">{places.map((t) => <optgroup label={label(t.town)}><option value={t.town + "/"}>{label(t.town)} in general</option>{t.areas.map(([slug, name]) => <option value={`${t.town}/${slug}`} data-name={name}>{name}</option>)}</optgroup>)}</select>
+                </div>
+                <div><label for="sf-date">Date posted</label><input id="sf-date" name="date" type="date" value={today} max={today} /></div>
+              </div>
+              <label class="chk"><input type="checkbox" name="video" value="1" /> It's a video or Reel</label>
+              <div class="end"><button class="btn" type="submit" id="sf-save">Add to my site</button><button class="btn plain" type="button" id="sf-cancel" hidden>Cancel</button><span class="hint" id="sf-say" role="status"></span></div>
+              <p class="hint" style="margin-top:14px">Best: local spots, neighbourhoods, what you're seeing in the market. Skip "just listed" and "just sold" posts, which go out of date. Only use photos you took or have permission to use.</p>
+            </form></details>
+            <h2>On your site ({posts.filter((p: any) => p.status === "shown").length})</h2>
+            {!posts.length && <div class="box">Nothing yet. Add your first post above and it shows up on your home page.</div>}
+            <div id="list">
+              {posts.map((p: any) => (
+                <div class:list={["p", { "is-off": p.status !== "shown" }]} data-p={JSON.stringify({ id: p.id, url: p.url || "", caption: p.caption, platform: p.platform, place: `${p.city}/${p.area_slug || ""}`, date: p.posted_on, video: p.is_video, image: p.image_sm || "" })}>
+                  {p.image_sm ? <img class="p-pic" src={p.image_sm} alt="" loading="lazy" /> : <span class="p-pic"></span>}
+                  <div><p>{p.caption || "(no words)"}</p><small>{[PLATFORMS[p.platform] || "Other", p.area_name || label(p.city), fmt(p.posted_on), p.status !== "shown" ? WHY[p.held] || "Hidden" : ""].filter(Boolean).join(" · ")}</small></div>
+                  <div class="p-do">
+                    {p.guide_id && guideOf.has(p.guide_id) ? <a class="btn ghost" href={`/admin/guide-pages/${p.guide_id}/edit`}>{guideOf.get(p.guide_id) === "live" ? "Edit its guide" : "Finish the guide"}</a> : <button class="btn ghost" type="button" data-do="guide">Turn into a guide</button>}
+                    <button class="btn plain" type="button" data-do="edit">Edit</button>
+                    <button class="btn plain" type="button" data-do="status" data-to={p.status === "shown" ? "hidden" : "shown"}>{p.status === "shown" ? "Hide" : "Show"}</button>
+                    <button class="btn plain" type="button" data-do="delete">Delete</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Fragment>
+        )}
+      </main>
+    </div>
+    <script is:inline>
+      (function () { /* social-connect-v1 */
+        var box = document.getElementById("conn"); if (!box) return;
+        async function call(body) { var r = await fetch("/admin/api/social-feed", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.assign({ siteId: box.dataset.site }, body)) }); var j = await r.json().catch(function () { return {}; }); if (!r.ok || !j.ok) throw new Error(j.error || "That didn't work. Try again."); return j; }
+        var clean = location.pathname + "?site=" + encodeURIComponent(box.dataset.site);
+        async function check(row) { var h = row.querySelector(".hint"), b = row.querySelector("[data-check]"); b.disabled = true; h.classList.remove("bad"); h.textContent = "Bringing in your posts…"; try { var j = await call({ action: "sync", accountId: row.dataset.acc }); h.textContent = j.added ? j.added + " new, " + j.shown + " on your site" : "Nothing new"; b.disabled = false; return j.added; } catch (e) { h.textContent = e.message; h.classList.add("bad"); b.disabled = false; return -1; } }
+        box.addEventListener("click", async function (e) {
+          var c = e.target.closest("[data-choose]"), k = e.target.closest("[data-check]"), o = e.target.closest("[data-off]");
+          try {
+            if (c) { c.disabled = true; await call({ action: "choose", pageId: c.dataset.choose }); location.href = clean + "&sync=1"; }
+            if (k && (await check(k.closest(".acc"))) > 0) location.href = clean;
+            if (o && confirm("Disconnect this account? Its posts come off your website. Guides you made from them stay.")) { o.disabled = true; await call({ action: "disconnect", accountId: o.closest(".acc").dataset.acc }); location.href = clean; }
+          } catch (err) { alert(err.message); if (c) c.disabled = false; if (o) o.disabled = false; }
+        });
+        if (box.dataset.sync) (async function () { var bad = false, n = 0; for (var row of box.querySelectorAll(".acc")) { var r = await check(row); if (r < 0) bad = true; else n += r; } if (!bad && n) location.href = clean; else history.replaceState(null, "", clean); })();
+      })();
+    </script>
+    <script is:inline>
+      (function () {
+        var f = document.getElementById("sf"); if (!f) return;
+        var E = f.elements, drop = document.getElementById("drop"), hint = document.getElementById("sf-hint"), say = document.getElementById("sf-say"), save = document.getElementById("sf-save"), cancel = document.getElementById("sf-cancel");
+        var photo = null, pic = null, editing = "", picked = false, looked = "", API = "/admin/api/social-feed";
+        function tell(el, t, bad) { el.textContent = t; el.classList.toggle("bad", !!bad); }
+        function show(src) { var i = drop.querySelector("img"); if (i) i.remove(); if (src) { i = document.createElement("img"); i.alt = ""; i.src = src; drop.insertBefore(i, drop.lastElementChild); } }
+        function setPhoto(x) { if (!x || !/^image\//.test(x.type)) return; photo = x; pic = null; show(URL.createObjectURL(x)); }
+        async function send(body) { var form = body instanceof FormData; var r = await fetch(API, { method: "POST", headers: form ? {} : { "content-type": "application/json" }, body: form ? body : JSON.stringify(body) }); var j = await r.json().catch(function () { return {}; }); if (!r.ok || !j.ok) throw new Error(j.error || j.reason || "That didn't work. Try again."); return j; }
+        /* phones and cameras save photos far bigger than needed: shrink before sending, so uploads are quick and never too large */
+        async function shrink(x) {
+          try { var b = await createImageBitmap(x, { imageOrientation: "from-image" }), k = Math.min(1, 1800 / Math.max(b.width, b.height)), c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height);
+            var out = await new Promise(function (ok) { c.toBlob(ok, "image/jpeg", .88); }); return out ? new File([out], "photo.jpg", { type: "image/jpeg" }) : x; } catch (e) { return x; }
+        }
+        E.photo.addEventListener("change", function () { setPhoto(E.photo.files[0]); });
+        ["dragover", "dragenter"].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add("is-over"); }); });
+        ["dragleave", "drop"].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove("is-over"); if (n === "drop") setPhoto(e.dataTransfer.files[0]); }); });
+        document.addEventListener("paste", function (e) { var x = [].find.call((e.clipboardData || {}).files || [], function (i) { return /^image\//.test(i.type); }); if (x) { e.preventDefault(); setPhoto(x); } });
+        /* guess the area from the words, until the agent picks one */
+        function guess() {
+          if (picked || editing) return; var t = " " + E.caption.value.toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ", best = null;
+          [].forEach.call(E.place.options, function (o) { var n = (o.dataset.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); if (n && (t.indexOf(" " + n + " ") > -1 || t.indexOf(" " + n.replace(/ /g, "") + " ") > -1) && (!best || n.length > best.n.length)) best = { o: o, n: n }; });
+          if (best) E.place.value = best.o.value; else E.place.selectedIndex = 0;
+        }
+        E.caption.addEventListener("input", guess); E.place.addEventListener("change", function () { picked = true; });
+        E.url.addEventListener("change", look); E.url.addEventListener("paste", function () { setTimeout(look, 0); });
+        async function look() {
+          var u = E.url.value.trim(); if (!u || u === looked) return; looked = u; tell(hint, "Reading the link…");
+          try {
+            var j = await send({ action: "lookup", siteId: f.dataset.site, url: u }); if (E.url.value.trim() !== u) return;
+            E.platform.value = j.platform; if (j.platform === "tiktok" || j.platform === "youtube" || /\/(reel|reels|watch|videos?)\//.test(j.url) || /fb\.watch/.test(j.url)) E.video.checked = true;
+            if (j.found) { if (!E.caption.value.trim()) { E.caption.value = j.caption; guess(); } if (j.pic && !photo) { pic = j.pic; show(j.pic.image_sm); } tell(hint, "Got it. Check the words and pick the area."); }
+            else tell(hint, j.platform === "instagram" || j.platform === "facebook" ? "Instagram and Facebook don't let us read a post from its link, so paste the words and add the photo." : "Link saved. Paste the words and add a photo.");
+          } catch (e) { tell(hint, e.message, true); }
+        }
+        function reset() { f.reset(); photo = pic = null; editing = ""; picked = false; looked = ""; show(""); save.textContent = "Add to my site"; cancel.hidden = true; tell(say, ""); }
+        cancel.addEventListener("click", reset);
+        f.addEventListener("submit", async function (e) {
+          e.preventDefault(); save.disabled = true; tell(say, "Saving…");
+          try {
+            var d = new FormData(); d.append("action", "save"); d.append("siteId", f.dataset.site); if (editing) d.append("id", editing);
+            ["url", "caption", "platform", "place", "date"].forEach(function (k) { d.append(k, E[k].value); }); d.append("areaName", (E.place.selectedOptions[0] || { dataset: {} }).dataset.name || ""); d.append("video", E.video.checked ? "1" : "");
+            if (photo) d.append("photo", await shrink(photo)); else if (pic) d.append("pic", JSON.stringify(pic));
+            await send(d); location.reload();
+          } catch (err) { tell(say, err.message, true); save.disabled = false; }
+        });
+        document.getElementById("list").addEventListener("click", async function (e) {
+          var b = e.target.closest("[data-do]"); if (!b) return; var p = JSON.parse(b.closest(".p").dataset.p), act = b.dataset.do;
+          if (act === "edit") { reset(); editing = p.id; E.url.value = looked = p.url; E.caption.value = p.caption; E.platform.value = p.platform; E.place.value = p.place; E.date.value = p.date; E.video.checked = p.video; show(p.image); save.textContent = "Save changes"; cancel.hidden = false; document.getElementById("by-hand").open = true; f.scrollIntoView({ block: "start" }); E.caption.focus({ preventScroll: true }); return; }
+          if (act === "delete" && !confirm("Delete this post from your website? It stays on your social page.")) return;
+          var was = b.textContent; b.disabled = true; b.textContent = act === "guide" ? "Writing your questions…" : "…";
+          try { var j = await send({ action: act, id: p.id, status: b.dataset.to }); if (j.href) location.href = j.href; else location.reload(); } catch (err) { b.disabled = false; b.textContent = was; alert(err.message); }
+        });
+      })();
+    </script>
+  </body>
+</html>

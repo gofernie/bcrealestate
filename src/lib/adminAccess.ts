@@ -120,7 +120,7 @@ export function forbiddenPage(message: string) {
 const PLATFORM_ONLY_API = /^\/(api\/admin\/(area-boundary|imported-boundary-lines)|api\/create-agent|api\/prospect-pages\/|admin\/api\/(create-demo|demo-scrape|press|pitch-site))(\/|$)/; /* press-portal v1 */
 // Endpoints that check ownership themselves or touch no site data.
 // buildings checks each building's site itself; cma only reads market data (its POST sends photos to be read, no site).
-const SELF_CHECKED_API = /^\/(admin\/api\/(generate-guide|guide-[a-z-]+|intent-autofill|buildings|directory|cma)|api\/auth\/)(\/|$)/;
+const SELF_CHECKED_API = /^\/(admin\/api\/(generate-guide|guide-[a-z-]+|intent-autofill|buildings|directory|social-feed|social-connect|cma)|api\/auth\/)(\/|$)/;
 
 async function readBody(req: Request): Promise<any> {
   try {

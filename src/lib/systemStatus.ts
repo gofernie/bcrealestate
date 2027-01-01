@@ -29,6 +29,7 @@ const JOBS: { job: string; name: string; every: string; maxH: number; fails: num
   { job: "scan-floorplans", name: "Floor plan scans", every: "after each refresh", maxH: 6, fails: 3 },
   { job: "news", name: "Local news", every: "daily", maxH: 26, fails: 1 },
   { job: "ski-alerts", name: "Ski alerts", every: "every 5 min, daytime and evening", maxH: 11, fails: 6 },
+  { job: "social-sync", name: "Facebook and Instagram posts", every: "hourly", maxH: 4, fails: 3 }, // social-connect-v1
   { job: "health-check", name: "Lead and reaction test", every: "daily", maxH: 26, fails: 1 },
 ];
 

@@ -1,0 +1,161 @@
+---
+// social-posts-v1: an agent's social posts. variant "row" = home page, "side" = small, for area pages, "grid" = the full /posts page.
+// Clicking a post opens it here on the site, with links to its guide and to homes in that area.
+import { getAgentForSite } from "../lib/getAgentForSite";
+import { loadSocialPosts, PLATFORMS } from "../lib/socialPosts";
+import { socialHomes } from "../lib/socialHomes";
+const { site, city = "", area = "", areaName = "", variant = "row" } = Astro.props;
+const posts = Astro.props.posts || (await loadSocialPosts({ siteId: site?.id, city, area, limit: variant === "side" ? 2 : 4 }));
+// homes for sale in the post's area, inside the opened post (an area page already lists them)
+const nearby = posts.length && variant !== "side" ? await socialHomes(posts) : new Map();
+const homesFor = (p: any) => nearby.get(p.city + "/" + p.areaSlug);
+const seeAll = (p: any) => { const n = homesFor(p)?.total || 0; return n > 1 ? "See all " + n + " listings in " + p.areaName : "See homes in " + p.areaName; };
+const agent: any = posts.length ? await getAgentForSite(site) : null;
+const name = String(agent?.name || "").trim();
+const first = name.split(/\s+/)[0] || "";
+const nets = [...new Set(posts.map((p: any) => p.platform))].filter((p: any) => p !== "other").map((p: any) => PLATFORMS[p]);
+const eyebrow = nets.length === 1 ? `From ${nets[0]}` : nets.length === 2 ? `From ${nets[0]} and ${nets[1]}` : "From social media";
+const heading = variant === "side" ? (first ? `${first} in ${areaName}` : `Posts about ${areaName}`) : first ? `Latest from ${first}` : "Latest posts";
+const day = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-CA", { month: "short", day: "numeric", timeZone: "UTC", ...(Date.now() - Date.parse(d) < 300 * 864e5 ? {} : { year: "numeric" }) });
+const clip = (t: string, n: number) => { t = t.replace(/\s+/g, " ").trim(); if (t.length <= n) return t; const c = t.lastIndexOf(" ", n); return t.slice(0, c > 40 ? c : n).replace(/[\s,.;:!-]+$/, "") + "\u2026"; };
+const uid = variant[0] + Math.random().toString(36).slice(2, 7);
+---
+{posts.length > 0 && (
+  <section class={`sp sp--${variant}`} data-sp data-hs={variant === "row" ? "social" : undefined} aria-label={heading}>
+    {variant !== "grid" && (
+      <div class="sp__head">
+        <div><p class="sp__eyebrow">{eyebrow}</p><h2 class="sp__title">{heading}</h2></div>
+        <a class="sp__all" href="/posts">{variant === "side" ? `More from ${first || "the agent"}` : "See all posts"} &rarr;</a>
+      </div>
+    )}
+    <div class="sp__list">
+      {posts.map((p: any, i: number) => (
+        <button type="button" class="sp__card" data-sp-open={`${uid}-${i}`} aria-haspopup="dialog">
+          <span class:list={["sp__pic", { "sp__pic--words": !p.image }]}>
+            {p.image ? <img src={p.imageSm} alt="" loading="lazy" decoding="async" /> : <span aria-hidden={variant === "side" ? "true" : undefined}>{variant === "side" ? "\u201C" : clip(p.caption, 130)}</span>}
+            {p.isVideo && <span class="sp__play"><svg width="14" height="14" viewBox="0 0 14 14" role="img" aria-label="Video"><path d="M3 1l10 6-10 6z" fill="#fff" /></svg></span>}
+            {p.guide && variant !== "side" && <span class="sp__badge">Now a full guide</span>}
+          </span>
+          <span class="sp__text">
+            <span class="sp__meta"><b>{(variant !== "side" && p.areaName) || PLATFORMS[p.platform]}</b><span>{day(p.postedOn)}</span></span>
+            {(p.image || variant === "side") && <span class="sp__cap">{clip(p.caption, variant === "side" ? 90 : 95) || "See the post"}</span>}
+          </span>
+        </button>
+      ))}
+    </div>
+    {posts.map((p: any, i: number) => (
+      <dialog class="sp-box" id={`${uid}-${i}`} aria-label={`Post from ${day(p.postedOn)}`}>
+        <div class:list={["sp-box__in", { "sp-box__in--words": !p.image }]}>
+          {p.image && <img class="sp-box__pic" src={p.image} alt={p.areaName ? `${name || "Agent"}'s photo of ${p.areaName}` : `Photo from ${name || "the agent"}'s post`} loading="lazy" decoding="async" />}
+          <div class="sp-box__side">
+            <div class="sp-box__top">
+              <div><strong>{name || PLATFORMS[p.platform]}</strong><span>{[p.areaName, day(p.postedOn)].filter(Boolean).join(" \u00B7 ")}</span></div>
+              <button type="button" class="sp-box__x" data-sp-close aria-label="Close"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="2" /></svg></button>
+            </div>
+            {p.caption && <p class:list={["sp-box__cap", { "sp-box__cap--short": homesFor(p)?.homes.length > 0 }]}>{p.caption}</p>}
+            {homesFor(p)?.homes.length > 0 && (
+              <div class="sp-box__homes">
+                <p class="sp-box__for">For sale in {p.areaName}</p>
+                {homesFor(p).homes.map((h: any) => (
+                  <a class="sp-box__home" href={h.href} data-sp-home={h.id}>
+                    <img src={h.img} alt="" width="84" height="63" loading="lazy" decoding="async" />
+                    <span><strong>{h.price}</strong><span>{h.line}</span><small>{h.by}</small></span>
+                  </a>
+                ))}
+              </div>
+            )}
+            <div class="sp-box__go">
+              {p.guide && <a class="sp-box__btn sp-box__btn--main" href={p.guide.href}>Read the full guide &rarr;</a>}
+              {p.areaSlug && variant !== "side" && <a class="sp-box__btn" href={`/${p.city}/${p.areaSlug}`}>{seeAll(p)} &rarr;</a>}
+              {p.url && <a class="sp-box__src" href={p.url} target="_blank" rel="noopener nofollow">{`${p.isVideo ? "Watch" : "View"} ${p.platform === "other" ? "the original" : "on " + PLATFORMS[p.platform]}`} &#8599;</a>}
+              {posts.length > 1 && <div class="sp-box__nav"><button type="button" data-sp-step="-1">&larr; Previous</button><button type="button" data-sp-step="1">Next &rarr;</button></div>}
+            </div>
+          </div>
+        </div>
+      </dialog>
+    ))}
+  </section>
+)}
+{posts.length > 0 && <Fragment>
+<style is:global>
+  /* social-posts-v1 (:not(#_) outranks the page's broad section, button and heading rules) */
+  html body .sp:not(#_) { --sp-ink: #14201c; --sp-soft: #55605a; font-family: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; color: var(--sp-ink); text-align: left; }
+  html body .sp:not(#_) .sp__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0 0 22px; }
+  html body .sp:not(#_) .sp__eyebrow { margin: 0 0 6px; font: 800 .72rem/1 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-text, var(--accent, #2f6f73)); }
+  html body .sp:not(#_) .sp__title { margin: 0; font: 600 clamp(1.5rem, 2.6vw, 2.1rem)/1.1 Fraunces, Georgia, serif; letter-spacing: -.015em; color: var(--sp-ink); }
+  html body .sp:not(#_) .sp__all { flex: none; padding: 13px 16px; border: 1px solid #dedad2; border-radius: 3px; background: #fff; font: 700 .9rem/1 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; color: var(--sp-ink); text-decoration: none; }
+  html body .sp:not(#_) .sp__all:hover { border-color: var(--accent, #2f6f73); color: var(--accent-text, var(--accent, #2f6f73)); }
+  html body .sp:not(#_) .sp__list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+  html body .sp:not(#_) .sp__card { display: flex; flex-direction: column; width: 100%; min-width: 0; margin: 0; padding: 0; border: 1px solid #e4e1da; border-radius: 4px; background: #fff; box-shadow: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; transition: border-color .15s; }
+  html body .sp:not(#_) .sp__card:hover { border-color: var(--accent, #2f6f73); background: #fff; }
+  html body .sp:not(#_) .sp__card:hover .sp__cap { text-decoration: underline; text-underline-offset: 3px; }
+  html body .sp:not(#_) .sp__pic { position: relative; display: block; flex: none; width: 100%; aspect-ratio: 1 / 1; overflow: hidden; background: #e6e6e0; }
+  html body .sp:not(#_) .sp__pic img { display: block; width: 100%; height: 100%; max-width: none; margin: 0; border-radius: 0; object-fit: cover; }
+  html body .sp:not(#_) .sp__pic--words { display: flex; align-items: center; box-sizing: border-box; padding: 22px; background: color-mix(in srgb, var(--accent, #2f6f73) 14%, #fff); font: 600 1.15rem/1.35 Fraunces, Georgia, serif; }
+  html body .sp:not(#_) .sp__play { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 3px; background: #14201c; }
+  html body .sp:not(#_) .sp__badge { position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 3px; background: #14201c; color: #fff; font-size: .8rem; font-weight: 700; line-height: 1.2; }
+  html body .sp:not(#_) .sp__text { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 16px 17px; }
+  html body .sp:not(#_) .sp__meta { display: flex; justify-content: space-between; gap: 10px; font-size: .82rem; line-height: 1.3; color: var(--sp-soft); } html body .sp:not(#_) .sp__meta b { color: var(--accent-text, var(--accent, #2f6f73)); } html body .sp:not(#_) .sp__meta span { white-space: nowrap; }
+  html body .sp:not(#_) .sp__cap { font-size: 1rem; line-height: 1.45; overflow-wrap: anywhere; }
+  html body .sp:not(#_) :is(a, button):focus-visible { outline: 3px solid var(--accent, #2f6f73); outline-offset: 2px; }
+  /* small: beside or under an area's overview */
+  html body .sp.sp--side:not(#_) { box-sizing: border-box; margin: 18px 0 0; padding: 24px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--accent, #2f6f73) 8%, #f2f1ee); }
+  html body .sp.sp--side:not(#_) .sp__title { font-size: 1.5rem; }
+  html body .sp.sp--side:not(#_) .sp__head { margin-bottom: 16px; }
+  html body .sp.sp--side:not(#_) .sp__list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  html body .sp.sp--side:not(#_) .sp__card { flex-direction: row; align-items: stretch; }
+  html body .sp.sp--side:not(#_) .sp__pic { width: 124px; min-height: 124px; aspect-ratio: auto; } html body .sp.sp--side:not(#_) .sp__pic img { position: absolute; inset: 0; } html body .sp.sp--side:not(#_) .sp__pic--words { justify-content: center; padding: 12px; font-size: 3.4rem; line-height: 1; }
+  html body .sp.sp--side:not(#_) .sp__text { flex: 1; justify-content: center; padding: 12px 16px; }
+  @media (max-width: 1000px) { html body .sp:not(#_) .sp__list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 760px) {
+    html body .sp:not(#_) .sp__head { flex-direction: column; align-items: flex-start; gap: 14px; }
+    html body .sp.sp--row:not(#_) .sp__list { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 74%; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; scrollbar-width: none; } html body .sp.sp--row:not(#_) .sp__card { scroll-snap-align: start; }
+    html body .sp.sp--side:not(#_) { padding: 20px 16px; } html body .sp.sp--side:not(#_) .sp__list { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 480px) { html body .sp.sp--grid:not(#_) .sp__list { grid-template-columns: 1fr; } }
+  /* the opened post */
+  html body dialog.sp-box:not(#_) { box-sizing: border-box; width: min(960px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 0; border-radius: 4px; background: #fff; color: #14201c; overflow: auto; }
+  html body dialog.sp-box:not(#_)::backdrop { background: rgba(20, 26, 24, .74); }
+  html body .sp-box:not(#_) .sp-box__in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } html body .sp-box:not(#_) .sp-box__in--words { grid-template-columns: 1fr; }
+  html body .sp-box:not(#_) .sp-box__pic { display: block; width: 100%; height: 100%; min-height: 420px; max-height: calc(100dvh - 32px); margin: 0; border-radius: 0; object-fit: cover; }
+  html body .sp-box:not(#_) .sp-box__side { display: flex; flex-direction: column; gap: 16px; min-width: 0; box-sizing: border-box; padding: 22px 26px 26px; }
+  html body .sp-box:not(#_) .sp-box__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; line-height: 1.35; } html body .sp-box:not(#_) .sp-box__top strong, html body .sp-box:not(#_) .sp-box__top span { display: block; } html body .sp-box:not(#_) .sp-box__top span { font-size: .9rem; color: #55605a; }
+  html body .sp-box:not(#_) .sp-box__x { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid #cfccc4; border-radius: 3px; background: #fff; color: #14201c; cursor: pointer; }
+  html body .sp-box:not(#_) .sp-box__cap { margin: 0; font-size: 1.08rem; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; color: #14201c; max-height: 44vh; overflow: auto; }
+  html body .sp-box:not(#_) .sp-box__cap--short { max-height: 24vh; }
+  html body .sp-box:not(#_) .sp-box__for { margin: 0 0 4px; padding-top: 14px; border-top: 1px solid #e4e1da; font-size: .9rem; font-weight: 700; color: #14201c; }
+  html body .sp-box:not(#_) .sp-box__home { display: flex; align-items: center; gap: 14px; padding: 8px 0; color: #14201c; text-decoration: none; }
+  html body .sp-box:not(#_) .sp-box__home img { flex: none; width: 84px; height: 63px; margin: 0; border-radius: 3px; object-fit: cover; background: #e6e6e0; }
+  html body .sp-box:not(#_) .sp-box__home > span { min-width: 0; line-height: 1.35; } html body .sp-box:not(#_) .sp-box__home strong, html body .sp-box:not(#_) .sp-box__home span span, html body .sp-box:not(#_) .sp-box__home small { display: block; } html body .sp-box:not(#_) .sp-box__home span span { font-size: .92rem; } html body .sp-box:not(#_) .sp-box__home small { font-size: .78rem; color: #55605a; }
+  html body .sp-box:not(#_) .sp-box__home:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+  html body .sp-box:not(#_) .sp-box__go { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+  html body .sp-box:not(#_) .sp-box__btn { display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 48px; padding: 8px 14px; border: 1px solid #14201c; border-radius: 3px; background: #fff; color: #14201c; font-weight: 700; text-align: center; text-decoration: none; } html body .sp-box:not(#_) .sp-box__btn--main, html body .sp-box:not(#_) .sp-box__btn:first-child { background: #14201c; color: #fff; }
+  html body .sp-box:not(#_) .sp-box__src { padding: 8px 0; color: #55605a; font-size: .92rem; text-align: center; text-underline-offset: 3px; }
+  html body .sp-box:not(#_) .sp-box__nav { display: flex; gap: 10px; } html body .sp-box:not(#_) .sp-box__nav button { flex: 1; min-height: 44px; margin: 0; padding: 0 12px; border: 1px solid #cfccc4; border-radius: 3px; background: #fff; color: #14201c; font: 700 .92rem/1 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; cursor: pointer; }
+  @media (max-width: 760px) { html body .sp-box:not(#_) .sp-box__in { grid-template-columns: 1fr; } html body .sp-box:not(#_) .sp-box__pic { height: auto; min-height: 0; max-height: 48vh; } html body .sp-box:not(#_) .sp-box__side { padding: 18px; } html body .sp-box:not(#_) .sp-box__cap { max-height: none; } }
+</style>
+<script is:inline>
+  (function () { /* social-posts-v1: open a post on the page, and step through the row */
+    if (window.__spOn) return; window.__spOn = 1;
+    document.addEventListener("click", function (e) {
+      var t = e.target; if (!t || !t.closest) return;
+      var o = t.closest("[data-sp-open]");
+      if (o) { var d = document.getElementById(o.getAttribute("data-sp-open")); if (d && d.showModal) d.showModal(); return; }
+      var box = t.closest("dialog.sp-box"); if (!box) return;
+      if (t === box || t.closest("[data-sp-close]")) { box.close(); return; } /* the dark area around it counts as the dialog itself */
+      var h = t.closest("[data-sp-home]"); /* already listed on this page: open it here instead of loading a new one */
+      if (h && !e.ctrlKey && !e.metaKey && !e.shiftKey) { var id = h.getAttribute("data-sp-home"), card = [].find.call(document.querySelectorAll("[data-listing-id]"), function (c) { return c.dataset.listingId === id; }); if (card) { e.preventDefault(); box.close(); card.click(); } return; }
+      var s = t.closest("[data-sp-step]"); if (s) step(box, +s.getAttribute("data-sp-step"));
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      var box = document.querySelector("dialog.sp-box[open]"); if (box) { e.preventDefault(); step(box, e.key === "ArrowLeft" ? -1 : 1); }
+    });
+    function step(box, by) {
+      var all = [].slice.call(box.parentNode.querySelectorAll("dialog.sp-box")); if (all.length < 2) return;
+      var next = all[(all.indexOf(box) + by + all.length) % all.length]; box.close(); next.showModal();
+      var b = next.querySelector('[data-sp-step="' + by + '"]'); if (b) b.focus({ preventScroll: true });
+    }
+  })();
+</script>
+</Fragment>}

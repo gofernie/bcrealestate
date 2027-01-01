@@ -60,25 +60,25 @@
   .st-pin { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 2px; border-radius: 3px; background: #fff; color: #152536; font: 700 11.5px/1.15 system-ui, sans-serif; box-shadow: 0 1px 5px rgba(0,0,0,.28); white-space: nowrap; }
   .st-pin i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 3px; background: var(--pin); }
   .st-pin b { max-width: 150px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
-  #sheet-tabs .st-walk-top { display: flex; align-items: center; justify-content: space-between; gap: 14px 20px; padding: 16px 18px; border: 1px solid #e3e7e4; border-radius: 6px; background: #f6f5f0; }
-  #sheet-tabs .st-walk-top h4 { margin: 0; color: #152536; font-size: 1.12rem; font-weight: 800; line-height: 1.3; }
-  #sheet-tabs .st-walk-top p { margin: 4px 0 0; color: #4a5864; font-size: .9rem; }
-  #sheet-tabs .st-walk-top button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; padding: 11px 15px; border: 1.5px solid #17201d; border-radius: 3px; background: #17201d; color: #fff; font: inherit; font-size: .9rem; font-weight: 800; cursor: pointer; }
-  #sheet-tabs .st-walk-top button:hover { background: #33413c; }
-  #sheet-tabs .st-walk h5 { margin: 22px 0 2px; color: #65717c; font-size: .84rem; font-weight: 700; }
-  #sheet-tabs .st-walk ul { margin: 0; padding: 0; list-style: none; }
-  #sheet-tabs .st-walk li { display: flex; align-items: center; gap: 13px; margin: 0; padding: 11px 0; border-bottom: 1px solid #e9edea; }
-  #sheet-tabs .st-walk li > i { flex: 0 0 38px; display: grid; place-items: center; height: 38px; border-radius: 4px; background: color-mix(in srgb, var(--pin) 13%, #fff); }
-  #sheet-tabs .st-walk li > i svg { width: 19px; height: 19px; stroke: var(--pin); stroke-width: 2; }
-  #sheet-tabs .st-walk li > div { flex: 1; min-width: 0; }
-  #sheet-tabs .st-walk li strong { display: block; color: #152536; font-size: .97rem; font-weight: 700; line-height: 1.3; }
-  #sheet-tabs .st-walk li span { display: block; margin-top: 2px; color: #5b6872; font-size: .85rem; line-height: 1.4; }
-  #sheet-tabs .st-walk li em { font-style: normal; }
-  #sheet-tabs .st-walk li em::before { content: " · "; }
-  #sheet-tabs .st-walk li em b { font-weight: 400; white-space: nowrap; }
-  #sheet-tabs .st-walk li > p { flex: 0 0 auto; margin: 0; text-align: right; white-space: nowrap; }
-  #sheet-tabs .st-walk-note { margin: 12px 0 0; color: #65717c; font-size: .82rem; }
-  @media (max-width: 640px) { #sheet-tabs .st-walk-top { display: block; } #sheet-tabs .st-walk-top button { justify-content: center; width: 100%; margin-top: 12px; } }
+  :is(#sheet-tabs, .nearby-walk) .st-walk-top { display: flex; align-items: center; justify-content: space-between; gap: 14px 20px; padding: 16px 18px; border: 1px solid #e3e7e4; border-radius: 6px; background: #f6f5f0; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk-top h4 { margin: 0; color: #152536; font-size: 1.12rem; font-weight: 800; line-height: 1.3; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk-top p { margin: 4px 0 0; color: #4a5864; font-size: .9rem; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk-top button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; padding: 11px 15px; border: 1.5px solid #17201d; border-radius: 3px; background: #17201d; color: #fff; font: inherit; font-size: .9rem; font-weight: 800; cursor: pointer; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk-top button:hover { background: #33413c; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk h5 { margin: 22px 0 2px; color: #65717c; font-size: .84rem; font-weight: 700; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk ul { margin: 0; padding: 0; list-style: none; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li { display: flex; align-items: center; gap: 13px; margin: 0; padding: 11px 0; border-bottom: 1px solid #e9edea; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li > i { flex: 0 0 38px; display: grid; place-items: center; height: 38px; border-radius: 4px; background: color-mix(in srgb, var(--pin) 13%, #fff); }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li > i svg { width: 19px; height: 19px; stroke: var(--pin); stroke-width: 2; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li > div { flex: 1; min-width: 0; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li strong { display: block; color: #152536; font-size: .97rem; font-weight: 700; line-height: 1.3; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li span { display: block; margin-top: 2px; color: #5b6872; font-size: .85rem; line-height: 1.4; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li em { font-style: normal; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li em::before { content: " · "; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li em b { font-weight: 400; white-space: nowrap; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk li > p { flex: 0 0 auto; margin: 0; text-align: right; white-space: nowrap; }
+  :is(#sheet-tabs, .nearby-walk) .st-walk-note { margin: 12px 0 0; color: #65717c; font-size: .82rem; }
+  @media (max-width: 640px) { :is(#sheet-tabs, .nearby-walk) .st-walk-top { display: block; } :is(#sheet-tabs, .nearby-walk) .st-walk-top button { justify-content: center; width: 100%; margin-top: 12px; } }
   #sheet-tabs .st-nearcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
   /* nearby-calm-v1: Nearby card art as quiet decoration: thin slate lines, muted colours */
   #sheet-tabs .st-nearcards .st-ill svg { filter: saturate(.42) brightness(1.05); }
@@ -558,17 +558,20 @@
     if (!req || req.key !== current || !window.L) return null;
     const L = window.L;
     nearbyLayer = L.layerGroup().addTo(map);
+    return addNearbyPins(L, nearbyLayer, req.cats, point);
+  };
+  function addNearbyPins(L, layer, cats, point) {
     const pts = [[point.lat, point.lng]];
-    for (const [cat, items] of req.cats) {
+    for (const [cat, items] of cats) {
       const x = items[0]; const lat = +x?.lat, lng = +x?.lng; if (!lat || !lng) continue;
       const [color, glyph] = PIN_STYLE[norm(cat)] || ["#4a5864", PI('<circle cx="12" cy="12" r="3"/>')];
       const icon = L.divIcon({ className: "st-pin-wrap", html: `<span class="st-pin" style="--pin:${color}"><i>${glyph}</i><b>${esc(x.name)}</b></span>`, iconSize: null, iconAnchor: [12, 12] });
-      L.marker([lat, lng], { icon, title: x.name }).addTo(nearbyLayer)
+      L.marker([lat, lng], { icon, title: x.name }).addTo(layer)
         .bindPopup(`<strong>${esc(x.name)}</strong><br><span style="color:#65717c">${esc(catLabel(cat))} · ${esc(travel(+x.distKm || 0))}</span>`, { closeButton: false });
       pts.push([lat, lng]);
     }
     return pts.length > 1 ? L.latLngBounds(pts) : null;
-  };
+  }
   function showNearbyOnMap(key, cats) {
     nearbyRequest = { key, cats };
     const mapEl = document.getElementById("sheet-mini-map");
@@ -597,33 +600,37 @@
     for (let e = el.parentElement; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e;
     return null;
   }
+  /* nearby-by-walk-v1: one line per kind of place, grouped by how far the walk is, with a plain summary on top */
+  function nearbyHtml(cats, canMap) {
+    const km = (x) => +x.distKm || 0, mins = (k) => Math.max(1, Math.round(k * 1.3 * 12)), walkable = (k, m) => k <= 1.5 && mins(k) <= m;
+    const stop = (n) => String(n).replace(/\s*\((?:[NSEW]{1,2}B?)\)\s*$/i, "");
+    const rows = cats.map(([cat, items]) => ({ cat: norm(cat), items, k: km(items[0]) })).sort((x, y) => x.k - y.k);
+    const near = (m) => WALK_WORDS.filter(([c]) => rows.some((r) => r.cat === c && walkable(r.k, m))).slice(0, 3).map(([, w]) => w);
+    const within = near(10).length > 2 ? 10 : 15, words = near(within), n = rows.filter((r) => walkable(r.k, 15)).length;
+    const list = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0];
+    const head = list ? `${list[0].toUpperCase()}${list.slice(1)} within a ${within} minute walk` : "Most things are a short drive from here";
+    const sub = n === rows.length && n > 1 ? "Everything below is within a 15 minute walk." : n ? `${n} of the ${rows.length} kinds of places below ${n === 1 ? "is" : "are"} within a 15 minute walk.` : `The closest is ${esc(stop(rows[0].items[0].name))}, ${esc(travel(rows[0].k))}.`;
+    const row = ({ cat, items, k }) => {
+      const [color, glyph] = PIN_STYLE[cat] || ["#4a5864", PI('<circle cx="12" cy="12" r="3"/>')];
+      const name = cat === "transit" ? stop(items[0].name) : items[0].name;
+      const seen = new Set([name.toLowerCase()]);
+      const more = cat === "transit" ? [] : items.slice(1).filter((x) => !seen.has(x.name.toLowerCase()) && seen.add(x.name.toLowerCase())).slice(0, 2);
+      const [d1, t1] = travel(k).split(" · ");
+      return `<li><i style="--pin:${color}">${glyph}</i><div><strong>${esc(name)}</strong><span>${esc(cat === "transit" ? "Bus stop" : catLabel(cat))}${more.length ? `<em>Also ${more.map((x) => `${esc(x.name)} <b>${esc(dist(km(x)))}</b>`).join(", ")}</em>` : ""}</span></div><p><strong>${esc(t1)}</strong><span>${esc(d1)}</span></p></li>`;
+    };
+    const groups = [["5 minute walk or less", (r) => walkable(r.k, 5)], ["6 to 15 minute walk", (r) => walkable(r.k, 15) && !walkable(r.k, 5)], ["Further out", (r) => !walkable(r.k, 15)]];
+    return `<div class="st-walk-top"><div><h4>${esc(head)}</h4><p>${sub}</p></div>${canMap ? `<button type="button" data-nearmap>${MAP_ICON}See them on the map</button>` : ""}</div>`
+      + groups.map(([t, f]) => [t, rows.filter(f)]).filter(([, r]) => r.length).map(([t, r]) => `<section><h5>${t}</h5><ul>${r.map(row).join("")}</ul></section>`).join("")
+      + '<p class="st-walk-note">Times are estimates based on distance.</p>';
+  }
+  window.__nearbyWalk = { tidy: tidyNearby, html: nearbyHtml, pins: addNearbyPins }; // nearby-page-v1: the full listing page draws the same section
   function loadNearby(key, d) {
     const box = block.querySelector("#st-nearby"); if (!box) return;
     const draw = (cats) => {
       const el = block.querySelector("#st-nearby"); if (!el) return;
-      /* nearby-by-walk-v1: one line per kind of place, grouped by how far the walk is, with a plain summary on top */
       el.className = "st-walk";
       if (!cats.length) { el.innerHTML = '<p class="st-muted">No nearby places on file yet.</p>'; return; }
-      const km = (x) => +x.distKm || 0, mins = (k) => Math.max(1, Math.round(k * 1.3 * 12)), walkable = (k, m) => k <= 1.5 && mins(k) <= m;
-      const stop = (n) => String(n).replace(/\s*\((?:[NSEW]{1,2}B?)\)\s*$/i, "");
-      const rows = cats.map(([cat, items]) => ({ cat: norm(cat), items, k: km(items[0]) })).sort((x, y) => x.k - y.k);
-      const near = (m) => WALK_WORDS.filter(([c]) => rows.some((r) => r.cat === c && walkable(r.k, m))).slice(0, 3).map(([, w]) => w);
-      const within = near(10).length > 2 ? 10 : 15, words = near(within), n = rows.filter((r) => walkable(r.k, 15)).length;
-      const list = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0];
-      const head = list ? `${list[0].toUpperCase()}${list.slice(1)} within a ${within} minute walk` : "Most things are a short drive from here";
-      const sub = n === rows.length && n > 1 ? "Everything below is within a 15 minute walk." : n ? `${n} of the ${rows.length} kinds of places below ${n === 1 ? "is" : "are"} within a 15 minute walk.` : `The closest is ${esc(stop(rows[0].items[0].name))}, ${esc(travel(rows[0].k))}.`;
-      const row = ({ cat, items, k }) => {
-        const [color, glyph] = PIN_STYLE[cat] || ["#4a5864", PI('<circle cx="12" cy="12" r="3"/>')];
-        const name = cat === "transit" ? stop(items[0].name) : items[0].name;
-        const seen = new Set([name.toLowerCase()]);
-        const more = cat === "transit" ? [] : items.slice(1).filter((x) => !seen.has(x.name.toLowerCase()) && seen.add(x.name.toLowerCase())).slice(0, 2);
-        const [d1, t1] = travel(k).split(" · ");
-        return `<li><i style="--pin:${color}">${glyph}</i><div><strong>${esc(name)}</strong><span>${esc(cat === "transit" ? "Bus stop" : catLabel(cat))}${more.length ? `<em>Also ${more.map((x) => `${esc(x.name)} <b>${esc(dist(km(x)))}</b>`).join(", ")}</em>` : ""}</span></div><p><strong>${esc(t1)}</strong><span>${esc(d1)}</span></p></li>`;
-      };
-      const groups = [["5 minute walk or less", (r) => walkable(r.k, 5)], ["6 to 15 minute walk", (r) => walkable(r.k, 15) && !walkable(r.k, 5)], ["Further out", (r) => !walkable(r.k, 15)]];
-      el.innerHTML = `<div class="st-walk-top"><div><h4>${esc(head)}</h4><p>${sub}</p></div>${d.lat && d.lng ? `<button type="button" data-nearmap>${MAP_ICON}See them on the map</button>` : ""}</div>`
-        + groups.map(([t, f]) => [t, rows.filter(f)]).filter(([, r]) => r.length).map(([t, r]) => `<section><h5>${t}</h5><ul>${r.map(row).join("")}</ul></section>`).join("")
-        + '<p class="st-walk-note">Times are estimates based on distance.</p>';
+      el.innerHTML = nearbyHtml(cats, !!(d.lat && d.lng));
       el.querySelector("[data-nearmap]")?.addEventListener("click", () => showNearbyOnMap(key, cats));
     };
     if (nearbyCache.has(key)) return draw(nearbyCache.get(key));
