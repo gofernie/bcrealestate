@@ -98,6 +98,11 @@ export async function savePhoto(db: any, siteId: string, bytes: ArrayBuffer) {
   const [image, image_sm] = await Promise.all([up(`${stem}-lg.webp`, lg.data), up(`${stem}-sm.webp`, sm)]);
   return { image, image_sm, image_w: lg.info.width, image_h: lg.info.height };
 }
+/** Delete our copies of these posts' photos. A photo that's also in a guide made from the post stays with the guide. */
+export async function dropPhotos(db: any, posts: any[]) {
+  const mark = "/public-images/", paths = posts.filter((p) => !p.guide_id).flatMap((p) => [p.image, p.image_sm]).map((u) => { const s = String(u || ""), i = s.indexOf(mark); return i < 0 ? "" : decodeURIComponent(s.slice(i + mark.length).split("?")[0]); }).filter((x) => x.startsWith("social-posts/"));
+  for (let i = 0; i < paths.length; i += 100) { const { error } = await db.storage.from("public-images").remove(paths.slice(i, i + 100)); if (error) console.error("[social] photos not deleted:", error.message); }
+}
 /** Meta's picture links stop working after a while, so every picture is copied to our own storage. */
 async function copyPicture(db: any, siteId: string, url: string) {
   try {
@@ -227,6 +232,8 @@ export async function syncAccount(db: any, a: any): Promise<{ added: number; sho
 export async function syncDue(budgetMs = 15_000) {
   const db = socialDb(), t0 = Date.now(), log: any[] = [];
   if (!metaReady()) return log;
+  // Pages offered when someone connected, but never picked: don't hold on to their keys
+  await db.from("site_social_accounts").delete().eq("status", "choose").lt("created_at", new Date(Date.now() - 864e5).toISOString());
   const { data, error } = await db.from("site_social_accounts").select("*").in("status", ON).or(`last_sync.is.null,last_sync.lt.${new Date(Date.now() - 50 * 6e4).toISOString()}`).order("last_sync", { ascending: true, nullsFirst: true }).limit(40);
   if (error) { if (/does not exist|schema cache/i.test(error.message)) return log; throw new Error(error.message); }
   for (const a of data || []) { if (Date.now() - t0 > budgetMs) break; try { log.push({ id: a.id, ...(await syncAccount(db, a)) }); } catch (e: any) { log.push({ id: a.id, error: e.message }); } }

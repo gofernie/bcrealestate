@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { logAi } from "../../../lib/aiLog";
 import { purgeCityCache } from "../../../lib/cachePurge";
 import { PLATFORMS, citySlug, readLink, tableMissing } from "../../../lib/socialPosts";
-import { ON, savePhoto, syncAccount } from "../../../lib/socialSync"; // social-connect-v1
+import { ON, dropPhotos, savePhoto, syncAccount } from "../../../lib/socialSync"; // social-connect-v1
 export const prerender = false;
 
 const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as any).process?.env?.[k] || "").trim();
@@ -86,9 +86,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
       case "disconnect": {
         const { data: a } = await db.from("site_social_accounts").select("id").eq("site_id", siteId).eq("id", String(b.accountId || "")).maybeSingle();
         if (!a) return json({ ok: false, error: "That account isn't connected" }, 404);
-        const { data: was } = await db.from("site_social_posts").select("city").eq("account_ref", a.id);
+        const { data: was } = await db.from("site_social_posts").select("city,image,image_sm,guide_id").eq("account_ref", a.id);
         const { error } = await db.from("site_social_accounts").delete().eq("id", a.id); // its posts go with it
         if (error) return json({ ok: false, error: error.message }, 400);
+        await dropPhotos(db, was || []);
         for (const c of new Set((was || []).map((r: any) => r.city))) await purgeCityCache(db, String(c), siteId);
         return json({ ok: true });
       }
@@ -130,6 +131,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         if (!post) return json({ ok: false, error: "No post" }, 400);
         const { error } = b.action === "delete" ? (post.external_id ? await db.from("site_social_posts").update({ status: "removed", caption: "", image: null, image_sm: null, url: null }).eq("id", post.id) /* keep its id, so the next check doesn't bring it back */ : await db.from("site_social_posts").delete().eq("id", post.id)) : await db.from("site_social_posts").update({ status: b.status === "hidden" ? "hidden" : "shown", held: null, updated_at: new Date().toISOString() }).eq("id", post.id);
         if (error) return json({ ok: false, error: error.message }, 400);
+        if (b.action === "delete") await dropPhotos(db, [post]);
         await purgeCityCache(db, post.city, post.site_id);
         return json({ ok: true });
       }
