@@ -11,6 +11,9 @@ export const socialDb = () => createClient(env("PUBLIC_SUPABASE_URL"), env("SUPA
 const GRAPH = () => env("META_GRAPH_VERSION") || "v26.0";
 export const metaReady = () => !!(env("META_APP_ID") && env("META_APP_SECRET"));
 
+/** Until Meta approves the app, only Chris can connect an account. Change this to true once App Review is through, and every agent gets the Connect button. */
+export const META_APPROVED = false;
+
 /* ---- secrets ---- */
 const keyFor = (use: string) => createHash("sha256").update(`${use}:${env("SUPABASE_SERVICE_ROLE_KEY")}`).digest();
 export function seal(text: string) { const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", keyFor("social-token"), iv); const b = Buffer.concat([c.update(text, "utf8"), c.final()]); return [iv, c.getAuthTag(), b].map((x) => x.toString("base64url")).join("."); }
@@ -31,7 +34,7 @@ export function readState(raw: unknown): ConnectState | null {
 export const callbackUrl = (origin: string) => (import.meta.env.DEV ? origin : "https://bc.realestate") + "/api/social-callback";
 export function loginUrl(origin: string, state: string) {
   const q = new URLSearchParams({ client_id: env("META_APP_ID"), redirect_uri: callbackUrl(origin), state, response_type: "code" });
-  if (env("META_CONFIG_ID")) q.set("config_id", env("META_CONFIG_ID")); else q.set("scope", env("META_SCOPES") || "pages_show_list,pages_read_engagement,business_management,instagram_basic");
+  if (env("META_CONFIG_ID")) q.set("config_id", env("META_CONFIG_ID")); else q.set("scope", env("META_SCOPES") || "pages_show_list,pages_read_engagement,instagram_basic");
   return `https://www.facebook.com/${GRAPH()}/dialog/oauth?${q}`;
 }
 class MetaError extends Error { constructor(msg: string, public code = 0) { super(msg); } }
@@ -59,8 +62,24 @@ async function readPosts(a: any, token: string): Promise<Raw[]> {
     const j = await graph(`${a.account_id}/media`, { fields: "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp", limit: "25" }, token);
     return (j.data || []).map((m: any) => ({ id: String(m.id), url: m.permalink || "", caption: String(m.caption || ""), pic: m.media_type === "VIDEO" ? m.thumbnail_url || "" : m.media_url || "", video: m.media_type === "VIDEO", at: m.timestamp }));
   }
-  const j = await graph(`${a.account_id}/posts`, { fields: "id,message,created_time,permalink_url,full_picture,attachments{type,media_type}", limit: "25" }, token);
-  return (j.data || []).filter((p: any) => !/^(cover_photo|profile_media)$/.test(p.attachments?.data?.[0]?.type || "")).map((p: any) => ({ id: String(p.id), url: p.permalink_url || "", caption: String(p.message || ""), pic: p.full_picture || "", video: /video/.test(p.attachments?.data?.[0]?.media_type || ""), at: p.created_time }));
+  const [j, reels] = await Promise.all([graph(`${a.account_id}/posts`, { fields: "id,message,created_time,permalink_url,full_picture,attachments{type,media_type}", limit: "25" }, token), readReels(a.account_id, token)]);
+  const posts: Raw[] = (j.data || []).filter((p: any) => !/^(cover_photo|profile_media)$/.test(p.attachments?.data?.[0]?.type || "")).map((p: any) => ({ id: String(p.id), url: p.permalink_url || "", caption: String(p.message || ""), pic: p.full_picture || "", video: /video/.test(p.attachments?.data?.[0]?.media_type || ""), at: p.created_time }));
+  // a reel can turn up in both lists: keep the post
+  const same = (x: Raw, y: Raw) => (!!linkKey(x.url) && linkKey(x.url) === linkKey(y.url)) || (words(x.caption).length > 12 && words(x.caption) === words(y.caption) && Math.abs(Date.parse(x.at) - Date.parse(y.at)) < 864e5);
+  return [...posts, ...reels.filter((v) => !posts.some((x) => same(x, v)))].sort((x, y) => Date.parse(y.at) - Date.parse(x.at));
+}
+/** Facebook keeps a Page's reels in their own list, apart from its posts. A problem here never stops the posts. */
+const reelTrouble = new Map<string, string>(); // what Facebook said, for the message on the admin page
+async function readReels(page: string, token: string): Promise<Raw[]> {
+  reelTrouble.delete(page);
+  const get = (fields: string) => graph(`${page}/video_reels`, { fields, limit: "25" }, token);
+  try {
+    const j = await get("id,description,created_time,permalink_url,picture,published,thumbnails{uri,height,is_preferred}").catch((e: any) => { if (e?.code === 190) throw e; return get("id,description,created_time,permalink_url,picture"); });
+    return (j.data || []).filter((v: any) => v.published !== false && v.created_time).map((v: any) => {
+      const t = (v.thumbnails?.data || []).sort((x: any, y: any) => Number(!!y.is_preferred) - Number(!!x.is_preferred) || (y.height || 0) - (x.height || 0))[0];
+      return { id: String(v.id), url: v.permalink_url ? new URL(v.permalink_url, "https://www.facebook.com").href : `https://www.facebook.com/reel/${v.id}`, caption: String(v.description || ""), pic: t?.uri || v.picture || "", video: true, at: v.created_time };
+    });
+  } catch (e: any) { console.error("[social-sync] reels:", e?.message || e); reelTrouble.set(page, String(e?.message || e).slice(0, 200)); return []; }
 }
 
 /* ---- photos ---- */
@@ -120,6 +139,8 @@ async function sortPosts(siteId: string, places: any[], posts: Raw[]): Promise<S
   } catch { return safe; }
 }
 
+/** A connected account: "on" checks each post first, "all" puts every post straight on the site. */
+export const ON = ["on", "all"];
 const words = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 120);
 
 /** Is this hand-added post the same one the network just sent? Same link, or the same words (a shortened copy counts; short captions must also be from about the same day). */
@@ -132,14 +153,38 @@ export function samePost(h: { url?: string | null; caption?: string | null; post
   return x === y && Math.abs(Date.parse(h.posted_on || "") - Date.parse(p.at)) < 4 * 864e5;
 }
 
+/** Dev server only: what each of Facebook's lists holds, to find posts that go missing. */
+async function lookCloser(a: any): Promise<string> {
+  const t = unseal(a.token), id = a.account_id, day = (x: any) => String(x?.created_time || x?.updated_time || "no date").slice(0, 10);
+  const me = await graph(id, { fields: "id,name,username,link,followers_count,has_transitioned_to_new_page_experience" }, t).catch((e: any) => ({ name: "error: " + e.message }));
+  const lists: [string, string, Record<string, string>][] = [["posts", "posts", {}], ["published_posts", "published_posts", {}], ["feed", "feed", {}], ["reels", "video_reels", {}], ["videos", "videos", {}], ["videos uploaded", "videos", { type: "uploaded" }]];
+  const out = await Promise.all(lists.map(async ([name, edge, more]) => {
+    try { const j = await graph(`${id}/${edge}`, { fields: /reels|videos/.test(edge) ? "id,created_time,published" : "id,created_time", limit: "25", ...more }, t); const d = j.data || []; return `${name}: ${d.length}${d.length ? ` (newest ${d.map(day).sort().reverse()[0]}${d.some((v: any) => v.published === false) ? ", some unpublished" : ""})` : ""}`; }
+    catch (e: any) { return `${name}: ${String(e.message).slice(0, 140)}`; }
+  }));
+  return `[test info] Page: ${me.name}, ${me.link || me.username || me.id}, ${me.followers_count ?? "?"} followers. ` + out.join(" | ");
+}
+
+/** Nothing came in: say why, in plain words, so nobody is left guessing. */
+async function whyNone(a: any, all: Raw[], found: Raw[]): Promise<string> {
+  const on = (t: string) => new Date(t).toLocaleDateString("en-CA", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Vancouver" });
+  const stuck = reelTrouble.get(a.account_id); if (stuck) return `Couldn't read this Page's reels. Facebook said: ${stuck}`;
+  if (found.length) return `Nothing new. Your ${found.length} recent post${found.length === 1 ? " is" : "s are"} already here.`;
+  const newest = all.map((p) => p.at).filter(Boolean).sort((x, y) => Date.parse(y) - Date.parse(x))[0];
+  if (newest && Date.parse(newest) < Date.now() - 365 * 864e5) return `The newest post on this account is from ${on(newest)}. No reels newer than that either. Only the past year comes in.`;
+  if (all.length) return `Found ${all.length} post${all.length === 1 ? "" : "s"}, but none with words or a photo of their own.`;
+  return a.platform !== "facebook" ? "This account has no posts yet." : "Facebook sent no posts or reels for this Page.";
+}
+
 /** Bring in an account's new posts. Good ones show straight away; listing and personal ones wait for the agent. */
-export async function syncAccount(db: any, a: any): Promise<{ added: number; shown: number }> {
+export async function syncAccount(db: any, a: any): Promise<{ added: number; shown: number; why?: string }> {
   const done = (last_error: string | null) => db.from("site_social_accounts").update({ last_sync: new Date().toISOString(), last_error }).eq("id", a.id);
   try {
     const { data: site } = await db.from("sites").select("*").eq("id", a.site_id).maybeSingle();
     const towns = siteTowns(site); if (!towns.length) throw new Error("This site has no town set");
     const since = Date.now() - 365 * 864e5;
-    const found = (await readPosts(a, unseal(a.token))).filter((p) => p.id && (p.caption.trim() || p.pic) && Date.parse(p.at) > since);
+    const all = await readPosts(a, unseal(a.token));
+    const found = all.filter((p) => p.id && (p.caption.trim() || p.pic) && Date.parse(p.at) > since);
     const { data: have, error } = await db.from("site_social_posts").select("id,platform,external_id,caption,posted_on,url").eq("site_id", a.site_id).order("posted_on", { ascending: false }).limit(1000);
     if (error) throw new Error(error.message);
     const ids = new Set((have || []).filter((h: any) => h.platform === a.platform).map((h: any) => h.external_id));
@@ -155,12 +200,12 @@ export async function syncAccount(db: any, a: any): Promise<{ added: number; sho
       ids.add(p.id);
     }
     const fresh = found.filter((p) => !ids.has(p.id) && !twin(p)).slice(0, 10);
-    if (!fresh.length) { await done(null); return { added: 0, shown: 0 }; }
+    if (!fresh.length) { await done(null); return { added: 0, shown: 0, why: (await whyNone(a, all, found)) + (import.meta.env.DEV && !found.length ? " " + (await lookCloser(a)) : "") }; }
     const places = await sitePlaces(db, site);
     const [sorted, pics] = await Promise.all([sortPosts(a.site_id, places, fresh), Promise.all(fresh.map((p) => (p.pic ? copyPicture(db, a.site_id, p.pic) : null)))]);
     const rows = fresh.map((p, i) => {
       const [town, slug] = (sorted[i].place || "").split("/"), city = towns.includes(town) ? town : towns[0], area = slug ? places.find((t) => t.town === city)?.areas.find(([s]) => s === slug) : null;
-      const show = sorted[i].kind === "show";
+      const show = a.status === "all" || sorted[i].kind === "show"; // trust-v1: "all" = the agent said everything on this account can go straight up
       return { site_id: a.site_id, platform: a.platform, external_id: p.id, account_ref: a.id, url: /^https:\/\//.test(p.url) ? p.url.slice(0, 600) : null, caption: p.caption.trim().slice(0, 2200), is_video: p.video, posted_on: new Date(p.at).toLocaleDateString("en-CA", { timeZone: "America/Vancouver" }), city, area_slug: area?.[0] || null, area_name: area?.[1] || null, status: show ? "shown" : "hidden", held: show ? null : sorted[i].kind, ...(pics[i] || {}) };
     }).filter((r: any) => r.caption || r.image);
     const { error: e2 } = await db.from("site_social_posts").upsert(rows, { onConflict: "site_id,platform,external_id", ignoreDuplicates: true });
@@ -182,7 +227,7 @@ export async function syncAccount(db: any, a: any): Promise<{ added: number; sho
 export async function syncDue(budgetMs = 15_000) {
   const db = socialDb(), t0 = Date.now(), log: any[] = [];
   if (!metaReady()) return log;
-  const { data, error } = await db.from("site_social_accounts").select("*").eq("status", "on").or(`last_sync.is.null,last_sync.lt.${new Date(Date.now() - 6 * 36e5).toISOString()}`).order("last_sync", { ascending: true, nullsFirst: true }).limit(40);
+  const { data, error } = await db.from("site_social_accounts").select("*").in("status", ON).or(`last_sync.is.null,last_sync.lt.${new Date(Date.now() - 50 * 6e4).toISOString()}`).order("last_sync", { ascending: true, nullsFirst: true }).limit(40);
   if (error) { if (/does not exist|schema cache/i.test(error.message)) return log; throw new Error(error.message); }
   for (const a of data || []) { if (Date.now() - t0 > budgetMs) break; try { log.push({ id: a.id, ...(await syncAccount(db, a)) }); } catch (e: any) { log.push({ id: a.id, error: e.message }); } }
   return log;

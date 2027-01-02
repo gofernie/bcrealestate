@@ -1,5 +1,5 @@
 import { tracked } from "../../src/lib/systemBeat"; // system-status-v1
-// social-connect-v1: every hour, check connected Facebook Pages and Instagram accounts that haven't been checked in 6 hours.
+// social-connect-v1: every hour, check connected Facebook Pages and Instagram accounts that haven't been checked in the last 50 minutes.
 const run = async () => {
   const base = process.env.URL || "https://bc.realestate";
   const r = await fetch(`${base}/api/social-sync-run`, { method: "POST", headers: { "x-drip-secret": process.env.DRIP_SECRET || "", "content-type": "application/json" }, body: "{}" });

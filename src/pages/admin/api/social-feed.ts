@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { logAi } from "../../../lib/aiLog";
 import { purgeCityCache } from "../../../lib/cachePurge";
 import { PLATFORMS, citySlug, readLink, tableMissing } from "../../../lib/socialPosts";
-import { savePhoto, syncAccount } from "../../../lib/socialSync"; // social-connect-v1
+import { ON, savePhoto, syncAccount } from "../../../lib/socialSync"; // social-connect-v1
 export const prerender = false;
 
 const env = (k: string) => String((import.meta.env as any)[k] || (globalThis as any).process?.env?.[k] || "").trim();
@@ -69,9 +69,19 @@ export const POST: APIRoute = async ({ request, locals }) => {
         return json({ ok: true });
       }
       case "sync": {
-        const { data: a } = await db.from("site_social_accounts").select("*").eq("site_id", siteId).eq("status", "on").eq("id", String(b.accountId || "")).maybeSingle();
+        const { data: a } = await db.from("site_social_accounts").select("*").eq("site_id", siteId).in("status", ON).eq("id", String(b.accountId || "")).maybeSingle();
         if (!a) return json({ ok: false, error: "That account isn't connected" }, 404);
         return json({ ok: true, ...(await syncAccount(db, a)) });
+      }
+      // trust-v1: put every post from this account straight on the site. Turning it on also lets through the ones that were waiting.
+      case "trust": {
+        const { data: a, error } = await db.from("site_social_accounts").update({ status: b.on ? "all" : "on" }).eq("site_id", siteId).in("status", ON).eq("id", String(b.accountId || "")).select("id").maybeSingle();
+        if (error || !a) return json({ ok: false, error: error?.message || "That account isn't connected" }, 400);
+        if (!b.on) return json({ ok: true, shown: 0 });
+        const { data: freed, error: e2 } = await db.from("site_social_posts").update({ status: "shown", held: null, updated_at: new Date().toISOString() }).eq("account_ref", a.id).eq("status", "hidden").not("held", "is", null).select("city");
+        if (e2) return json({ ok: false, error: e2.message }, 400);
+        for (const c of new Set((freed || []).map((r: any) => r.city))) await purgeCityCache(db, String(c), siteId);
+        return json({ ok: true, shown: freed?.length || 0 });
       }
       case "disconnect": {
         const { data: a } = await db.from("site_social_accounts").select("id").eq("site_id", siteId).eq("id", String(b.accountId || "")).maybeSingle();

@@ -6,7 +6,7 @@ import { getAdminUser, allowedSiteIds } from "../../lib/guideAccess";
 import { PLATFORMS, citySlug, tableMissing, STALE_DAYS, timeAgo } from "../../lib/socialPosts";
 import migration from "../../../supabase/migrations/20261231000000_site_social_posts.sql?raw";
 import migration2 from "../../../supabase/migrations/20270101000000_site_social_accounts.sql?raw"; // social-connect-v1
-import { metaReady } from "../../lib/socialSync";
+import { META_APPROVED, metaReady, ON } from "../../lib/socialSync";
 export const prerender = false;
 
 const supabase = createClient(import.meta.env.PUBLIC_SUPABASE_URL, import.meta.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -30,9 +30,9 @@ const needsSetup = !!error && tableMissing(error);
 const isChris = acc ? !!acc.realPlatformAdmin : me.isPlatformAdmin;
 const { data: accRows, error: accErr } = site ? await supabase.from("site_social_accounts").select("id,platform,account_id,page_id,name,status,last_sync,last_error").eq("site_id", site.id).order("platform") : { data: [] as any[], error: null };
 const needsSetup2 = !needsSetup && !!accErr && tableMissing(accErr);
-const accounts = (accRows || []).filter((a: any) => a.status === "on"), choices = (accRows || []).filter((a: any) => a.status === "choose");
+const accounts = (accRows || []).filter((a: any) => ON.includes(a.status)), choices = (accRows || []).filter((a: any) => a.status === "choose");
 const pagesToPick = [...new Set(choices.map((a: any) => a.page_id))].map((id) => ({ id, fb: choices.find((a: any) => a.page_id === id && a.platform === "facebook"), ig: choices.find((a: any) => a.page_id === id && a.platform === "instagram") }));
-const ready = metaReady() && !needsSetup && !needsSetup2;
+const ready = metaReady() && (META_APPROVED || isChris) && !needsSetup && !needsSetup2;
 const connectHref = site ? `/admin/api/social-connect?site=${encodeURIComponent(site.id)}` : "";
 const note = String(Astro.url.searchParams.get("note") || "").slice(0, 300);
 const syncNow = Astro.url.searchParams.get("sync") === "1";
@@ -111,11 +111,11 @@ const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Vancou
                     <h2 style="margin-top:0">Connected</h2>
                     {accounts.map((a: any) => (
                       <div class="acc" data-acc={a.id}>
-                        <div><strong>{a.name}</strong> <small>{PLATFORMS[a.platform]}</small><p class:list={["hint", { bad: !!a.last_error }]}>{a.last_error ? a.last_error : a.last_sync ? `Checked ${timeAgo(a.last_sync)}` : "Not checked yet"}</p></div>
+                        <div><strong>{a.name}</strong> <small>{PLATFORMS[a.platform]}</small><p class:list={["hint", { bad: !!a.last_error }]}>{a.last_error ? a.last_error : a.last_sync ? `Checked ${timeAgo(a.last_sync)}` : "Not checked yet"}</p><label style="display:flex;align-items:center;gap:8px;margin:8px 0 0;font-weight:500;cursor:pointer"><input type="checkbox" data-trust checked={a.status === "all"} style="width:17px;height:17px;margin:0;flex:none;accent-color:#2f6f73" />Put every post on my site without asking</label></div>
                         <div><button class="btn ghost" type="button" data-check>Check now</button> <button class="btn plain" type="button" data-off>Disconnect</button></div>
                       </div>
                     ))}
-                    {ready && <p class="hint">New posts come in by themselves through the day. Local and market posts go straight on your site. Ones about a single home, or that look personal, wait below for you. <a href={connectHref}>Connect again or add another</a></p>}
+                    {ready && <p class="hint">New posts come in by themselves through the day. Local and market posts go straight on your site. Ones about a single home, or that look personal, wait below for you, unless you tick the box above. <a href={connectHref}>Connect again or add another</a></p>}
                   </Fragment>
                 ) : ready ? (
                   <Fragment>
@@ -180,7 +180,7 @@ const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Vancou
         var box = document.getElementById("conn"); if (!box) return;
         async function call(body) { var r = await fetch("/admin/api/social-feed", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.assign({ siteId: box.dataset.site }, body)) }); var j = await r.json().catch(function () { return {}; }); if (!r.ok || !j.ok) throw new Error(j.error || "That didn't work. Try again."); return j; }
         var clean = location.pathname + "?site=" + encodeURIComponent(box.dataset.site);
-        async function check(row) { var h = row.querySelector(".hint"), b = row.querySelector("[data-check]"); b.disabled = true; h.classList.remove("bad"); h.textContent = "Bringing in your posts…"; try { var j = await call({ action: "sync", accountId: row.dataset.acc }); h.textContent = j.added ? j.added + " new, " + j.shown + " on your site" : "Nothing new"; b.disabled = false; return j.added; } catch (e) { h.textContent = e.message; h.classList.add("bad"); b.disabled = false; return -1; } }
+        async function check(row) { var h = row.querySelector(".hint"), b = row.querySelector("[data-check]"); b.disabled = true; h.classList.remove("bad"); h.textContent = "Bringing in your posts…"; try { var j = await call({ action: "sync", accountId: row.dataset.acc }); h.textContent = j.added ? j.added + " new, " + j.shown + " on your site" : j.why || "Nothing new"; b.disabled = false; return j.added; } catch (e) { h.textContent = e.message; h.classList.add("bad"); b.disabled = false; return -1; } }
         box.addEventListener("click", async function (e) {
           var c = e.target.closest("[data-choose]"), k = e.target.closest("[data-check]"), o = e.target.closest("[data-off]");
           try {
@@ -188,6 +188,11 @@ const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Vancou
             if (k && (await check(k.closest(".acc"))) > 0) location.href = clean;
             if (o && confirm("Disconnect this account? Its posts come off your website. Guides you made from them stay.")) { o.disabled = true; await call({ action: "disconnect", accountId: o.closest(".acc").dataset.acc }); location.href = clean; }
           } catch (err) { alert(err.message); if (c) c.disabled = false; if (o) o.disabled = false; }
+        });
+        box.addEventListener("change", async function (e) {
+          var t = e.target.closest("[data-trust]"); if (!t) return; t.disabled = true;
+          try { var j = await call({ action: "trust", accountId: t.closest(".acc").dataset.acc, on: t.checked }); if (j.shown) location.href = clean; } catch (err) { t.checked = !t.checked; alert(err.message); }
+          t.disabled = false;
         });
         if (box.dataset.sync) (async function () { var bad = false, n = 0; for (var row of box.querySelectorAll(".acc")) { var r = await check(row); if (r < 0) bad = true; else n += r; } if (!bad && n) location.href = clean; else history.replaceState(null, "", clean); })();
       })();

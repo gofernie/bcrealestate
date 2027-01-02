@@ -1,7 +1,7 @@
 // home-order-v1: the home page sections an agent can reorder (sites.home_order), in their standard order.
 export type HomeSection = { key: string; label: string; hint: string };
-/** Social posts are still being built: they show on the dev server only. Change this to true to launch them on every site. */
-export const SOCIAL_READY: boolean = import.meta.env.DEV;
+/** Social posts are live. A site only shows the section once it has a post. Set this to import.meta.env.DEV to hide them from live sites again. */
+export const SOCIAL_READY: boolean = true;
 const ALL_SECTIONS: HomeSection[] = [
   { key: "collections", label: "Find your kind of home", hint: "Photo cards for areas, home types and collections." },
   { key: "listings", label: "All listings", hint: "Every home for sale, with the filters and map." },
